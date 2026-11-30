@@ -216,7 +216,11 @@ async def approve_tool_call(
         action="tool_call.approved" if approved else "tool_call.rejected",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
+        },
     ))
     if not approved:
         await resume_parent_after_tool_call(session, call.id)
