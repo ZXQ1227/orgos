@@ -45,3 +45,22 @@ Web console: cd apps/web && npm install && npm run dev
 ## Security boundary
 
 The current API has no authentication or tenant authorization. Keep it on localhost and do not expose it to an untrusted network. AgentInstance records are metadata only; no model or tool execution is connected. Read docs/architecture/phase-1-implementation.md and AGENTS.md before extending the system.
+
+
+## Phase 2.3: Agent Execution Runtime
+
+The execution vertical slice adds durable PostgreSQL runs, risk-bound approval, a worker, OpenAI-compatible text provider, deterministic local mock provider, retry leases, event history and Markdown deliverables.
+
+Set `AGENT_RUNTIME_API_KEY`, then configure an Agent with provider `openai-compatible` and a model ID. For local deterministic tests, use provider `mock` (disabled in production).
+
+```bash
+docker compose up -d --build
+```
+
+API endpoints:
+- POST/GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs`
+- POST `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/approval`
+- GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/events`
+- GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/deliverables`
+
+Tool execution, sandboxing, streaming heartbeats, token/cost accounting, in-flight cancellation, delegation and production auth remain out of scope.
