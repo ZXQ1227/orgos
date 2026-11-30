@@ -330,7 +330,16 @@ async def record_failure(
     run.error_message = message[:2000]
     run.lease_owner = None
     run.lease_expires_at = None
-    if retryable and run.attempt_count < run.max_attempts:
+    if run.cancel_requested_at is not None:
+        run.status = RunStatus.CANCELLED.value
+        run.completed_at = now
+        task = await session.get(Task, run.task_id)
+        if task and task.status == "running":
+            task.status = transition(
+                DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.CANCELLED
+            ).status.value
+        add_event(session, run, "run.cancelled", {"reason": run.cancel_reason or "operator_requested"})
+    elif retryable and run.attempt_count < run.max_attempts:
         delay = 30 * (2 ** (run.attempt_count - 1))
         run.status = RunStatus.RETRY_WAIT.value
         run.next_attempt_at = now + timedelta(seconds=delay)
@@ -404,6 +413,22 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         output_tokens=provider_result.output_tokens,
         cost_micros=cost,
     ))
+    if run.cancel_requested_at is not None:
+        run.status = RunStatus.CANCELLED.value
+        run.completed_at = datetime.now(UTC)
+        run.lease_owner = None
+        run.lease_expires_at = None
+        if task.status == "running":
+            task.status = transition(
+                DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.CANCELLED
+            ).status.value
+        add_event(session, run, "run.cancelled", {
+            "reason": run.cancel_reason or "operator_requested",
+            "cost_micros": cost,
+        })
+        await session.commit()
+        await session.refresh(run)
+        return run
     policy, _ = await runtime_snapshot(session, run.organization_id)
     if policy and policy.max_run_cost_micros is not None and cost is not None and cost > policy.max_run_cost_micros:
         run.status = RunStatus.FAILED.value
