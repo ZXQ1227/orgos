@@ -3,7 +3,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-
 from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
