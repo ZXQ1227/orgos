@@ -11,7 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.execution_provider import ProviderTool
 from orgos_api.models import AgentInstance, AgentToolGrant, ToolDefinition
 
-SUPPORTED_EXECUTION_MODES = frozenset({"in_process", "isolated_container"})
+SUPPORTED_TOOL_EXECUTORS = {
+    "calculator": "in_process",
+    "python_sandbox": "isolated_container",
+}
 FUNCTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_TOOL_DESCRIPTION_CHARS = 1024
 MAX_TOOL_SCHEMA_BYTES = 16_000
@@ -29,7 +32,10 @@ def project_provider_tools(definitions: Iterable[ToolDefinition]) -> tuple[Provi
     """Project already-authorized registry definitions into provider function schemas."""
     projected: list[ProviderTool] = []
     for definition in sorted(definitions, key=lambda item: item.code):
-        if not definition.enabled or definition.execution_mode not in SUPPORTED_EXECUTION_MODES:
+        if (
+            not definition.enabled
+            or SUPPORTED_TOOL_EXECUTORS.get(definition.code) != definition.execution_mode
+        ):
             continue
         if not FUNCTION_NAME_PATTERN.fullmatch(definition.code):
             raise AgentToolDiscoveryError("invalid_tool_function_name", "Invalid provider function name.")
