@@ -11,6 +11,7 @@ from orgos_api.execution_routes import router as execution_router
 from orgos_api.health import router as health_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.routes import router as api_router
+from orgos_api.runtime_routes import router as runtime_router
 
 
 @asynccontextmanager
@@ -25,6 +26,7 @@ app.include_router(api_router)
 app.include_router(planning_router)
 app.include_router(dispatch_router)
 app.include_router(execution_router)
+app.include_router(runtime_router)
 
 
 @app.exception_handler(IntegrityError)
