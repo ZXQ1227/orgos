@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -219,3 +220,52 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
     assert result.error_code == "tool_execution_failed"
     assert "version changed" in result.error_message
     assert result.result_json is None
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_expired_approval() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="python_sandbox",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"code": "print('safe')"},
+        input_hash=_json_hash({"code": "print('safe')"}),
+        requires_approval=True,
+        approved_at=datetime.now(UTC) - timedelta(minutes=20),
+        approved_by="human:local-dev",
+        approval_expires_at=datetime.now(UTC) - timedelta(minutes=5),
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="1.0.0",
+        requires_approval=True,
+        input_schema={
+            "type": "object",
+            "required": ["code"],
+            "properties": {"code": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "failed"
+    assert result.error_code == "tool_execution_failed"
+    assert "current, recorded human approval" in result.error_message
