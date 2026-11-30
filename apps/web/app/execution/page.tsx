@@ -191,7 +191,7 @@ export default function ExecutionConsole() {
       <div className="sidebar-bottom"><span className="status-dot"/>{policy?.paused?"运行已暂停":"Runtime Online"}<small>Phase 2.3.1</small></div>
     </aside>
     <section className="main-panel">
-      <header className="topbar"><div><span className="breadcrumb">ORGOS / RUNTIME /</span>{orgs.find(o=>o.id===orgId)?.name}</div><div className="topbar-right"><a className="text-button" href="/">← 公司工作台</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button></div></header>
+      <header className="topbar"><div><span className="breadcrumb">ORGOS / RUNTIME /</span>{orgs.find(o=>o.id===orgId)?.name}</div><div className="topbar-right"><a className="text-button" href="/">← 公司工作台</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><a className="text-button" href="/tools">⌘ 工具与沙箱</a><button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button></div></header>
       <div className="content">
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
