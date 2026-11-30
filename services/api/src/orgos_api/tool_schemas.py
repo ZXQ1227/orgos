@@ -53,6 +53,7 @@ class ToolCallRead(BaseModel):
     run_id: UUID
     agent_id: UUID
     tool_code: str
+    tool_version: str
     status: str
     risk_level: str
     requires_approval: bool
@@ -63,6 +64,8 @@ class ToolCallRead(BaseModel):
     error_code: str | None
     error_message: str | None
     approved_by: str | None
+    approved_at: datetime | None
+    approval_expires_at: datetime | None
     approval_reason: str | None
     created_at: datetime
     started_at: datetime | None
