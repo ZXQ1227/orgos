@@ -195,7 +195,7 @@ export default function Home() {
         </div>
         <div className="nav-label">WORKSPACE</div>
         <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "nav-item active" : "nav-item"} onClick={() => setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-bottom"><span className="status-dot" />本地开发环境 <small>Phase 1.2</small></div>
+        <div className="sidebar-bottom"><span className="status-dot" />本地开发环境 <small>Phase 2.3.1</small></div>
       </aside>
 
       <section className="main-panel">
