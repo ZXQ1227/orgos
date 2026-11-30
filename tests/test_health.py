@@ -1,6 +1,5 @@
-from fastapi.testclient import TestClient
-
 import pytest
+from fastapi.testclient import TestClient
 
 from orgos_api import database
 from orgos_api.main import app

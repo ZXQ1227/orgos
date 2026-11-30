@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from orgos_domain.policy import ApprovalGrant, Decision, RiskLevel, authorize
 from orgos_domain.tasks import Task, TaskStatus, transition
 
