@@ -11,6 +11,7 @@ class BudgetSnapshot:
     max_active_runs: int
     active_runs: int
     paused: bool
+    unpriced_runs: int = 0
 
 
 def can_start_run(snapshot: BudgetSnapshot, estimated_run_cost_micros: int | None) -> tuple[bool, str | None]:
@@ -24,6 +25,8 @@ def can_start_run(snapshot: BudgetSnapshot, estimated_run_cost_micros: int | Non
         if estimated_run_cost_micros > snapshot.max_run_cost_micros:
             return False, "Estimated run cost exceeds the configured per-run cap."
     if snapshot.monthly_budget_micros is not None:
+        if snapshot.unpriced_runs:
+            return False, "Monthly budget enforcement is blocked by previously unpriced executions."
         if snapshot.spent_micros + snapshot.reserved_micros > snapshot.monthly_budget_micros:
             return False, "Organization monthly runtime budget is exhausted."
         if estimated_run_cost_micros is None:
