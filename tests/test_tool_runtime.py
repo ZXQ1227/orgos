@@ -85,7 +85,7 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
     assert messages == [{
         "role": "tool",
         "tool_call_id": provider_call_id,
-        "content": '{"value": 42}',
+        "content": '{"value":42}',
     }]
     session.commit.assert_awaited_once()
 
