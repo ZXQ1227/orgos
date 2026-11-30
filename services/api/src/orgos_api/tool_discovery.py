@@ -33,13 +33,12 @@ def project_provider_tools(definitions: Iterable[ToolDefinition]) -> tuple[Provi
     """Project already-authorized registry definitions into provider function schemas."""
     projected: list[ProviderTool] = []
     for definition in sorted(definitions, key=lambda item: item.code):
-        if (
-            not definition.enabled
-            or SUPPORTED_TOOL_EXECUTORS.get(definition.code) != definition.execution_mode
-        ):
+        if not definition.enabled:
             continue
         if not FUNCTION_NAME_PATTERN.fullmatch(definition.code):
             raise AgentToolDiscoveryError("invalid_tool_function_name", "Invalid provider function name.")
+        if SUPPORTED_TOOL_EXECUTORS.get(definition.code) != definition.execution_mode:
+            continue
         if not isinstance(definition.description, str) or not definition.description.strip():
             raise AgentToolDiscoveryError("invalid_tool_description", "Tool description is empty.")
         if len(definition.description) > MAX_TOOL_DESCRIPTION_CHARS:
