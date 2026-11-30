@@ -457,7 +457,7 @@ async def resume_parent_after_tool_call(
     message = {
         "role": "tool",
         "tool_call_id": provider_call_id,
-        "content": json.dumps(result_payload, ensure_ascii=False),
+        "content": json.dumps(result_payload, ensure_ascii=False, separators=(",", ":")),
     }
     session.add(AgentRunEvent(
         organization_id=call.organization_id,
