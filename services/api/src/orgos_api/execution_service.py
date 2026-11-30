@@ -35,7 +35,7 @@ def add_event(session: AsyncSession, run: AgentRun, kind: str, payload: dict | N
     ))
 
 
-async def create_run(session: AsyncSession, organization_id: UUID, task_id: UUID, key: str | None) -> AgentRun:
+async def create_run(\n    session: AsyncSession, organization_id: UUID, task_id: UUID, key: str | None\n) -> AgentRun:
     task = await session.scalar(select(Task).where(
         Task.id == task_id, Task.organization_id == organization_id
     ).with_for_update())
@@ -112,7 +112,7 @@ async def approve_run(
 
 
 async def list_runs(session: AsyncSession, organization_id: UUID, task_id: UUID) -> list[AgentRun]:
-    task = await session.scalar(select(Task).where(Task.id == task_id, Task.organization_id == organization_id))
+    task = await session.scalar(\n        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)\n    )
     if task is None:
         raise HTTPException(404, "Task not found")
     rows = await session.scalars(select(AgentRun).where(
@@ -131,8 +131,8 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
     if run is None:
         return None
     task = await session.scalar(select(Task).where(Task.id == run.task_id).with_for_update())
-    agent = await session.scalar(select(AgentInstance).where(AgentInstance.id == run.agent_id).with_for_update())
-    if task is None or agent is None or task.owner_agent_id != run.agent_id or action_hash(task, agent) != run.action_hash:
+    agent = await session.scalar(\n        select(AgentInstance).where(AgentInstance.id == run.agent_id).with_for_update()\n    )
+    scope_valid = (\n        task is not None\n        and agent is not None\n        and task.owner_agent_id == run.agent_id\n        and action_hash(task, agent) == run.action_hash\n    )\n    if not scope_valid:
         run.status = RunStatus.FAILED.value
         run.error_code = "execution_scope_changed"
         run.error_message = "Task assignment or approved scope changed."
@@ -243,7 +243,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     digest = hashlib.sha256(content.encode()).hexdigest()
     session.add(AgentRunDeliverable(
         organization_id=run.organization_id, run_id=run.id, kind="markdown", title=task.title,
-        content=content, content_hash=digest, metadata_json={"provider": agent.provider, "model": agent.model},
+        content=content,\n        content_hash=digest,\n        metadata_json={"provider": agent.provider, "model": agent.model},
     ))
     task.status = transition(
         DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.REVIEW
