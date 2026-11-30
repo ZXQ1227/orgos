@@ -95,7 +95,7 @@ def evaluate_candidate(
 
 def rank_candidates(
     candidates: list[Candidate] | tuple[Candidate, ...],
-    requirements: Iterable[Requirement],
+    requirements: list[Requirement] | tuple[Requirement, ...],
     *,
     required_role_id: str | None,
     task_risk: str,
