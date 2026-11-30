@@ -11,8 +11,8 @@ from orgos_api.models import AgentToolCall
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
-    resume_parent_after_tool_call,
     recover_interrupted_tool_calls,
+    resume_parent_after_tool_call,
 )
 
 logger = logging.getLogger("orgos.tool-worker")
