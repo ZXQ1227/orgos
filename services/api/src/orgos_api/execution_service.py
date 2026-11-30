@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from orgos_domain.dispatch import RISK_RANK
 from orgos_domain.execution import RunStatus, policy_for_risk
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
+    AgentCapability,
     AgentInstance,
     AgentRun,
     AgentRunDeliverable,
@@ -29,6 +31,7 @@ def action_hash(task: Task, agent: AgentInstance) -> str:
         "task_id": str(task.id), "agent_id": str(agent.id), "title": task.title,
         "description": task.description, "acceptance_criteria": task.acceptance_criteria,
         "risk_level": task.risk_level, "required_capabilities": task.required_capabilities,
+        "budget_limit": task.budget_limit,
         "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,
         "provider": agent.provider,
         "model": agent.model,
@@ -41,6 +44,33 @@ def add_event(session: AsyncSession, run: AgentRun, kind: str, payload: dict | N
     session.add(AgentRunEvent(
         organization_id=run.organization_id, run_id=run.id, event_type=kind, payload=payload or {}
     ))
+
+
+async def eligibility_error(
+    session: AsyncSession, task: Task, agent: AgentInstance
+) -> str | None:
+    if agent.status not in {"configured", "active"} or not agent.dispatch_enabled:
+        return "Assigned Agent is not available."
+    if task.owner_role_id and agent.role_id != task.owner_role_id:
+        return "Assigned Agent no longer holds the required role."
+    role = await session.get(Role, agent.role_id)
+    if role is None:
+        return "Assigned Agent role is unavailable."
+    if RISK_RANK.get(role.risk_ceiling, -1) < RISK_RANK.get(task.risk_level, 99):
+        return "Agent role risk ceiling is below the task risk level."
+    rows = await session.scalars(
+        select(AgentCapability).where(AgentCapability.agent_id == agent.id)
+    )
+    capabilities = {
+        item.code: item for item in rows
+        if item.status == "active" and item.verified
+    }
+    for requirement in task.required_capabilities or []:
+        capability = capabilities.get(requirement["code"])
+        minimum = int(requirement.get("min_proficiency", 3))
+        if capability is None or capability.proficiency < minimum:
+            return f"Required verified capability is no longer available: {requirement['code']}"
+    return None
 
 
 async def create_run(
@@ -69,8 +99,11 @@ async def create_run(
     agent = await session.scalar(select(AgentInstance).where(
         AgentInstance.id == task.owner_agent_id, AgentInstance.organization_id == organization_id
     ).with_for_update())
-    if agent is None or agent.status not in {"configured", "active"} or not agent.dispatch_enabled:
+    if agent is None:
         raise HTTPException(409, "Assigned Agent is unavailable")
+    ineligible = await eligibility_error(session, task, agent)
+    if ineligible:
+        raise HTTPException(409, ineligible)
     approval_required, max_attempts, _ = policy_for_risk(task.risk_level)
     status = RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
     run = AgentRun(
@@ -105,6 +138,9 @@ async def approve_run(
     agent = await session.scalar(select(AgentInstance).where(AgentInstance.id == run.agent_id))
     if task is None or agent is None or action_hash(task, agent) != run.action_hash:
         raise HTTPException(409, "Execution scope changed; create a new run")
+    ineligible = await eligibility_error(session, task, agent)
+    if ineligible:
+        raise HTTPException(409, ineligible)
     run.approved_by = "human:local-dev"
     run.approved_at = datetime.now(UTC)
     run.approval_reason = reason
@@ -152,10 +188,15 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         and task.owner_agent_id == run.agent_id
         and action_hash(task, agent) == run.action_hash
     )
-    if not scope_valid:
+    ineligible = (
+        await eligibility_error(session, task, agent)
+        if task is not None and agent is not None
+        else "Task or Agent record is missing."
+    )
+    if not scope_valid or ineligible:
         run.status = RunStatus.FAILED.value
         run.error_code = "execution_scope_changed"
-        run.error_message = "Task assignment or approved scope changed."
+        run.error_message = ineligible or "Task assignment or approved scope changed."
         run.completed_at = now
         add_event(session, run, "run.failed", {"code": run.error_code})
         await session.commit()
