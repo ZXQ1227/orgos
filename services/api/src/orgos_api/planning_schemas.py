@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PlanTaskDraft(BaseModel):
@@ -70,6 +70,8 @@ class PlanDecisionRequest(BaseModel):
 
 
 class PlanProposalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     organization_id: UUID
     goal_id: UUID
