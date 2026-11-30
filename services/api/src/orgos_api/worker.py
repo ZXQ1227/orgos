@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from orgos_api.database import get_session_factory
 from orgos_api.execution_service import claim_next_run, execute_run
+from orgos_api.tool_runtime import claim_tool_call, execute_tool_call
 
 logger = logging.getLogger("orgos.worker")
 
@@ -16,6 +17,12 @@ async def run_worker() -> None:
     logger.info("Execution worker started: %s", worker_id)
     while True:
         try:
+            async with factory() as session:
+                tool_call = await claim_tool_call(session)
+            if tool_call is not None:
+                async with factory() as session:
+                    await execute_tool_call(session, tool_call.id)
+                continue
             async with factory() as session:
                 run = await claim_next_run(session, worker_id)
             if run is None:
