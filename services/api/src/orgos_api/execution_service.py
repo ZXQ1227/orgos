@@ -54,6 +54,15 @@ async def runtime_snapshot(
             *([AgentRun.id != exclude_run_id] if exclude_run_id else []),
         )
     )
+    unpriced = await session.scalar(
+        select(func.count(AgentRun.id)).where(
+            AgentRun.organization_id == organization_id,
+            AgentRun.created_at >= start,
+            AgentRun.created_at < end,
+            AgentRun.status == RunStatus.COMPLETED.value,
+            AgentRun.cost_status == "unpriced",
+        )
+    )
     reserved = (active or 0) * (policy.max_run_cost_micros or 0) if policy else 0
     snapshot = BudgetSnapshot(
         monthly_budget_micros=policy.monthly_budget_micros if policy else None,
@@ -63,6 +72,7 @@ async def runtime_snapshot(
         max_active_runs=policy.max_active_runs if policy else 5,
         active_runs=int(active or 0),
         paused=policy.paused if policy else False,
+        unpriced_runs=int(unpriced or 0),
     )
     return policy, snapshot
 
