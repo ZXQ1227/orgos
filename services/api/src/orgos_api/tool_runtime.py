@@ -141,7 +141,12 @@ async def create_tool_call(
         organization_id=organization_id,
         run_id=run.id,
         event_type="tool.call_created",
-        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": tool_code,
+            "tool_version": tool.version, "input_hash": call.input_hash,
+            "risk_level": call.risk_level, "requires_approval": call.requires_approval,
+            "status": status,
+        },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
@@ -366,7 +371,11 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         action=f"tool_call.{call.status}",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "output_hash": call.output_hash,
+        },
     ))
     await session.commit()
     await session.refresh(call)
