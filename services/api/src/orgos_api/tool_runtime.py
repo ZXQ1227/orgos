@@ -207,6 +207,8 @@ async def approve_tool_call(
     call.approval_expires_at = call.approved_at + timedelta(minutes=15)
     call.approval_reason = reason
     call.status = "queued" if approved else "rejected"
+    call.error_code = None if approved else "approval_rejected"
+    call.error_message = None if approved else reason[:2000]
     if linked is not None:
         parent.status = "awaiting_tool_result"
     session.add(AgentRunEvent(
