@@ -15,13 +15,18 @@ depends_on = None
 def upgrade() -> None:
     op.add_column(
         "agent_tool_calls",
-        sa.Column("tool_version", sa.String(40), nullable=False, server_default="1.0.0"),
+        sa.Column("tool_version", sa.String(40), nullable=True),
     )
     op.add_column(
         "agent_tool_calls",
         sa.Column("approval_expires_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.alter_column("agent_tool_calls", "tool_version", server_default=None)
+    op.execute(sa.text(
+        "UPDATE agent_tool_calls SET tool_version = "
+        "(SELECT version FROM tool_definitions "
+        "WHERE tool_definitions.code = agent_tool_calls.tool_code)"
+    ))
+    op.alter_column("agent_tool_calls", "tool_version", nullable=False)
 
 
 def downgrade() -> None:
