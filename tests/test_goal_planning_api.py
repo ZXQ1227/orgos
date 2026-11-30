@@ -3,14 +3,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
 
 from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
 from orgos_api.planner import PlannerNotConfiguredError
 from orgos_api.planning_schemas import PlanDraft
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)
