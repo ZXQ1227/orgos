@@ -3,13 +3,12 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from orgos_api.tool_discovery import (
     AgentToolDiscoveryError,
     discover_agent_provider_tools,
     project_provider_tools,
 )
+from sqlalchemy.dialects import postgresql
 
 
 def definition(
