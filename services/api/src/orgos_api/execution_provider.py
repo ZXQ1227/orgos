@@ -1,6 +1,15 @@
+from dataclasses import dataclass
+
 import httpx
 
 from orgos_api.config import settings
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    content: str
+    input_tokens: int | None
+    output_tokens: int | None
 
 
 class ProviderError(RuntimeError):
@@ -11,24 +20,25 @@ class ProviderError(RuntimeError):
 
 
 class AgentProvider:
-    async def generate(self, agent: dict, task: dict) -> str:
+    async def generate(self, agent: dict, task: dict) -> ProviderResult:
         raise NotImplementedError
 
 
 class MockProvider(AgentProvider):
-    async def generate(self, agent: dict, task: dict) -> str:
+    async def generate(self, agent: dict, task: dict) -> ProviderResult:
         criteria = task.get("acceptance_criteria") or []
         items = "\n".join(f"- {item}" for item in criteria) or "- No criteria supplied"
-        return (
+        content = (
             f"# {task['title']}\n\n## Result\n"
             f"Deterministic local output from {agent['display_name']}.\n\n"
             f"## Acceptance criteria\n{items}\n\n"
             "## Limitations\nMock output only; no external research or side effects were performed."
         )
+        return ProviderResult(content=content, input_tokens=0, output_tokens=0)
 
 
 class OpenAICompatibleProvider(AgentProvider):
-    async def generate(self, agent: dict, task: dict) -> str:
+    async def generate(self, agent: dict, task: dict) -> ProviderResult:
         if not settings.agent_runtime_api_key:
             raise ProviderError("provider_not_configured", "AGENT_RUNTIME_API_KEY is not configured.")
         if not agent.get("model"):
@@ -54,10 +64,16 @@ class OpenAICompatibleProvider(AgentProvider):
                     },
                 )
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+                payload = response.json()
+                content = payload["choices"][0]["message"]["content"]
                 if not isinstance(content, str) or not content.strip():
                     raise ProviderError("empty_output", "Provider returned empty output.")
-                return content
+                usage = payload.get("usage") or {}
+                return ProviderResult(
+                    content=content,
+                    input_tokens=usage.get("prompt_tokens"),
+                    output_tokens=usage.get("completion_tokens"),
+                )
         except ProviderError:
             raise
         except httpx.HTTPStatusError as exc:
