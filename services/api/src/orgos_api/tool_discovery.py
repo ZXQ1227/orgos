@@ -15,6 +15,8 @@ SUPPORTED_EXECUTION_MODES = frozenset({"in_process", "isolated_container"})
 FUNCTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_TOOL_DESCRIPTION_CHARS = 1024
 MAX_TOOL_SCHEMA_BYTES = 16_000
+MAX_PROVIDER_TOOLS = 20
+SUPPORTED_PROVIDERS = frozenset({"openai", "openai-compatible"})
 
 
 class AgentToolDiscoveryError(ValueError):
@@ -48,6 +50,10 @@ def project_provider_tools(definitions: Iterable[ToolDefinition]) -> tuple[Provi
         if len(encoded) > MAX_TOOL_SCHEMA_BYTES:
             raise AgentToolDiscoveryError("tool_schema_too_large", "Tool schema exceeds 16 KB.")
         projected.append(ProviderTool(definition.code, definition.description, copy.deepcopy(schema)))
+    if len(projected) > MAX_PROVIDER_TOOLS:
+        raise AgentToolDiscoveryError(
+            "too_many_provider_tools", f"Agent has more than {MAX_PROVIDER_TOOLS} provider-visible tools."
+        )
     return tuple(projected)
 
 
@@ -55,11 +61,16 @@ async def discover_agent_provider_tools(
     session: AsyncSession, organization_id: UUID, agent_id: UUID
 ) -> tuple[ProviderTool, ...]:
     """Return enabled, compatible tools explicitly granted to this Agent in this organization."""
-    agent_exists = await session.scalar(select(AgentInstance.id).where(
+    agent = await session.scalar(select(AgentInstance).where(
         AgentInstance.id == agent_id, AgentInstance.organization_id == organization_id
     ))
-    if agent_exists is None:
+    if agent is None:
         raise AgentToolDiscoveryError("agent_not_found", "Agent does not exist in this organization.")
+    if agent.provider not in SUPPORTED_PROVIDERS:
+        raise AgentToolDiscoveryError(
+            "provider_tool_calling_unsupported",
+            "The configured Agent provider does not support function calling.",
+        )
     rows = await session.scalars(
         select(ToolDefinition)
         .join(AgentToolGrant, and_(
