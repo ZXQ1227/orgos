@@ -334,6 +334,8 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
     agent = await session.scalar(
         select(AgentInstance).where(AgentInstance.id == run.agent_id).with_for_update()
     )
+    if run.status == RunStatus.RUNNING.value and run.started_at is not None and agent is not None:
+        await persist_attempt_usage(session, run, agent)
     scope_valid = (
         task is not None
         and agent is not None
@@ -374,8 +376,6 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
             DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.RUNNING
         ).status.value
     previous_status = run.status
-    if previous_status == RunStatus.RUNNING.value and run.started_at is not None:
-        await persist_attempt_usage(session, run, agent)
     is_continuation = previous_status == RunStatus.QUEUED.value and run.started_at is not None
     run.status = RunStatus.RUNNING.value
     if not is_continuation:
