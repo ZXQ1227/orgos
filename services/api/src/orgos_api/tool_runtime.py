@@ -1,0 +1,284 @@
+import ast
+import hashlib
+import json
+import math
+from datetime import UTC, datetime
+from uuid import UUID
+
+import httpx
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.config import settings
+from orgos_api.models import (
+    AgentInstance,
+    AgentRun,
+    AgentRunEvent,
+    AgentToolCall,
+    AgentToolGrant,
+    AuditEvent,
+    ToolDefinition,
+)
+
+MAX_TOOL_INPUT_BYTES = 32_000
+MAX_TOOL_OUTPUT_BYTES = 64_000
+
+
+def _json_hash(value: dict) -> str:
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _calculate(expression: str) -> float | int:
+    if len(expression) > 500:
+        raise ValueError("Expression is too long.")
+    tree = ast.parse(expression, mode="eval")
+
+    def visit(node: ast.AST) -> float | int:
+        if isinstance(node, ast.Expression):
+            return visit(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in {
+            ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow
+        }:
+            left, right = visit(node.left), visit(node.right)
+            if isinstance(node.op, ast.Pow) and abs(right) > 12:
+                raise ValueError("Exponent is outside the allowed range.")
+            result = {
+                ast.Add: lambda: left + right,
+                ast.Sub: lambda: left - right,
+                ast.Mult: lambda: left * right,
+                ast.Div: lambda: left / right,
+                ast.FloorDiv: lambda: left // right,
+                ast.Mod: lambda: left % right,
+                ast.Pow: lambda: left**right,
+            }[type(node.op)]()
+            if not math.isfinite(float(result)) or abs(result) > 1e100:
+                raise ValueError("Calculation result is outside the allowed range.")
+            return result
+        if isinstance(node, ast.UnaryOp) and type(node.op) in {ast.UAdd, ast.USub}:
+            value = visit(node.operand)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        raise ValueError("Only numeric arithmetic is allowed.")
+
+    return visit(tree)
+
+
+async def create_tool_call(
+    session: AsyncSession,
+    organization_id: UUID,
+    run_id: UUID,
+    tool_code: str,
+    input_data: dict,
+    idempotency_key: str,
+) -> AgentToolCall:
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == run_id, AgentRun.organization_id == organization_id
+        ).with_for_update()
+    )
+    if run is None:
+        raise HTTPException(404, "Execution run not found.")
+    if run.status != "running":
+        raise HTTPException(409, "Tools can only be invoked by an actively running Agent run.")
+    existing = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.organization_id == organization_id,
+            AgentToolCall.idempotency_key == idempotency_key,
+        )
+    )
+    if existing:
+        if existing.run_id != run_id or existing.tool_code != tool_code:
+            raise HTTPException(409, "Idempotency key belongs to a different tool call.")
+        return existing
+    tool = await session.get(ToolDefinition, tool_code)
+    if tool is None or not tool.enabled:
+        raise HTTPException(404, "Tool is not registered or is disabled.")
+    grant = await session.scalar(
+        select(AgentToolGrant).where(
+            AgentToolGrant.organization_id == organization_id,
+            AgentToolGrant.agent_id == run.agent_id,
+            AgentToolGrant.tool_code == tool_code,
+            AgentToolGrant.enabled.is_(True),
+        )
+    )
+    if grant is None:
+        raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
+    encoded = json.dumps(input_data, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(encoded) > MAX_TOOL_INPUT_BYTES:
+        raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
+    status = "awaiting_approval" if tool.requires_approval else "queued"
+    call = AgentToolCall(
+        organization_id=organization_id,
+        run_id=run.id,
+        agent_id=run.agent_id,
+        tool_code=tool_code,
+        idempotency_key=idempotency_key,
+        input_json=input_data,
+        input_hash=_json_hash(input_data),
+        status=status,
+        risk_level=tool.risk_level,
+        requires_approval=tool.requires_approval,
+    )
+    session.add(call)
+    await session.flush()
+    session.add(AgentRunEvent(
+        organization_id=organization_id,
+        run_id=run.id,
+        event_type="tool.call_created",
+        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+    ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="agent",
+        actor_id=str(run.agent_id),
+        action="tool_call.created",
+        aggregate_type="agent_run",
+        aggregate_id=run.id,
+        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+    ))
+    await session.commit()
+    await session.refresh(call)
+    return call
+
+
+async def approve_tool_call(
+    session: AsyncSession,
+    organization_id: UUID,
+    call_id: UUID,
+    approved: bool,
+    reason: str,
+) -> AgentToolCall:
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call_id,
+            AgentToolCall.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if call is None:
+        raise HTTPException(404, "Tool call not found.")
+    if call.status != "awaiting_approval":
+        raise HTTPException(409, "Tool call is not awaiting approval.")
+    call.approved_by = "human:local-dev"
+    call.approved_at = datetime.now(UTC)
+    call.approval_reason = reason
+    call.status = "queued" if approved else "rejected"
+    session.add(AgentRunEvent(
+        organization_id=organization_id,
+        run_id=call.run_id,
+        event_type="tool.call_approved" if approved else "tool.call_rejected",
+        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+    ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id="human:local-dev",
+        action="tool_call.approved" if approved else "tool_call.rejected",
+        aggregate_type="agent_run",
+        aggregate_id=call.run_id,
+        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+    ))
+    await session.commit()
+    await session.refresh(call)
+    return call
+
+
+async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
+    call = await session.scalar(
+        select(AgentToolCall)
+        .where(AgentToolCall.status == "queued")
+        .order_by(AgentToolCall.created_at)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    if call is None:
+        return None
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == call.run_id,
+            AgentRun.organization_id == call.organization_id,
+        )
+    )
+    if run is None or run.status != "running":
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "parent_run_not_running"
+        call.error_message = "Parent Agent run is no longer active."
+        await session.commit()
+        return None
+    call.status = "running"
+    call.started_at = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(call)
+    return call
+
+
+async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCall:
+    call = await session.scalar(
+        select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
+    )
+    if call is None or call.status != "running":
+        raise RuntimeError("Tool call is not claimed.")
+    tool = await session.get(ToolDefinition, call.tool_code)
+    try:
+        if tool is None or not tool.enabled:
+            raise ValueError("Tool is no longer enabled.")
+        if _json_hash(call.input_json) != call.input_hash:
+            raise ValueError("Tool input integrity check failed.")
+        if call.tool_code == "calculator":
+            expression = call.input_json.get("expression")
+            if not isinstance(expression, str):
+                raise ValueError("expression must be a string.")
+            result = {"value": _calculate(expression)}
+        elif call.tool_code == "python_sandbox":
+            code = call.input_json.get("code")
+            if not isinstance(code, str) or not code.strip():
+                raise ValueError("code must be a non-empty string.")
+            transport = httpx.AsyncHTTPTransport(uds=settings.sandbox_socket_path)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://sandbox", timeout=tool.timeout_seconds
+            ) as client:
+                response = await client.post("/execute", json={"code": code})
+                response.raise_for_status()
+                result = response.json()
+        else:
+            raise ValueError("No executor is registered for this tool.")
+        output = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(output) > MAX_TOOL_OUTPUT_BYTES:
+            raise ValueError("Tool output exceeds the 64 KB limit.")
+        call.result_json = result
+        call.output_hash = hashlib.sha256(output).hexdigest()
+        call.status = "completed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = None
+        call.error_message = None
+    except (ValueError, httpx.HTTPError) as exc:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "tool_execution_failed"
+        call.error_message = str(exc)[:2000]
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type=f"tool.call_{call.status}",
+        payload={
+            "tool_call_id": str(call.id),
+            "tool_code": call.tool_code,
+            "output_hash": call.output_hash,
+            "error_code": call.error_code,
+        },
+    ))
+    session.add(AuditEvent(
+        organization_id=call.organization_id,
+        actor_type="system",
+        actor_id="orgos:tool-worker",
+        action=f"tool_call.{call.status}",
+        aggregate_type="agent_run",
+        aggregate_id=call.run_id,
+        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code},
+    ))
+    await session.commit()
+    await session.refresh(call)
+    return call
