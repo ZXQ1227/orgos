@@ -21,7 +21,7 @@ def action_hash(task: Task, agent: AgentInstance) -> str:
         "task_id": str(task.id), "agent_id": str(agent.id), "title": task.title,
         "description": task.description, "acceptance_criteria": task.acceptance_criteria,
         "risk_level": task.risk_level, "required_capabilities": task.required_capabilities,
-        "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,
+        "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,\n        "provider": agent.provider,\n        "model": agent.model,
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -206,9 +206,18 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     task = await session.get(Task, run.task_id)
     agent = await session.get(AgentInstance, run.agent_id)
     role = await session.get(Role, agent.role_id) if agent else None
-    if task is None or agent is None or role is None or action_hash(task, agent) != run.action_hash:
-        raise RuntimeError("Execution context changed or incomplete")
-    provider = provider_for(agent.provider)
+    if task is None or agent is None or role is None:
+        await record_failure(
+            session, run_id, worker_id, "execution_context_missing",
+            "Task, Agent or Role record is missing.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    if action_hash(task, agent) != run.action_hash:
+        await record_failure(
+            session, run_id, worker_id, "execution_scope_changed",
+            "Execution scope changed after authorization.", False,
+        )
+        return await session.get(AgentRun, run_id)
     task_data = {
         "id": str(task.id), "title": task.title, "description": task.description,
         "risk_level": task.risk_level, "acceptance_criteria": task.acceptance_criteria,
@@ -218,6 +227,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     add_event(session, run, "provider.started", {"provider": agent.provider, "model": agent.model})
     await session.commit()
     try:
+        provider = provider_for(agent.provider)
         content = await provider.generate(agent_data, task_data)
     except ProviderError as exc:
         await record_failure(session, run_id, worker_id, exc.code, str(exc), exc.retryable)
