@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
 from orgos_api.execution_provider import ProviderToolCall, ProviderTurnResult
+from orgos_api.execution_service import claim_next_run, execute_run
 from orgos_api.main import app
 from orgos_api.models import (
     AgentRun,
@@ -22,7 +23,6 @@ from orgos_api.tool_runtime import (
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
-import orgos_api.execution_service as execution_service
 
 
 @pytest.fixture(autouse=True)
@@ -199,12 +199,12 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     run_id = UUID(run_response.json()["id"])
 
     provider = CalculatorLoopProvider()
-    monkeypatch.setattr(execution_service, "provider_for", lambda _: provider)
+    monkeypatch.setattr("orgos_api.execution_service.provider_for", lambda _: provider)
 
     async with factory() as session:
-        claimed = await execution_service.claim_next_run(session, "orchestration-test-worker")
+        claimed = await claim_next_run(session, "orchestration-test-worker")
         assert claimed is not None
-        first = await execution_service.execute_run(
+        first = await execute_run(
             session, run_id, "orchestration-test-worker"
         )
         assert first.status == "awaiting_tool_result"
