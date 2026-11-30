@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import String, cast, exists, select
 
 from orgos_api.database import get_session_factory
-from orgos_api.models import AgentRunEvent, AgentToolCall
+from orgos_api.models import AgentRun, AgentRunEvent, AgentToolCall
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
@@ -39,7 +39,12 @@ async def run_tool_worker() -> None:
                     == cast(AgentToolCall.id, String),
                 ))
                 terminal = await session.scalars(
-                    select(AgentToolCall).where(
+                    select(AgentToolCall)
+                    .join(AgentRun, AgentRun.id == AgentToolCall.run_id)
+                    .where(
+                        AgentRun.status.in_({
+                            "running", "awaiting_tool_approval", "awaiting_tool_result", "queued"
+                        }),
                         AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled"}),
                         linked_call,
                         ~delivered_result,
