@@ -1,7 +1,6 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
@@ -14,7 +13,6 @@ from orgos_api.execution_schemas import (
     RuntimePolicyUpdate,
     UsageSummaryRead,
 )
-from orgos_api.execution_service import approve_run
 from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
