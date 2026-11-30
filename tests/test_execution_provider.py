@@ -210,7 +210,7 @@ async def test_mock_provider_is_deterministic_and_does_not_fake_tool_calls() -> 
         [{"role": "user", "content": "Write a short report."}],
     )
 
-    assert result.content == "Write a short report."
+    assert result.content == "Deterministic mock turn response."
     assert result.tool_calls == ()
     assert result.input_tokens == 0
     assert result.output_tokens == 0
