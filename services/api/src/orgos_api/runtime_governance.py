@@ -91,7 +91,8 @@ async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
             AgentRun.organization_id == organization_id,
             AgentRun.created_at >= start,
             AgentRun.created_at < end,
-            AgentRun.status == RunStatus.COMPLETED.value,
+            AgentRun.status.in_([RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]),
+            AgentRun.attempt_count > 0,
             AgentRun.cost_status == "unpriced",
         )
     )
