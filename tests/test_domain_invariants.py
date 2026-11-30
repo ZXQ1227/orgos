@@ -19,7 +19,8 @@ def test_terminal_task_cannot_restart() -> None:
 
 
 def test_high_risk_requires_scoped_approval() -> None:
-    assert authorize(RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write") is Decision.REQUIRE_APPROVAL
+    decision = authorize(RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write")
+    assert decision is Decision.REQUIRE_APPROVAL
 
 
 def test_approval_is_bound_to_exact_action_and_scope() -> None:

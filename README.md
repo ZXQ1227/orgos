@@ -11,7 +11,7 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 - Next.js console placeholder with a production build check
 - PostgreSQL/pgvector, Redis and MinIO local infrastructure
 - Containerized API and Docker Compose smoke test
-- Python lint, format, unit and PostgreSQL integration checks
+- Python lint, unit and PostgreSQL integration checks
 - Frontend build in GitHub Actions
 
 Agent orchestration, LLM providers, OpenHands execution and autonomous external actions are intentionally **not** implemented yet.
@@ -47,10 +47,11 @@ uvicorn orgos_api.main:app --reload --app-dir services/api/src
 ~~~bash
 pytest
 ruff check .
-ruff format --check .
 cd apps/web && npm install && npm run build
 cd ../..
 docker compose config --quiet
+docker compose up -d --build
+curl --fail http://localhost:8000/health/ready
 ~~~
 
 The PostgreSQL integration test runs when `DATABASE_URL` is set. Without it, readiness correctly returns HTTP 503 rather than claiming that an unavailable database is ready.

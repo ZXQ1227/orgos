@@ -16,7 +16,12 @@ class TaskStatus(StrEnum):
 ALLOWED_TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
     TaskStatus.BACKLOG: {TaskStatus.READY, TaskStatus.CANCELLED},
     TaskStatus.READY: {TaskStatus.RUNNING, TaskStatus.CANCELLED},
-    TaskStatus.RUNNING: {TaskStatus.BLOCKED, TaskStatus.REVIEW, TaskStatus.FAILED, TaskStatus.CANCELLED},
+    TaskStatus.RUNNING: {
+        TaskStatus.BLOCKED,
+        TaskStatus.REVIEW,
+        TaskStatus.FAILED,
+        TaskStatus.CANCELLED,
+    },
     TaskStatus.BLOCKED: {TaskStatus.READY, TaskStatus.CANCELLED, TaskStatus.FAILED},
     TaskStatus.REVIEW: {TaskStatus.DONE, TaskStatus.READY, TaskStatus.FAILED},
     TaskStatus.DONE: set(),
