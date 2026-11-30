@@ -172,7 +172,7 @@ export default function Home() {
       <div className="onboarding-card">
         <div className="eyebrow">YOUR AI COMPANY STARTS HERE</div>
         <h1>先建立你的第一家公司。</h1>
-        <p>创建组织后，你就可以定义部门、岗位、经营目标和任务。Agent 执行能力将在后续阶段接入。</p>
+        <p>创建组织后，你可以定义部门、岗位、经营目标和任务，并通过执行控制台观察和治理 Agent 运行。</p>
         <form onSubmit={createOrganization} className="stack-form">
           <Field label="公司名称"><input required value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="例如：OrgOS Studio" /></Field>
           <Field label="唯一标识（英文小写）"><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={orgSlug} onChange={(e) => setOrgSlug(e.target.value)} placeholder="orgos-studio" /></Field>
@@ -199,7 +199,7 @@ export default function Home() {
       </aside>
 
       <section className="main-panel">
-        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><a className="text-button" href="/planning">✳ AI 计划审批</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
+        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><a className="text-button" href="/planning">✳ AI 计划审批</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><a className="text-button" href="/execution">▶ 执行控制台</a><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
         <div className="content">
           {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
           {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}
@@ -265,7 +265,7 @@ export default function Home() {
             <div className="agent-grid">{snapshot.agents.map((agent) => <article className="panel-card agent-card" key={agent.id}><div className="agent-avatar">✳</div><div className="agent-info"><h2>{agent.display_name}</h2><p>{roleById.get(agent.role_id) || "未识别岗位"}</p><span className="pill neutral">{agent.status}</span></div><div className="agent-model">{agent.provider || "Provider 未配置"}{agent.model ? ` · ${agent.model}` : ""}</div></article>)}</div>
             {!snapshot.agents.length && <div className="empty-state">Agent 名册还是空的。</div>}
           </>}
-          <footer className="footer-note">OrgOS · 组织事实与业务状态以 PostgreSQL 为准 · Agent 自主执行尚未启用</footer>
+          <footer className="footer-note">OrgOS · 组织事实与业务状态以 PostgreSQL 为准 · Agent 执行受风险审批与运行策略约束</footer>
         </div>
       </section>
     </main>
