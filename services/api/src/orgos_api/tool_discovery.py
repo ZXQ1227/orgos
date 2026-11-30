@@ -1,0 +1,72 @@
+import copy
+import json
+import re
+from collections.abc import Iterable
+from uuid import UUID
+
+from jsonschema import Draft202012Validator, SchemaError
+from sqlalchemy import and_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.execution_provider import ProviderTool
+from orgos_api.models import AgentInstance, AgentToolGrant, ToolDefinition
+
+SUPPORTED_EXECUTION_MODES = frozenset({"in_process", "isolated_container"})
+FUNCTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MAX_TOOL_DESCRIPTION_CHARS = 1024
+MAX_TOOL_SCHEMA_BYTES = 16_000
+
+
+class AgentToolDiscoveryError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def project_provider_tools(definitions: Iterable[ToolDefinition]) -> tuple[ProviderTool, ...]:
+    """Project already-authorized registry definitions into provider function schemas."""
+    projected: list[ProviderTool] = []
+    for definition in sorted(definitions, key=lambda item: item.code):
+        if not definition.enabled or definition.execution_mode not in SUPPORTED_EXECUTION_MODES:
+            continue
+        if not FUNCTION_NAME_PATTERN.fullmatch(definition.code):
+            raise AgentToolDiscoveryError("invalid_tool_function_name", "Invalid provider function name.")
+        if not isinstance(definition.description, str) or not definition.description.strip():
+            raise AgentToolDiscoveryError("invalid_tool_description", "Tool description is empty.")
+        if len(definition.description) > MAX_TOOL_DESCRIPTION_CHARS:
+            raise AgentToolDiscoveryError("tool_description_too_long", "Tool description exceeds 1024 chars.")
+        schema = definition.input_schema
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            raise AgentToolDiscoveryError("invalid_tool_schema", "Tool schema must be an object schema.")
+        try:
+            Draft202012Validator.check_schema(schema)
+            encoded = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except (SchemaError, TypeError, ValueError) as exc:
+            raise AgentToolDiscoveryError("invalid_tool_schema", "Tool schema is invalid JSON Schema.") from exc
+        if len(encoded) > MAX_TOOL_SCHEMA_BYTES:
+            raise AgentToolDiscoveryError("tool_schema_too_large", "Tool schema exceeds 16 KB.")
+        projected.append(ProviderTool(definition.code, definition.description, copy.deepcopy(schema)))
+    return tuple(projected)
+
+
+async def discover_agent_provider_tools(
+    session: AsyncSession, organization_id: UUID, agent_id: UUID
+) -> tuple[ProviderTool, ...]:
+    """Return enabled, compatible tools explicitly granted to this Agent in this organization."""
+    agent_exists = await session.scalar(select(AgentInstance.id).where(
+        AgentInstance.id == agent_id, AgentInstance.organization_id == organization_id
+    ))
+    if agent_exists is None:
+        raise AgentToolDiscoveryError("agent_not_found", "Agent does not exist in this organization.")
+    rows = await session.scalars(
+        select(ToolDefinition)
+        .join(AgentToolGrant, and_(
+            AgentToolGrant.tool_code == ToolDefinition.code,
+            AgentToolGrant.organization_id == organization_id,
+            AgentToolGrant.agent_id == agent_id,
+            AgentToolGrant.enabled.is_(True),
+        ))
+        .where(ToolDefinition.enabled.is_(True))
+        .order_by(ToolDefinition.code)
+    )
+    return project_provider_tools(rows.all())
