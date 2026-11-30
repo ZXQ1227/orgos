@@ -60,7 +60,10 @@ def test_projection_copies_schema_instead_of_sharing_registry_mutable_state() ->
         (definition("bad name"), "invalid_tool_function_name"),
         (definition(description="  "), "invalid_tool_description"),
         (definition(schema={"type": "array"}), "invalid_tool_schema"),
-        (definition(schema={"type": "object", "properties": {"x": {"type": "not-a-type"}}}), "invalid_tool_schema"),
+        (
+            definition(schema={"type": "object", "properties": {"x": {"type": "not-a-type"}}}),
+            "invalid_tool_schema",
+        ),
         (definition(description="x" * 1025), "tool_description_too_long"),
     ],
 )
