@@ -365,6 +365,34 @@ async def record_failure(
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return
     now = datetime.now(UTC)
+    existing_usage = await session.scalar(select(AgentUsageRecord.id).where(
+        AgentUsageRecord.run_id == run.id,
+        AgentUsageRecord.attempt_number == run.attempt_count,
+    ))
+    if existing_usage is None:
+        usage_rows = await session.scalars(select(AgentRunEvent).where(
+            AgentRunEvent.run_id == run.id,
+            AgentRunEvent.event_type == "provider.turn",
+            AgentRunEvent.payload["attempt"].as_integer() == run.attempt_count,
+        ))
+        usage_items = [row.payload for row in usage_rows.all()]
+        if usage_items:
+            agent = await session.get(AgentInstance, run.agent_id)
+            if agent is not None:
+                priced = all(item.get("cost_micros") is not None for item in usage_items)
+                session.add(AgentUsageRecord(
+                    organization_id=run.organization_id,
+                    run_id=run.id,
+                    agent_id=agent.id,
+                    attempt_number=run.attempt_count,
+                    provider=agent.provider or "unknown",
+                    model=agent.model,
+                    input_tokens=sum(item.get("input_tokens") or 0 for item in usage_items),
+                    output_tokens=sum(item.get("output_tokens") or 0 for item in usage_items),
+                    cost_micros=(
+                        sum(item["cost_micros"] for item in usage_items) if priced else None
+                    ),
+                ))
     run.error_code = code
     run.error_message = message[:2000]
     run.lease_owner = None
