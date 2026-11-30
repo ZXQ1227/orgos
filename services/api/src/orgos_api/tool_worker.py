@@ -5,7 +5,11 @@ import socket
 from uuid import uuid4
 
 from orgos_api.database import get_session_factory
-from orgos_api.tool_runtime import claim_tool_call, execute_tool_call
+from orgos_api.tool_runtime import (
+    claim_tool_call,
+    execute_tool_call,
+    resume_parent_after_tool_call,
+)
 
 logger = logging.getLogger("orgos.tool-worker")
 
@@ -22,7 +26,10 @@ async def run_tool_worker() -> None:
                 await asyncio.sleep(0.5)
                 continue
             async with factory() as session:
-                await execute_tool_call(session, call.id)
+                completed = await execute_tool_call(session, call.id)
+            if completed.status in {"completed", "failed", "cancelled"}:
+                async with factory() as session:
+                    await resume_parent_after_tool_call(session, completed.id)
         except asyncio.CancelledError:
             raise
         except Exception:
