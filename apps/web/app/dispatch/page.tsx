@@ -22,6 +22,19 @@ async function api<T>(path:string, init?:RequestInit):Promise<T> {
 }
 function Field({label,children}:{label:string;children:React.ReactNode}) { return <label className="field"><span>{label}</span>{children}</label>; }
 function scoreLabel(value:number) { return `${Math.round(value)}分`; }
+function reasonLabel(reason:string) {
+  if(reason.startsWith("missing_verified_capability:")) return `缺少已验证能力：${reason.split(":")[1]}`;
+  if(reason.startsWith("matched_capabilities:")) return `能力匹配：${reason.split(":")[1]}`;
+  if(reason.startsWith("available_capacity:")) return `剩余并发：${reason.split(":")[1]}`;
+  const labels:Record<string,string> = {
+    agent_not_available:"Agent 当前不可用",
+    dispatch_disabled:"已关闭任务分派",
+    role_mismatch:"岗位不匹配",
+    capacity_exhausted:"并发容量已满",
+    risk_ceiling_insufficient:"岗位风险上限不足"
+  };
+  return labels[reason]||reason;
+}
 
 export default function DispatchWorkspace() {
   const [orgs,setOrgs] = useState<Org[]>([]);
@@ -230,7 +243,7 @@ export default function DispatchWorkspace() {
                   <div className="candidate-info"><div className="candidate-name"><strong>{index+1}. {c.display_name||agentMap.get(c.agent_id)?.display_name||"Agent"}</strong><span className={c.eligible?"pill done":"pill blocked"}>{c.eligible?"符合条件":"不符合条件"}</span></div>
                     <small>{c.role_name||"岗位"} · {c.status} · 风险上限 {riskLabel[c.risk_ceiling]||c.risk_ceiling}</small>
                     <div className="candidate-stats"><span>综合 {scoreLabel(c.score)}</span><span>能力 {Math.round(c.capability_score*100)}%</span><span>容量 {c.active_load}/{c.max_concurrency} · 剩余 {c.remaining_capacity}</span></div>
-                    <div className="candidate-reasons">{c.reasons.map((reason,i)=><span key={i}>{reason}</span>)}</div>
+                    <div className="candidate-reasons">{c.reasons.map((reason,i)=><span key={i}>{reasonLabel(reason)}</span>)}</div>
                   </div>
                 </div>)}
                 {proposalByTask[task.id].candidate_snapshot.some(c=>c.eligible)&&<div className="confirm-box">
@@ -241,7 +254,7 @@ export default function DispatchWorkspace() {
             </article>):<div className="empty-state">当前没有待分派任务。可以创建新任务，或查看公司总览。</div>}
           </section>
           <section className="panel-card"><div className="panel-heading"><div><h2>已分派任务</h2><p>确认分派后，任务进入待执行，不会自动启动 Agent。</p></div></div>
-            {tasks.filter(t=>t.owner_agent_id).map(t=><div className="assigned-row" key={t.id}><div className="grow"><strong>{t.title}</strong><small>{agentMap.get(t.owner_agent_id!)?.display_name||"Agent"} · {riskLabel[t.risk_level]||t.risk_level}</small></div><span className={`pill ${t.status}`}>{taskLabel[t.status]||t.status}</span></div>)}
+            {tasks.filter(t=>t.owner_agent_id).map(t=><div className="assigned-row" key={t.id}><div className="grow"><strong>{t.title}</strong><small>{agentMap.get(t.owner_agent_id!)?.display_name||"Agent"} · {riskLabel[t.risk_level]||t.risk_level}</small><div className="requirement-chips">{(t.required_capabilities||[]).map(req=><span key={req.code}>{req.code} · ≥{req.min_proficiency}/5</span>)}</div></div><span className={`pill ${t.status}`}>{taskLabel[t.status]||t.status}</span></div>)}
           </section>
         </>}
         <footer className="footer-note">OrgOS · 调度决策可解释、人工确认、服务端复核 · 当前不启动 Agent 执行</footer>
