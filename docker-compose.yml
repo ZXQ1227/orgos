@@ -67,6 +67,13 @@ services:
       AGENT_RUNTIME_TIMEOUT_SECONDS: ${AGENT_RUNTIME_TIMEOUT_SECONDS:-90}
       AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS: ${AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS:-}
       AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS: ${AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS:-}
+      SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
+      SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
+    volumes:
+      - sandbox_socket:/run/orgos-sandbox
+    depends_on:
+      sandbox:
+        condition: service_started
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -82,6 +89,44 @@ services:
       timeout: 3s
       retries: 20
       start_period: 10s
+
+  tool-worker:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["python", "-m", "orgos_api.tool_worker"]
+    environment:
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
+      SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
+      SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
+    volumes:
+      - sandbox_socket:/run/orgos-sandbox
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox:
+        condition: service_started
+    restart: unless-stopped
+
+  sandbox:
+    build:
+      context: .
+      dockerfile: services/sandbox/Dockerfile
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 192m
+    cpus: 0.50
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    volumes:
+      - sandbox_socket:/run/orgos-sandbox
+    restart: unless-stopped
 
   worker:
     build:
@@ -106,3 +151,4 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  sandbox_socket:
