@@ -21,7 +21,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await close_database()
 
 
-app = FastAPI(title="OrgOS API", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="OrgOS API", version="0.5.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(api_router)
 app.include_router(planning_router)
@@ -38,4 +38,4 @@ async def integrity_error_handler(_: Request, __: IntegrityError) -> JSONRespons
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {"name": "OrgOS", "phase": "2.3"}
+    return {"name": "OrgOS", "phase": "2.4"}
