@@ -8,6 +8,7 @@ from jsonschema import Draft202012Validator, SchemaError
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderTool
 from orgos_api.models import AgentInstance, AgentToolGrant, ToolDefinition
 
@@ -88,4 +89,7 @@ async def discover_agent_provider_tools(
         .where(ToolDefinition.enabled.is_(True))
         .order_by(ToolDefinition.code)
     )
-    return project_provider_tools(rows.all())
+    definitions = rows.all()
+    if not settings.sandbox_python_enabled:
+        definitions = [item for item in definitions if item.code != "python_sandbox"]
+    return project_provider_tools(definitions)
