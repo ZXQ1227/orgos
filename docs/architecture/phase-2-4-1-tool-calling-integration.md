@@ -192,3 +192,23 @@ This branch is based on `phase-2-4/tool-runtime-sandbox`. Merge order remains:
 1. Phase 2.3.1 PR #9.
 2. Phase 2.4 PR #10.
 3. Phase 2.4.1 PR from this branch, retargeted to `main` after its parent is merged.
+
+
+## Slice B: Agent-scoped Tool Discovery
+
+Implemented in `orgos_api.tool_discovery`:
+
+- `discover_agent_provider_tools(session, organization_id, agent_id)` first verifies that the Agent belongs to the requested organization.
+- The Registry/Grant join requires the same organization ID, exact Agent ID, enabled Grant, and enabled ToolDefinition.
+- The provider projection is deterministic (sorted by tool code) and includes only the execution modes currently understood by the Tool Runtime: `in_process` and `isolated_container`.
+- Function names must match the provider-safe identifier format; descriptions are non-empty and bounded; input schemas must be valid Draft 2020-12 object schemas and remain within the 16 KB projection limit.
+- Schema objects are deep-copied so provider/request mutation cannot modify registry state.
+- Invalid enabled definitions fail closed rather than silently exposing a malformed function or accidentally widening access.
+
+The discovery function is an internal service, not a public endpoint. It does not create grants and does not replace execution-time authorization in `create_tool_call` / `execute_tool_call`. Those checks remain mandatory because grants or registry enablement can change after the model receives its tool list.
+
+Tests cover deterministic projection, disabled/unsupported definitions, invalid schemas and descriptions, schema-copy isolation, organization scoping, and missing/cross-organization Agent rejection.
+
+### Slice B remaining integration
+
+Slice C must call this service immediately before each provider request and pass only its returned `ProviderTool` values to `generate_turn`. The resulting provider function name must still be resolved against that exact per-turn allow-list before dispatching through Tool Runtime.
