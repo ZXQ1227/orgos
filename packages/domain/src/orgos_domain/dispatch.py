@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Iterable  # noqa: UP035
 
 
 RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -44,7 +43,7 @@ class CandidateResult:
 
 def evaluate_candidate(
     candidate: Candidate,
-    requirements: Iterable[Requirement],
+    requirements: list[Requirement] | tuple[Requirement, ...],
     *,
     required_role_id: str | None,
     task_risk: str,
@@ -95,7 +94,7 @@ def evaluate_candidate(
 
 
 def rank_candidates(
-    candidates: Iterable[Candidate],
+    candidates: list[Candidate] | tuple[Candidate, ...],
     requirements: Iterable[Requirement],
     *,
     required_role_id: str | None,
