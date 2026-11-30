@@ -26,7 +26,9 @@ MAX_TOOL_OUTPUT_BYTES = 64_000
 
 
 def _json_hash(value: dict) -> str:
-    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    raw = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -87,6 +89,15 @@ async def create_tool_call(
         raise HTTPException(404, "Execution run not found.")
     if run.status != "running" or run.cancel_requested_at is not None:
         raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
+    try:
+        encoded = json.dumps(
+            input_data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+        input_hash = _json_hash(input_data)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Tool input must be finite JSON data.") from exc
+    if len(encoded) > MAX_TOOL_INPUT_BYTES:
+        raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
     existing = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.organization_id == organization_id,
@@ -97,7 +108,7 @@ async def create_tool_call(
         if (
             existing.run_id != run_id
             or existing.tool_code != tool_code
-            or existing.input_hash != _json_hash(input_data)
+            or existing.input_hash != input_hash
         ):
             raise HTTPException(409, "Idempotency key was reused with a different tool request.")
         return existing
@@ -118,9 +129,6 @@ async def create_tool_call(
         Draft202012Validator(tool.input_schema).validate(input_data)
     except (SchemaError, ValidationError) as exc:
         raise HTTPException(422, "Tool input schema validation failed.") from exc
-    encoded = json.dumps(input_data, ensure_ascii=False, separators=(",", ":")).encode()
-    if len(encoded) > MAX_TOOL_INPUT_BYTES:
-        raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
     status = "awaiting_approval" if tool.requires_approval else "queued"
     call = AgentToolCall(
         organization_id=organization_id,
@@ -130,7 +138,7 @@ async def create_tool_call(
         tool_version=tool.version,
         idempotency_key=idempotency_key,
         input_json=input_data,
-        input_hash=_json_hash(input_data),
+        input_hash=input_hash,
         status=status,
         risk_level=tool.risk_level,
         requires_approval=tool.requires_approval,
