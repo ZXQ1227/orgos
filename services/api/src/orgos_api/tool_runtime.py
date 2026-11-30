@@ -2,7 +2,7 @@ import ast
 import hashlib
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -127,6 +127,7 @@ async def create_tool_call(
         run_id=run.id,
         agent_id=run.agent_id,
         tool_code=tool_code,
+        tool_version=tool.version,
         idempotency_key=idempotency_key,
         input_json=input_data,
         input_hash=_json_hash(input_data),
@@ -193,6 +194,7 @@ async def approve_tool_call(
     ))
     call.approved_by = "human:local-dev"
     call.approved_at = datetime.now(UTC)
+    call.approval_expires_at = call.approved_at + timedelta(minutes=15)
     call.approval_reason = reason
     call.status = "queued" if approved else "rejected"
     if linked is not None:
@@ -201,7 +203,11 @@ async def approve_tool_call(
         organization_id=organization_id,
         run_id=call.run_id,
         event_type="tool.call_approved" if approved else "tool.call_rejected",
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
+        },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
@@ -280,10 +286,19 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
             raise ValueError("Parent Agent run is no longer active.")
         if grant is None:
             raise ValueError("Agent tool grant was revoked before execution.")
-        if call.requires_approval and (call.approved_at is None or not call.approved_by):
-            raise ValueError("Tool call requires a recorded human approval.")
+        if call.requires_approval and (
+            call.approved_at is None
+            or not call.approved_by
+            or call.approval_expires_at is None
+            or call.approval_expires_at <= datetime.now(UTC)
+        ):
+            raise ValueError("Tool call requires a current, recorded human approval.")
         if tool is None or not tool.enabled:
             raise ValueError("Tool is no longer enabled.")
+        if tool.version != call.tool_version:
+            raise ValueError("Tool version changed after the call was created.")
+        if tool.requires_approval and not call.requires_approval:
+            raise ValueError("Tool now requires approval; the call must be recreated.")
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
