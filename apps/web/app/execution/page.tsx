@@ -238,7 +238,8 @@ export default function ExecutionConsole() {
                 {selectedRun.approval_reason&&<div className="runtime-banner"><strong>审批记录 · {selectedRun.approved_by}</strong><span>{selectedRun.approval_reason}</span></div>}
                 <div className="runtime-actions">
                   {selectedRun.status==="awaiting_approval"&&<><button className="primary-button compact" disabled={busy} onClick={()=>approve(selectedRun,true)}>批准执行</button><button className="subtle-danger" disabled={busy} onClick={()=>approve(selectedRun,false)}>拒绝</button></>}
-                  {active.includes(selectedRun.status)&&<button className="subtle-danger" disabled={busy} onClick={()=>cancel(selectedRun)}>请求取消</button>}
+                  {active.includes(selectedRun.status)&&!selectedRun.cancel_requested_at&&<button className="subtle-danger" disabled={busy} onClick={()=>cancel(selectedRun)}>请求取消</button>}
+                  {selectedRun.cancel_requested_at&&<span className="pill neutral">已请求取消</span>}
                   {["failed","cancelled"].includes(selectedRun.status)&&<button className="primary-button compact" disabled={busy||policy?.paused} onClick={()=>retry(selectedRun)}>人工重试</button>}
                 </div>
                 <div className="runtime-section"><h3>执行事件</h3>{events.map(event=><div className="timeline-row" key={event.id}><span className="timeline-dot"/><div><strong>{event.event_type}</strong><small>{date(event.occurred_at)}</small>{Object.keys(event.payload).length>0&&<pre>{JSON.stringify(event.payload,null,2)}</pre>}</div></div>)}{!events.length&&<div className="empty-state">暂无事件。</div>}</div>
