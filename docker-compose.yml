@@ -75,7 +75,7 @@ services:
       postgres:
         condition: service_healthy
       sandbox:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -106,7 +106,7 @@ services:
       postgres:
         condition: service_healthy
       sandbox:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
   sandbox-socket-init:
@@ -132,6 +132,11 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - sandbox_socket:/run/orgos-sandbox
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; assert os.path.exists('/run/orgos-sandbox/sandbox.sock')"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
     depends_on:
       sandbox-socket-init:
         condition: service_completed_successfully
