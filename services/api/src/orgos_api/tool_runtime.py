@@ -7,7 +7,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,8 +116,8 @@ async def create_tool_call(
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
     try:
         Draft202012Validator(tool.input_schema).validate(input_data)
-    except ValidationError as exc:
-        raise HTTPException(422, f"Tool input does not match its schema: {exc.message}") from exc
+    except (SchemaError, ValidationError) as exc:
+        raise HTTPException(422, "Tool input schema validation failed.") from exc
     encoded = json.dumps(input_data, ensure_ascii=False, separators=(",", ":")).encode()
     if len(encoded) > MAX_TOOL_INPUT_BYTES:
         raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
@@ -353,7 +353,9 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         SyntaxError,
         RecursionError,
         MemoryError,
+        SchemaError,
         ValidationError,
+        TypeError,
         httpx.HTTPError,
     ) as exc:
         call.status = "failed"
