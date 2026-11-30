@@ -134,6 +134,22 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     assert agent.status_code == 201, agent.text
     agent_id = agent.json()["id"]
 
+    capability = client.post(
+        f"/api/v1/organizations/{organization_id}/agents/{agent_id}/capabilities",
+        json={
+            "code": "calculation.basic",
+            "proficiency": 4,
+            "evidence": "Verified arithmetic execution fixture",
+        },
+    )
+    assert capability.status_code == 201, capability.text
+    verified = client.post(
+        f"/api/v1/organizations/{organization_id}/agents/{agent_id}/capabilities/"
+        f"{capability.json()['id']}/verification",
+        json={"verified": True, "reason": "Reviewed deterministic calculator fixture"},
+    )
+    assert verified.status_code == 200, verified.text
+
     task = client.post(
         f"/api/v1/organizations/{organization_id}/tasks",
         json={
@@ -142,6 +158,9 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
             "owner_role_id": role.json()["id"],
             "risk_level": "low",
             "acceptance_criteria": ["The result is correct"],
+            "required_capabilities": [
+                {"code": "calculation.basic", "min_proficiency": 3}
+            ],
         },
     )
     assert task.status_code == 201, task.text
