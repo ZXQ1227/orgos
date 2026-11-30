@@ -3,7 +3,12 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from orgos_api.tool_runtime import _calculate, resume_parent_after_tool_call
+from orgos_api.tool_runtime import (
+    _calculate,
+    _json_hash,
+    execute_tool_call,
+    resume_parent_after_tool_call,
+)
 
 
 def test_calculator_supports_bounded_arithmetic() -> None:
@@ -119,3 +124,98 @@ async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
         for item in session.add.call_args_list
     )
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="calculator",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"expression": "6 * 7"},
+        input_hash=_json_hash({"expression": "6 * 7"}),
+        requires_approval=False,
+        approved_at=None,
+        approved_by=None,
+        approval_expires_at=None,
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="1.0.0",
+        requires_approval=False,
+        input_schema={
+            "type": "object",
+            "required": ["expression"],
+            "properties": {"expression": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "completed"
+    assert result.result_json == {"value": 42}
+    assert result.output_hash is not None
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="calculator",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"expression": "1 + 1"},
+        input_hash=_json_hash({"expression": "1 + 1"}),
+        requires_approval=False,
+        approved_at=None,
+        approved_by=None,
+        approval_expires_at=None,
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="2.0.0",
+        requires_approval=False,
+        input_schema={"type": "object"},
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "failed"
+    assert result.error_code == "tool_execution_failed"
+    assert "version changed" in result.error_message
+    assert result.result_json is None
