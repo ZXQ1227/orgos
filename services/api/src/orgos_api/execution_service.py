@@ -21,7 +21,9 @@ def action_hash(task: Task, agent: AgentInstance) -> str:
         "task_id": str(task.id), "agent_id": str(agent.id), "title": task.title,
         "description": task.description, "acceptance_criteria": task.acceptance_criteria,
         "risk_level": task.risk_level, "required_capabilities": task.required_capabilities,
-        "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,\n        "provider": agent.provider,\n        "model": agent.model,
+        "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,
+        "provider": agent.provider,
+        "model": agent.model,
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
