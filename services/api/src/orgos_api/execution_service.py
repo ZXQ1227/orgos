@@ -59,7 +59,8 @@ async def runtime_snapshot(
             AgentRun.organization_id == organization_id,
             AgentRun.created_at >= start,
             AgentRun.created_at < end,
-            AgentRun.status == RunStatus.COMPLETED.value,
+            AgentRun.status.in_([RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]),
+            AgentRun.attempt_count > 0,
             AgentRun.cost_status == "unpriced",
         )
     )
@@ -426,10 +427,15 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         return run
     digest = hashlib.sha256(content.encode()).hexdigest()
     cost = calculate_cost_micros(provider_result.input_tokens, provider_result.output_tokens)
-    run.input_tokens = provider_result.input_tokens or 0
-    run.output_tokens = provider_result.output_tokens or 0
-    run.total_cost_micros = cost
-    run.cost_status = "priced" if cost is not None else "unpriced"
+    run.input_tokens += provider_result.input_tokens or 0
+    run.output_tokens += provider_result.output_tokens or 0
+    prior_cost_status = run.cost_status
+    if cost is None or (run.attempt_count > 1 and prior_cost_status != "priced"):
+        run.total_cost_micros = None
+        run.cost_status = "unpriced"
+    else:
+        run.total_cost_micros = (run.total_cost_micros or 0) + cost
+        run.cost_status = "priced"
     session.add(AgentUsageRecord(
         organization_id=run.organization_id,
         run_id=run.id,
@@ -475,7 +481,12 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         await session.commit()
         await session.refresh(run)
         return run
-    if policy and policy.max_run_cost_micros is not None and cost is not None and cost > policy.max_run_cost_micros:
+    if (
+        policy
+        and policy.max_run_cost_micros is not None
+        and run.total_cost_micros is not None
+        and run.total_cost_micros > policy.max_run_cost_micros
+    ):
         run.status = RunStatus.FAILED.value
         run.error_code = "run_cost_limit_exceeded"
         run.error_message = "Actual provider cost exceeded the configured per-run cap."
@@ -485,7 +496,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         task.status = transition(
             DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.FAILED
         ).status.value
-        add_event(session, run, "run.failed", {"code": run.error_code, "cost_micros": cost})
+        add_event(session, run, "run.failed", {"code": run.error_code, "cost_micros": run.total_cost_micros})
         await session.commit()
         await session.refresh(run)
         return run
