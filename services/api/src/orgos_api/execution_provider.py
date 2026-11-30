@@ -283,7 +283,9 @@ class OpenAICompatibleProvider(AgentProvider):
         except httpx.HTTPError as exc:
             raise ProviderError("provider_error", "Provider request failed.", True) from exc
         except (TypeError, ValueError) as exc:
-            raise ProviderError("invalid_provider_response", "Provider returned an invalid response.", True) from exc
+            raise ProviderError(
+                "invalid_provider_response", "Provider returned an invalid response.", True
+            ) from exc
 
 
 def provider_for(name: str | None) -> AgentProvider:
