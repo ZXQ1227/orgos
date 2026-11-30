@@ -7,11 +7,20 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.execution_provider import ProviderError, provider_for
-from orgos_api.models import AgentInstance, AgentRun, AgentRunDeliverable, AgentRunEvent, AuditEvent, Role, Task
 from orgos_domain.execution import RunStatus, policy_for_risk
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
+
+from orgos_api.execution_provider import ProviderError, provider_for
+from orgos_api.models import (
+    AgentInstance,
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    AuditEvent,
+    Role,
+    Task,
+)
 
 ACTIVE_RUNS = ["awaiting_approval", "queued", "running", "retry_wait"]
 
