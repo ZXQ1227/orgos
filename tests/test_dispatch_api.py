@@ -280,3 +280,127 @@ def test_high_risk_execution_waits_for_explicit_approval(client: TestClient) -> 
     )
     assert approval.status_code == 200, approval.text
     assert approval.json()["status"] == "queued"
+
+
+def test_runtime_policy_pause_blocks_execution_creation(client: TestClient) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+
+    policy = client.put(
+        f"/api/v1/organizations/{org_id}/runtime-policy",
+        json={
+            "monthly_budget_micros": None,
+            "max_run_cost_micros": None,
+            "max_active_runs": 5,
+            "paused": True,
+            "pause_reason": "Operator incident response",
+        },
+    )
+    assert policy.status_code == 200, policy.text
+    assert policy.json()["paused"] is True
+
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-paused-run-001"},
+    )
+    assert run.status_code == 429
+    assert "paused" in run.json()["detail"].lower()
+
+
+def test_runtime_budget_requires_model_pricing(client: TestClient) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+
+    policy = client.put(
+        f"/api/v1/organizations/{org_id}/runtime-policy",
+        json={
+            "monthly_budget_micros": 100_000_000,
+            "max_run_cost_micros": 10_000_000,
+            "max_active_runs": 5,
+            "paused": False,
+        },
+    )
+    assert policy.status_code == 200, policy.text
+
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-unpriced-budget-001"},
+    )
+    assert run.status_code == 409
+    assert "token prices" in run.json()["detail"].lower()
+
+
+def test_queued_run_can_be_cancelled_and_manually_retried(client: TestClient) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-cancel-retry-001"},
+    )
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+    cancelled = client.post(
+        f"/api/v1/organizations/{org_id}/execution-runs/{run_id}/cancel",
+        json={"reason": "Operator requested cancellation"},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+    retried = client.post(
+        f"/api/v1/organizations/{org_id}/execution-runs/{run_id}/retry",
+        json={"reason": "Retry after reviewing the task"},
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "queued"
+    assert retried.json()["attempt_count"] == 0
+
+
+def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-org-list-001"},
+    )
+    assert run.status_code == 201
+
+    runs = client.get(f"/api/v1/organizations/{org_id}/execution-runs")
+    assert runs.status_code == 200
+    assert len(runs.json()) == 1
+    usage = client.get(f"/api/v1/organizations/{org_id}/runtime-usage")
+    assert usage.status_code == 200
+    assert usage.json()["active_runs"] == 1
+    assert usage.json()["currency"] == "USD"
