@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+
 RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 STRATEGY_VERSION = "capability-fit-v1"
 
