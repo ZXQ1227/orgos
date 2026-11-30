@@ -80,3 +80,14 @@ AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS=
 Set the organization monthly budget and per-run maximum in the console. Both rates and a per-run maximum are required before monetary budgets can be enabled. Check the provider's current pricing before configuring these values.
 
 See [Phase 2.3.1 architecture and limits](docs/architecture/phase-2-3-1-execution-control-plane.md).
+
+
+## Phase 2.4: Agent Tool Runtime + Sandbox
+
+The Tool Console is available at `/tools`. Register tools, grant them explicitly to Agents, inspect calls and approve high-risk invocations. The calculator is enabled by default. Python sandbox execution is experimental and disabled by default.
+
+To unlock the experimental Python tool locally, set `SANDBOX_PYTHON_ENABLED=true` in `.env`, restart the API and tool-worker, then enable `python_sandbox` in the Tool Console and grant it to an Agent. Every invocation requires human approval.
+
+The sandbox has no network namespace, no published port, a private Unix socket, non-root execution, a read-only root filesystem, dropped Linux capabilities and resource limits. It is **not** a hardened boundary for hostile code; do not expose it to untrusted users or mount secrets into it.
+
+See [Phase 2.4 architecture and threat model](docs/architecture/phase-2-4-agent-tool-runtime-sandbox.md).
