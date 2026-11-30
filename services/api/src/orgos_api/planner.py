@@ -32,7 +32,10 @@ async def generate_goal_plan(context: dict[str, Any]) -> tuple[PlanDraft, str, s
         "Prefer 3-10 independently verifiable tasks. Every task must have concrete acceptance criteria. "
         "Dependencies use zero-based indexes into the returned tasks array. Return only valid JSON with "
         "keys: title, goal_interpretation, summary, assumptions, risks, tasks. Each task has "
-        "title, description, owner_role_code, acceptance_criteria, depends_on."
+        "title, description, owner_role_code, risk_level, required_capabilities, "
+        "acceptance_criteria, depends_on. "
+        "Use risk_level low/medium/high/critical. required_capabilities is a list of "
+        "{code, min_proficiency} objects."
     )
     user_prompt = json.dumps(context, ensure_ascii=False)
     try:

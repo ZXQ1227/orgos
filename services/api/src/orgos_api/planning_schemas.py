@@ -3,11 +3,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from orgos_api.schemas import SkillRequirement
+
 
 class PlanTaskDraft(BaseModel):
     title: str = Field(min_length=3, max_length=240)
     description: str = Field(min_length=1, max_length=4000)
     owner_role_code: str | None = Field(default=None, max_length=80)
+    risk_level: Literal["low", "medium", "high", "critical"] = "low"
+    required_capabilities: list[SkillRequirement] = Field(default_factory=list, max_length=20)
     acceptance_criteria: list[str] = Field(min_length=1, max_length=12)
     depends_on: list[int] = Field(default_factory=list, max_length=20)
 

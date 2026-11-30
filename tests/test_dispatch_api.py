@@ -1,0 +1,161 @@
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from orgos_api.config import settings
+from orgos_api.main import app
+from orgos_api.models import Base
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+
+
+@pytest.fixture(autouse=True)
+def clean_database() -> Iterator[None]:
+    if not settings.database_url:
+        pytest.skip("DATABASE_URL is required for dispatch integration tests")
+    engine: Engine = create_engine(settings.database_url)
+    with engine.begin() as connection:
+        Base.metadata.drop_all(connection)
+        Base.metadata.create_all(connection)
+    yield
+    with engine.begin() as connection:
+        Base.metadata.drop_all(connection)
+    engine.dispose()
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def setup_dispatch(client: TestClient, *, verified: bool = True) -> tuple[str, str, str, str]:
+    org = client.post("/api/v1/organizations", json={"name": "Dispatch Co", "slug": "dispatch-co"}).json()
+    role = client.post(
+        f"/api/v1/organizations/{org['id']}/roles",
+        json={
+            "name": "Research",
+            "code": "research",
+            "responsibility": "Research and synthesis",
+            "risk_ceiling": "high",
+        },
+    ).json()
+    agent = client.post(
+        f"/api/v1/organizations/{org['id']}/agents",
+        json={
+            "role_id": role["id"],
+            "display_name": "Research Agent",
+            "max_concurrency": 1,
+            "dispatch_enabled": True,
+        },
+    )
+    assert agent.status_code == 201, agent.text
+    capability = client.post(
+        f"/api/v1/organizations/{org['id']}/agents/{agent.json()['id']}/capabilities",
+        json={
+            "code": "research.synthesis",
+            "proficiency": 4,
+            "evidence": "Reviewed evaluation fixture",
+        },
+    )
+    assert capability.status_code == 201, capability.text
+    verification_path = (
+        f"/api/v1/organizations/{org['id']}/agents/{agent.json()['id']}/"
+        f"capabilities/{capability.json()['id']}/verification"
+    )
+    verification = client.post(
+        verification_path,
+        json={"verified": verified, "reason": "Human reviewed evaluation fixture"},
+    )
+    assert verification.status_code == 200, verification.text
+    task = client.post(
+        f"/api/v1/organizations/{org['id']}/tasks",
+        json={
+            "title": "Synthesize market research",
+            "description": "Produce a sourced market summary",
+            "owner_role_id": role["id"],
+            "acceptance_criteria": ["Summary includes cited sources"],
+            "risk_level": "medium",
+            "required_capabilities": [
+                {"code": "research.synthesis", "min_proficiency": 3}
+            ],
+        },
+    )
+    assert task.status_code == 201, task.text
+    return org["id"], role["id"], agent.json()["id"], task.json()["id"]
+
+
+def test_recommendation_requires_verified_skill_and_confirmation_assigns_agent(
+    client: TestClient,
+) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    recommendation = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    )
+    assert recommendation.status_code == 201, recommendation.text
+    proposal = recommendation.json()
+    assert proposal["status"] == "pending"
+    assert proposal["candidate_snapshot"][0]["agent_id"] == agent_id
+    assert proposal["candidate_snapshot"][0]["eligible"] is True
+
+    confirmed = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "assigned"
+
+    task = client.get(f"/api/v1/organizations/{org_id}/tasks").json()[0]
+    assert task["owner_agent_id"] == agent_id
+    assert task["status"] == "ready"
+
+
+def test_unverified_skill_is_not_dispatchable(client: TestClient) -> None:
+    org_id, _, _, task_id = setup_dispatch(client, verified=False)
+    recommendation = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    )
+    assert recommendation.status_code == 201, recommendation.text
+    proposal = recommendation.json()
+    assert proposal["status"] == "no_candidate"
+    assert proposal["candidate_snapshot"][0]["eligible"] is False
+    assert any(
+        reason.startswith("missing_verified_capability")
+        for reason in proposal["candidate_snapshot"][0]["reasons"]
+    )
+
+
+def test_full_capacity_excludes_agent_from_next_recommendation(client: TestClient) -> None:
+    org_id, role_id, _, first_task_id = setup_dispatch(client)
+    first = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": first_task_id},
+    ).json()
+    confirmed = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{first['id']}/confirm",
+        json={"agent_id": first["candidate_snapshot"][0]["agent_id"]},
+    )
+    assert confirmed.status_code == 200
+
+    second_task = client.post(
+        f"/api/v1/organizations/{org_id}/tasks",
+        json={
+            "title": "Second research task",
+            "acceptance_criteria": ["Second report exists"],
+            "owner_role_id": role_id,
+            "risk_level": "low",
+            "required_capabilities": [
+                {"code": "research.synthesis", "min_proficiency": 3}
+            ],
+        },
+    )
+    assert second_task.status_code == 201, second_task.text
+    second = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": second_task.json()["id"]},
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["status"] == "no_candidate"
+    assert "capacity_exhausted" in second.json()["candidate_snapshot"][0]["reasons"]

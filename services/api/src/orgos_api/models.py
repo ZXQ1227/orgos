@@ -89,6 +89,8 @@ class AgentInstance(TimestampMixin, Base):
     model: Mapped[str | None] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(24), default="configured", nullable=False)
     config: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    max_concurrency: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dispatch_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
 
 
 class Goal(TimestampMixin, Base):
@@ -134,6 +136,8 @@ class Task(TimestampMixin, Base):
     acceptance_criteria: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     budget_limit: Mapped[int | None] = mapped_column(Integer)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    risk_level: Mapped[str] = mapped_column(String(24), default="low", nullable=False)
+    required_capabilities: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
 
 class TaskDependency(Base):
@@ -208,3 +212,44 @@ class AuditEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+
+class AgentCapability(TimestampMixin, Base):
+    __tablename__ = "agent_capabilities"
+    __table_args__ = (UniqueConstraint("agent_id", "code"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(100), nullable=False)
+    proficiency: Mapped[int] = mapped_column(Integer, nullable=False)
+    verified: Mapped[bool] = mapped_column(default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
+    evidence: Mapped[str | None] = mapped_column(Text)
+
+
+class AssignmentProposal(TimestampMixin, Base):
+    __tablename__ = "assignment_proposals"
+    __table_args__ = (Index("ix_assignment_proposals_task_status", "task_id", "status"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    strategy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    candidate_snapshot: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    selected_agent_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT")
+    )
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[str | None] = mapped_column(String(160))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
