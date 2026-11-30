@@ -42,7 +42,9 @@ def project_provider_tools(definitions: Iterable[ToolDefinition]) -> tuple[Provi
             Draft202012Validator.check_schema(schema)
             encoded = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (SchemaError, TypeError, ValueError) as exc:
-            raise AgentToolDiscoveryError("invalid_tool_schema", "Tool schema is invalid JSON Schema.") from exc
+            raise AgentToolDiscoveryError(
+                "invalid_tool_schema", "Tool schema is invalid JSON Schema."
+            ) from exc
         if len(encoded) > MAX_TOOL_SCHEMA_BYTES:
             raise AgentToolDiscoveryError("tool_schema_too_large", "Tool schema exceeds 16 KB.")
         projected.append(ProviderTool(definition.code, definition.description, copy.deepcopy(schema)))
