@@ -30,7 +30,9 @@ from orgos_api.models import (
 ACTIVE_RUNS = ["awaiting_approval", "queued", "running", "retry_wait"]
 
 
-async def runtime_snapshot(session: AsyncSession, organization_id: UUID) -> tuple[OrganizationRuntimePolicy | None, BudgetSnapshot]:
+async def runtime_snapshot(
+    session: AsyncSession, organization_id: UUID, exclude_run_id: UUID | None = None
+) -> tuple[OrganizationRuntimePolicy | None, BudgetSnapshot]:
     policy = await session.scalar(
         select(OrganizationRuntimePolicy).where(
             OrganizationRuntimePolicy.organization_id == organization_id
@@ -49,6 +51,7 @@ async def runtime_snapshot(session: AsyncSession, organization_id: UUID) -> tupl
         select(func.count(AgentRun.id)).where(
             AgentRun.organization_id == organization_id,
             AgentRun.status.in_(ACTIVE_RUNS),
+            *([AgentRun.id != exclude_run_id] if exclude_run_id else []),
         )
     )
     reserved = (active or 0) * (policy.max_run_cost_micros or 0) if policy else 0
@@ -74,8 +77,10 @@ def calculate_cost_micros(input_tokens: int | None, output_tokens: int | None) -
     return (input_tokens * input_rate + output_tokens * output_rate + 999_999) // 1_000_000
 
 
-async def enforce_runtime_policy(session: AsyncSession, organization_id: UUID) -> None:
-    policy, snapshot = await runtime_snapshot(session, organization_id)
+async def enforce_runtime_policy(
+    session: AsyncSession, organization_id: UUID, exclude_run_id: UUID | None = None
+) -> None:
+    policy, snapshot = await runtime_snapshot(session, organization_id, exclude_run_id)
     if policy is None:
         return
     estimated = policy.max_run_cost_micros
@@ -196,7 +201,7 @@ async def approve_run(
     if run.status != RunStatus.AWAITING_APPROVAL.value:
         raise HTTPException(409, "Run is not awaiting approval")
     if approved:
-        await enforce_runtime_policy(session, organization_id)
+        await enforce_runtime_policy(session, organization_id, run_id)
     task = await session.scalar(select(Task).where(Task.id == run.task_id))
     agent = await session.scalar(select(AgentInstance).where(AgentInstance.id == run.agent_id))
     if task is None or agent is None or action_hash(task, agent) != run.action_hash:
@@ -241,7 +246,7 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
     )).order_by(AgentRun.created_at).with_for_update(skip_locked=True).limit(1))
     if run is None:
         return None
-    policy, snapshot = await runtime_snapshot(session, run.organization_id)
+    policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
     estimated = policy.max_run_cost_micros if policy else None
     if policy and policy.monthly_budget_micros is not None and estimated is None:
         run.status = RunStatus.FAILED.value
