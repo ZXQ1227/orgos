@@ -1,16 +1,16 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
 WORKDIR /app
 
-COPY pyproject.toml ./
-COPY services/api ./services/api
-COPY packages/domain ./packages/domain
+COPY pyproject.toml README.md ./
+COPY services/api/src ./services/api/src
+COPY services/api/migrations ./services/api/migrations
+COPY alembic.ini ./
+COPY packages/domain/src ./packages/domain/src
 
 RUN pip install --no-cache-dir .
 
+ENV PYTHONPATH=/app/services/api/src:/app/packages/domain/src
 EXPOSE 8000
 
-CMD ["uvicorn", "orgos_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn orgos_api.main:app --host 0.0.0.0 --port 8000"]

@@ -1,0 +1,266 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.dependencies import get_session
+from orgos_api.models import (
+    AgentInstance,
+    AuditEvent,
+    Department,
+    Goal,
+    Organization,
+    Role,
+    Task,
+    TaskDependency,
+)
+from orgos_api.schemas import (
+    AgentCreate,
+    AgentRead,
+    AuditEventRead,
+    DepartmentCreate,
+    DepartmentRead,
+    GoalCreate,
+    GoalRead,
+    OrganizationCreate,
+    OrganizationRead,
+    RoleCreate,
+    RoleRead,
+    TaskCreate,
+    TaskRead,
+    TaskTransition,
+)
+from orgos_api.services import (
+    audit,
+    create_agent,
+    create_department,
+    create_goal,
+    create_role,
+    create_task,
+    ensure_dependency_is_acyclic,
+    require_organization,
+    transition_task,
+)
+
+router = APIRouter(prefix="/api/v1", tags=["organization"])
+
+
+@router.post("/organizations", response_model=OrganizationRead, status_code=201)
+async def create_organization(
+    data: OrganizationCreate, session: AsyncSession = Depends(get_session)
+) -> Organization:
+    item = Organization(**data.model_dump())
+    session.add(item)
+    await session.flush()
+    await audit(session, item.id, "organization.created", "organization", item.id)
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get("/organizations", response_model=list[OrganizationRead])
+async def list_organizations(session: AsyncSession = Depends(get_session)) -> list[Organization]:
+    result = await session.scalars(select(Organization).order_by(Organization.created_at.desc()))
+    return list(result.all())
+
+
+@router.get("/organizations/{organization_id}", response_model=OrganizationRead)
+async def get_organization(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> Organization:
+    return await require_organization(session, organization_id)
+
+
+@router.post(
+    "/organizations/{organization_id}/departments",
+    response_model=DepartmentRead,
+    status_code=201,
+)
+async def post_department(
+    organization_id: UUID, data: DepartmentCreate, session: AsyncSession = Depends(get_session)
+) -> Department:
+    item = await create_department(session, organization_id, data.model_dump())
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get(
+    "/organizations/{organization_id}/departments", response_model=list[DepartmentRead]
+)
+async def list_departments(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[Department]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(Department)
+        .where(Department.organization_id == organization_id)
+        .order_by(Department.name)
+    )
+    return list(result.all())
+
+
+@router.post("/organizations/{organization_id}/roles", response_model=RoleRead, status_code=201)
+async def post_role(
+    organization_id: UUID, data: RoleCreate, session: AsyncSession = Depends(get_session)
+) -> Role:
+    item = await create_role(session, organization_id, data.model_dump())
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get("/organizations/{organization_id}/roles", response_model=list[RoleRead])
+async def list_roles(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[Role]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(Role).where(Role.organization_id == organization_id).order_by(Role.name)
+    )
+    return list(result.all())
+
+
+@router.post(
+    "/organizations/{organization_id}/agents", response_model=AgentRead, status_code=201
+)
+async def post_agent(
+    organization_id: UUID, data: AgentCreate, session: AsyncSession = Depends(get_session)
+) -> AgentInstance:
+    item = await create_agent(session, organization_id, data.model_dump())
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get("/organizations/{organization_id}/agents", response_model=list[AgentRead])
+async def list_agents(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[AgentInstance]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(AgentInstance)
+        .where(AgentInstance.organization_id == organization_id)
+        .order_by(AgentInstance.display_name)
+    )
+    return list(result.all())
+
+
+@router.post(
+    "/organizations/{organization_id}/goals", response_model=GoalRead, status_code=201
+)
+async def post_goal(
+    organization_id: UUID, data: GoalCreate, session: AsyncSession = Depends(get_session)
+) -> Goal:
+    item = await create_goal(session, organization_id, data.model_dump())
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get("/organizations/{organization_id}/goals", response_model=list[GoalRead])
+async def list_goals(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[Goal]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(Goal).where(Goal.organization_id == organization_id).order_by(Goal.created_at)
+    )
+    return list(result.all())
+
+
+@router.post(
+    "/organizations/{organization_id}/tasks", response_model=TaskRead, status_code=201
+)
+async def post_task(
+    organization_id: UUID, data: TaskCreate, session: AsyncSession = Depends(get_session)
+) -> Task:
+    item = await create_task(session, organization_id, data.model_dump())
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.get("/organizations/{organization_id}/tasks", response_model=list[TaskRead])
+async def list_tasks(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[Task]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(Task).where(Task.organization_id == organization_id).order_by(Task.created_at)
+    )
+    return list(result.all())
+
+
+@router.post(
+    "/organizations/{organization_id}/tasks/{task_id}/transitions",
+    response_model=TaskRead,
+)
+async def post_task_transition(
+    organization_id: UUID,
+    task_id: UUID,
+    data: TaskTransition,
+    session: AsyncSession = Depends(get_session),
+) -> Task:
+    item = await transition_task(session, organization_id, task_id, data.target_status)
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+@router.post(
+    "/organizations/{organization_id}/tasks/{task_id}/dependencies/{depends_on_id}",
+    status_code=201,
+)
+async def post_task_dependency(
+    organization_id: UUID,
+    task_id: UUID,
+    depends_on_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await require_organization(session, organization_id)
+    if task_id == depends_on_id:
+        raise HTTPException(status_code=422, detail="A task cannot depend on itself")
+    ids = {task_id, depends_on_id}
+    found = await session.scalars(
+        select(Task).where(Task.organization_id == organization_id, Task.id.in_(ids))
+    )
+    if len(list(found.all())) != 2:
+        raise HTTPException(status_code=404, detail="Both tasks must belong to this organization")
+    existing = await session.scalar(
+        select(TaskDependency).where(
+            TaskDependency.task_id == task_id,
+            TaskDependency.depends_on_task_id == depends_on_id,
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="Dependency already exists")
+    await ensure_dependency_is_acyclic(session, task_id, depends_on_id)
+    session.add(TaskDependency(task_id=task_id, depends_on_task_id=depends_on_id))
+    await audit(
+        session,
+        organization_id,
+        "task.dependency_added",
+        "task",
+        task_id,
+        {"depends_on_task_id": str(depends_on_id)},
+    )
+    await session.commit()
+    return {"task_id": str(task_id), "depends_on_task_id": str(depends_on_id)}
+
+
+@router.get(
+    "/organizations/{organization_id}/audit-events", response_model=list[AuditEventRead]
+)
+async def list_audit_events(
+    organization_id: UUID, session: AsyncSession = Depends(get_session)
+) -> list[AuditEvent]:
+    await require_organization(session, organization_id)
+    result = await session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.organization_id == organization_id)
+        .order_by(AuditEvent.occurred_at.desc())
+        .limit(200)
+    )
+    return list(result.all())

@@ -1,10 +1,13 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from orgos_api.database import close_database
 from orgos_api.health import router as health_router
+from orgos_api.routes import router as api_router
 
 
 @asynccontextmanager
@@ -13,10 +16,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await close_database()
 
 
-app = FastAPI(title="OrgOS API", version="0.1.1", lifespan=lifespan)
+app = FastAPI(title="OrgOS API", version="0.2.0", lifespan=lifespan)
 app.include_router(health_router)
+app.include_router(api_router)
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_: Request, __: IntegrityError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": "Resource conflicts with existing data"})
 
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {"name": "OrgOS", "phase": "0.1"}
+    return {"name": "OrgOS", "phase": "1"}
