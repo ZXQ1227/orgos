@@ -15,7 +15,12 @@ from orgos_api.execution_schemas import (
     UsageSummaryRead,
 )
 from orgos_api.execution_service import approve_run
-from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
+from orgos_api.models import (
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    OrganizationRuntimePolicy,
+)
 from orgos_api.runtime_governance import (
     cancel_run,
     get_policy,
@@ -54,7 +59,7 @@ async def put_runtime_policy(
     organization_id: UUID,
     data: RuntimePolicyUpdate,
     session: AsyncSession = Depends(get_session),
-) -> AgentRun:
+) -> OrganizationRuntimePolicy:
     await require_organization(session, organization_id)
     return await update_policy(session, organization_id, data.model_dump())
 
