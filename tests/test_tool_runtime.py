@@ -1,5 +1,9 @@
 import pytest
-from orgos_api.tool_runtime import _calculate
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from orgos_api.tool_runtime import _calculate, resume_parent_after_tool_call
 
 
 def test_calculator_supports_bounded_arithmetic() -> None:
@@ -25,12 +29,6 @@ def test_calculator_rejects_division_by_zero() -> None:
     with pytest.raises(ZeroDivisionError):
         _calculate("1 / 0")
 
-
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import uuid4
-
-from orgos_api.tool_runtime import resume_parent_after_tool_call
 
 
 @pytest.mark.asyncio
