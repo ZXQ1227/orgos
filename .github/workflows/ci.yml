@@ -82,6 +82,13 @@ jobs:
           docker compose ps
           docker compose logs api postgres
           exit 1
+      - name: Verify migrated tool registry
+        run: |
+          org_id=$(curl --fail --silent --show-error -X POST http://127.0.0.1:8000/api/v1/organizations \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"CI Tool Runtime","slug":"ci-tool-runtime"}' | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          curl --fail --silent --show-error "http://127.0.0.1:8000/api/v1/organizations/$org_id/tool-registry" \
+            | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
       - name: Stop local stack
         if: always()
         run: docker compose down -v
