@@ -29,9 +29,24 @@ def upgrade() -> None:
     op.create_table(
         "agent_tool_grants",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("organization_id", sa.Uuid(), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("agent_id", sa.Uuid(), sa.ForeignKey("agent_instances.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("tool_code", sa.String(100), sa.ForeignKey("tool_definitions.code", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "organization_id",
+            sa.Uuid(),
+            sa.ForeignKey("organizations.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "agent_id",
+            sa.Uuid(),
+            sa.ForeignKey("agent_instances.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "tool_code",
+            sa.String(100),
+            sa.ForeignKey("tool_definitions.code", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("granted_by", sa.String(160), nullable=False),
         sa.Column("reason", sa.Text(), nullable=False),
@@ -43,10 +58,30 @@ def upgrade() -> None:
     op.create_table(
         "agent_tool_calls",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("organization_id", sa.Uuid(), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("run_id", sa.Uuid(), sa.ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("agent_id", sa.Uuid(), sa.ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("tool_code", sa.String(100), sa.ForeignKey("tool_definitions.code", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "organization_id",
+            sa.Uuid(),
+            sa.ForeignKey("organizations.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "run_id",
+            sa.Uuid(),
+            sa.ForeignKey("agent_runs.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "agent_id",
+            sa.Uuid(),
+            sa.ForeignKey("agent_instances.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column(
+            "tool_code",
+            sa.String(100),
+            sa.ForeignKey("tool_definitions.code", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column("idempotency_key", sa.String(160), nullable=False),
         sa.Column("input_json", sa.JSON(), nullable=False),
         sa.Column("input_hash", sa.String(64), nullable=False),
@@ -85,15 +120,28 @@ def upgrade() -> None:
             "description": "Evaluate bounded numeric arithmetic without Python or external side effects.",
             "version": "1.0.0", "risk_level": "low", "requires_approval": False,
             "execution_mode": "in_process",
-            "input_schema": {"type": "object", "required": ["expression"], "properties": {"expression": {"type": "string", "maxLength": 500}}},
+            "input_schema": {
+                "type": "object",
+                "required": ["expression"],
+                "properties": {"expression": {"type": "string", "maxLength": 500}},
+                "additionalProperties": False,
+            },
             "timeout_seconds": 2, "enabled": True,
         },
         {
             "code": "python_sandbox", "name": "Python Sandbox",
-            "description": "Run short-lived Python code in an isolated container. Experimental; not a hostile-code security boundary.",
+            "description": (
+                "Run short-lived Python code in an isolated container. Experimental; "
+                "not a hostile-code security boundary."
+            ),
             "version": "1.0.0", "risk_level": "high", "requires_approval": True,
             "execution_mode": "isolated_container",
-            "input_schema": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "maxLength": 20000}}},
+            "input_schema": {
+                "type": "object",
+                "required": ["code"],
+                "properties": {"code": {"type": "string", "maxLength": 20000}},
+                "additionalProperties": False,
+            },
             "timeout_seconds": 8, "enabled": False,
         },
     ])
