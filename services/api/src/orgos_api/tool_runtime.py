@@ -179,18 +179,24 @@ async def approve_tool_call(
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == organization_id,
-    ))
+    ).with_for_update())
     if (
         parent is None
         or parent.status not in {"running", "awaiting_tool_approval"}
         or parent.cancel_requested_at is not None
     ):
         raise HTTPException(409, "Parent Agent run is no longer active.")
+    linked = await session.scalar(select(AgentRunEvent.id).where(
+        AgentRunEvent.run_id == call.run_id,
+        AgentRunEvent.event_type == "tool.call_linked",
+        AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+    ))
     call.approved_by = "human:local-dev"
     call.approved_at = datetime.now(UTC)
     call.approval_reason = reason
     call.status = "queued" if approved else "rejected"
-    parent.status = "awaiting_tool_result"
+    if linked is not None:
+        parent.status = "awaiting_tool_result"
     session.add(AgentRunEvent(
         organization_id=organization_id,
         run_id=call.run_id,
