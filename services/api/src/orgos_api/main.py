@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from orgos_api.database import close_database
+from orgos_api.dispatch_routes import router as dispatch_router
 from orgos_api.health import router as health_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.routes import router as api_router
@@ -21,6 +22,7 @@ app = FastAPI(title="OrgOS API", version="0.3.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(api_router)
 app.include_router(planning_router)
+app.include_router(dispatch_router)
 
 
 @app.exception_handler(IntegrityError)

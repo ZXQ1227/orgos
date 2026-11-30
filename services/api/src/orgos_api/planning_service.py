@@ -277,6 +277,8 @@ async def apply_approved_plan(
             description=item["description"],
             owner_role_id=role.id if role else None,
             acceptance_criteria=item["acceptance_criteria"],
+            risk_level=item.get("risk_level", "low"),
+            required_capabilities=item.get("required_capabilities", []),
             status="backlog",
         )
         session.add(task)

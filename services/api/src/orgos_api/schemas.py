@@ -68,6 +68,8 @@ class AgentCreate(BaseModel):
     provider: str | None = None
     model: str | None = None
     config: dict = Field(default_factory=dict)
+    max_concurrency: int = Field(default=1, ge=1, le=100)
+    dispatch_enabled: bool = True
 
 
 class AgentRead(ORMModel):
@@ -78,6 +80,13 @@ class AgentRead(ORMModel):
     provider: str | None
     model: str | None
     status: str
+    max_concurrency: int
+    dispatch_enabled: bool
+
+
+class SkillRequirement(BaseModel):
+    code: str = Field(pattern=r"^[a-z0-9_.-]+$", max_length=100)
+    min_proficiency: int = Field(default=3, ge=1, le=5)
 
 
 class GoalCreate(BaseModel):
@@ -107,6 +116,8 @@ class TaskCreate(BaseModel):
     acceptance_criteria: list[str] = Field(min_length=1)
     budget_limit: int | None = Field(default=None, ge=0)
     due_at: datetime | None = None
+    risk_level: Literal["low", "medium", "high", "critical"] = "low"
+    required_capabilities: list[SkillRequirement] = Field(default_factory=list, max_length=20)
 
 
 class TaskRead(ORMModel):
@@ -122,6 +133,8 @@ class TaskRead(ORMModel):
     acceptance_criteria: list[str]
     budget_limit: int | None
     due_at: datetime | None
+    risk_level: str
+    required_capabilities: list[SkillRequirement]
 
 
 class TaskTransition(BaseModel):
