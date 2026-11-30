@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
+from jsonschema import Draft202012Validator, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,6 +111,10 @@ async def create_tool_call(
     )
     if grant is None:
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
+    try:
+        Draft202012Validator(tool.input_schema).validate(input_data)
+    except ValidationError as exc:
+        raise HTTPException(422, f"Tool input does not match its schema: {exc.message}") from exc
     encoded = json.dumps(input_data, ensure_ascii=False, separators=(",", ":")).encode()
     if len(encoded) > MAX_TOOL_INPUT_BYTES:
         raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
@@ -165,6 +170,12 @@ async def approve_tool_call(
         raise HTTPException(404, "Tool call not found.")
     if call.status != "awaiting_approval":
         raise HTTPException(409, "Tool call is not awaiting approval.")
+    parent = await session.scalar(select(AgentRun).where(
+        AgentRun.id == call.run_id,
+        AgentRun.organization_id == organization_id,
+    ))
+    if parent is None or parent.status != "running":
+        raise HTTPException(409, "Parent Agent run is no longer active.")
     call.approved_by = "human:local-dev"
     call.approved_at = datetime.now(UTC)
     call.approval_reason = reason
@@ -226,9 +237,26 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
     if call is None or call.status != "running":
         raise RuntimeError("Tool call is not claimed.")
     tool = await session.get(ToolDefinition, call.tool_code)
+    parent = await session.scalar(select(AgentRun).where(
+        AgentRun.id == call.run_id,
+        AgentRun.organization_id == call.organization_id,
+    ))
+    grant = await session.scalar(select(AgentToolGrant).where(
+        AgentToolGrant.organization_id == call.organization_id,
+        AgentToolGrant.agent_id == call.agent_id,
+        AgentToolGrant.tool_code == call.tool_code,
+        AgentToolGrant.enabled.is_(True),
+    ))
     try:
+        if parent is None or parent.status != "running":
+            raise ValueError("Parent Agent run is no longer active.")
+        if grant is None:
+            raise ValueError("Agent tool grant was revoked before execution.")
         if tool is None or not tool.enabled:
             raise ValueError("Tool is no longer enabled.")
+        if _json_hash(call.input_json) != call.input_hash:
+            raise ValueError("Tool input integrity check failed.")
+        Draft202012Validator(tool.input_schema).validate(call.input_json)
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         if call.tool_code == "calculator":
