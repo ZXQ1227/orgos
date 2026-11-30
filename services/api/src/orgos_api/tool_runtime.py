@@ -155,7 +155,12 @@ async def create_tool_call(
         action="tool_call.created",
         aggregate_type="agent_run",
         aggregate_id=run.id,
-        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": tool_code,
+            "tool_version": tool.version, "input_hash": call.input_hash,
+            "risk_level": call.risk_level, "requires_approval": call.requires_approval,
+            "status": status,
+        },
     ))
     if commit:
         await session.commit()
