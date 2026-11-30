@@ -67,3 +67,8 @@ class ToolCallRead(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+
+class ToolEnableUpdate(BaseModel):
+    enabled: bool
+    reason: str = Field(min_length=3, max_length=2000)
