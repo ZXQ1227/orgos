@@ -75,6 +75,8 @@ async def create_tool_call(
     tool_code: str,
     input_data: dict,
     idempotency_key: str,
+    *,
+    commit: bool = True,
 ) -> AgentToolCall:
     run = await session.scalar(
         select(AgentRun).where(
@@ -149,8 +151,11 @@ async def create_tool_call(
         aggregate_id=run.id,
         payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
     ))
-    await session.commit()
-    await session.refresh(call)
+    if commit:
+        await session.commit()
+        await session.refresh(call)
+    else:
+        await session.flush()
     return call
 
 
@@ -197,7 +202,10 @@ async def approve_tool_call(
         aggregate_id=call.run_id,
         payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
     ))
-    await session.commit()
+    if not approved:
+        await resume_parent_after_tool_call(session, call.id)
+    else:
+        await session.commit()
     await session.refresh(call)
     return call
 
@@ -326,3 +334,93 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
     await session.commit()
     await session.refresh(call)
     return call
+
+
+async def resume_parent_after_tool_call(
+    session: AsyncSession, call_id: UUID
+) -> bool:
+    """Append one provider tool result and requeue its parent run exactly once."""
+    call = await session.scalar(
+        select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
+    )
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
+        return False
+    parent = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == call.run_id,
+            AgentRun.organization_id == call.organization_id,
+        ).with_for_update()
+    )
+    if parent is None or parent.cancel_requested_at is not None:
+        return False
+    linked = await session.scalar(
+        select(AgentRunEvent).where(
+            AgentRunEvent.run_id == call.run_id,
+            AgentRunEvent.event_type == "tool.call_linked",
+            AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+        ).order_by(AgentRunEvent.occurred_at.desc())
+    )
+    if linked is None:
+        return False
+    provider_call_id = linked.payload.get("provider_call_id")
+    if not isinstance(provider_call_id, str) or not provider_call_id:
+        return False
+    already_recorded = await session.scalar(
+        select(AgentRunEvent.id).where(
+            AgentRunEvent.run_id == call.run_id,
+            AgentRunEvent.event_type == "provider.tool_result",
+            AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+        )
+    )
+    if already_recorded is not None:
+        if parent.status in {"awaiting_tool_result", "awaiting_tool_approval"}:
+            parent.status = "queued"
+            parent.next_attempt_at = None
+            parent.lease_owner = None
+            parent.lease_expires_at = None
+            await session.commit()
+        return True
+    if call.status == "completed":
+        result_payload = call.result_json or {}
+    else:
+        result_payload = {
+            "error": call.error_code or call.status,
+            "message": call.error_message or f"Tool call {call.status}.",
+        }
+    message = {
+        "role": "tool",
+        "tool_call_id": provider_call_id,
+        "content": json.dumps(result_payload, ensure_ascii=False),
+    }
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="provider.message",
+        payload={"message": message, "attempt": parent.attempt_count},
+        occurred_at=datetime.now(UTC),
+    ))
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="provider.tool_result",
+        payload={
+            "tool_call_id": str(call.id),
+            "provider_call_id": provider_call_id,
+            "status": call.status,
+        },
+        occurred_at=datetime.now(UTC),
+    ))
+    if parent.status in {"awaiting_tool_result", "awaiting_tool_approval", "running"}:
+        parent.status = "queued"
+        parent.next_attempt_at = None
+        parent.lease_owner = None
+        parent.lease_expires_at = None
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="run.resumed_after_tool",
+        payload={"tool_call_id": str(call.id), "tool_status": call.status},
+        occurred_at=datetime.now(UTC),
+    ))
+    await session.commit()
+    return True
