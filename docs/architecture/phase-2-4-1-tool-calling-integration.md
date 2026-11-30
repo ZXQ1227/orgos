@@ -200,7 +200,7 @@ Implemented in `orgos_api.tool_discovery`:
 
 - `discover_agent_provider_tools(session, organization_id, agent_id)` first verifies that the Agent belongs to the requested organization.
 - The Registry/Grant join requires the same organization ID, exact Agent ID, enabled Grant, and enabled ToolDefinition.
-- Discovery rejects providers without function-calling support; the first supported set is `openai` and `openai-compatible` (MockProvider deliberately receives no tools).\n- The provider projection is deterministic (sorted by tool code), capped at 20 functions, and includes only the execution modes currently understood by the Tool Runtime: `in_process` and `isolated_container`.
+- Discovery rejects providers without function-calling support; the first supported set is `openai` and `openai-compatible` (MockProvider deliberately receives no tools).\n- The provider projection is deterministic (sorted by tool code), capped at 20 functions, and includes only tools with a registered executor (`calculator` and `python_sandbox`) whose execution mode matches that executor.
 - Function names must match the provider-safe identifier format; descriptions are non-empty and bounded; input schemas must be valid Draft 2020-12 object schemas and remain within the 16 KB projection limit.
 - Schema objects are deep-copied so provider/request mutation cannot modify registry state.
 - Invalid enabled definitions fail closed rather than silently exposing a malformed function or accidentally widening access.
