@@ -1,5 +1,4 @@
 import pytest
-
 from orgos_api.execution_provider import (
     MockProvider,
     ProviderError,
@@ -189,7 +188,14 @@ def test_parse_rejects_parallel_tool_calls() -> None:
             "empty_output",
         ),
         (
-            {"choices": [{"message": {"role": "assistant", "content": "partial"}, "finish_reason": "length"}]},
+            {
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "partial"},
+                        "finish_reason": "length",
+                    }
+                ]
+            },
             "provider_output_truncated",
         ),
         (
