@@ -17,8 +17,8 @@ from orgos_api.models import (
     Task,
     TaskDependency,
 )
-from orgos_api.planning_schemas import PlanDraft, PlanReviseRequest
 from orgos_api.planner import generate_goal_plan
+from orgos_api.planning_schemas import PlanDraft, PlanReviseRequest
 
 
 def plan_payload(draft: PlanDraft) -> dict:
