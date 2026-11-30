@@ -566,7 +566,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         try:
             tool_call = await create_tool_call(
                 session, run.organization_id, run.id, call.name,
-                call.arguments, idempotency_key,
+                call.arguments, idempotency_key, commit=False,
             )
         except HTTPException as exc:
             await session.rollback()
