@@ -437,6 +437,7 @@ class AgentToolCall(Base):
     tool_code: Mapped[str] = mapped_column(
         String(100), ForeignKey("tool_definitions.code", ondelete="RESTRICT"), nullable=False
     )
+    tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     input_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -449,6 +450,7 @@ class AgentToolCall(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     approved_by: Mapped[str | None] = mapped_column(String(160))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approval_reason: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
