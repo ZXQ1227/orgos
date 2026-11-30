@@ -16,7 +16,10 @@ def upgrade() -> None:
     op.add_column("agent_runs", sa.Column("input_tokens", sa.Integer(), server_default="0", nullable=False))
     op.add_column("agent_runs", sa.Column("output_tokens", sa.Integer(), server_default="0", nullable=False))
     op.add_column("agent_runs", sa.Column("total_cost_micros", sa.BigInteger(), nullable=True))
-    op.add_column("agent_runs", sa.Column("cost_status", sa.String(24), server_default="unpriced", nullable=False))
+    op.add_column(
+        "agent_runs",
+        sa.Column("cost_status", sa.String(24), server_default="unpriced", nullable=False),
+    )
     op.add_column("agent_runs", sa.Column("cancel_requested_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("agent_runs", sa.Column("cancel_requested_by", sa.String(160), nullable=True))
     op.add_column("agent_runs", sa.Column("cancel_reason", sa.Text(), nullable=True))
