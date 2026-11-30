@@ -258,29 +258,38 @@ async def recommend_assignment(
         task_risk=task.risk_level,
     )
     candidate_by_id = {candidate.agent_id: candidate for candidate in candidates}
-    snapshot = [
-        {
-            "agent_id": item.agent_id,
-            "display_name": candidate_by_id[item.agent_id].display_name,
-            "role_name": candidate_by_id[item.agent_id].role_name,
-            "status": candidate_by_id[item.agent_id].status,
-            "dispatch_enabled": candidate_by_id[item.agent_id].dispatch_enabled,
-            "risk_ceiling": candidate_by_id[item.agent_id].risk_ceiling,
-            "active_load": candidate_by_id[item.agent_id].active_load,
-            "max_concurrency": candidate_by_id[item.agent_id].max_concurrency,
-            "remaining_capacity": max(0, candidate_by_id[item.agent_id].max_concurrency - candidate_by_id[item.agent_id].active_load),
-            "capabilities": [
-                {"code": cap.code, "proficiency": cap.proficiency, "verified": cap.verified, "active": cap.active}
-                for cap in candidate_by_id[item.agent_id].capabilities
-            ],
-            "eligible": item.eligible,
-            "score": item.score,
-            "reasons": list(item.reasons),
-            "capability_score": item.capability_score,
-            "capacity_score": item.capacity_score,
-        }
-        for item in ranked
-    ]
+    snapshot = []
+    for item in ranked:
+        candidate = candidate_by_id[item.agent_id]
+        snapshot.append(
+            {
+                "agent_id": item.agent_id,
+                "display_name": candidate.display_name,
+                "role_name": candidate.role_name,
+                "status": candidate.status,
+                "dispatch_enabled": candidate.dispatch_enabled,
+                "risk_ceiling": candidate.risk_ceiling,
+                "active_load": candidate.active_load,
+                "max_concurrency": candidate.max_concurrency,
+                "remaining_capacity": max(
+                    0, candidate.max_concurrency - candidate.active_load
+                ),
+                "capabilities": [
+                    {
+                        "code": cap.code,
+                        "proficiency": cap.proficiency,
+                        "verified": cap.verified,
+                        "active": cap.active,
+                    }
+                    for cap in candidate.capabilities
+                ],
+                "eligible": item.eligible,
+                "score": item.score,
+                "reasons": list(item.reasons),
+                "capability_score": item.capability_score,
+                "capacity_score": item.capacity_score,
+            }
+        )
     proposal = AssignmentProposal(
         organization_id=organization_id,
         task_id=task.id,
