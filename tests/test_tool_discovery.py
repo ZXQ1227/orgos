@@ -35,13 +35,14 @@ def definition(
 
 def test_projection_is_stable_and_only_includes_supported_enabled_tools() -> None:
     tools = project_provider_tools([
-        definition("z_tool"),
+        definition("python_sandbox", execution_mode="isolated_container"),
         definition("disabled", enabled=False),
         definition("unsupported", execution_mode="remote_shell"),
-        definition("a_tool"),
+        definition("unregistered_executor"),
+        definition("calculator"),
     ])
 
-    assert [tool.name for tool in tools] == ["a_tool", "z_tool"]
+    assert [tool.name for tool in tools] == ["calculator", "python_sandbox"]
     assert tools[0].parameters["additionalProperties"] is False
 
 
