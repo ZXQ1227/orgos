@@ -90,8 +90,12 @@ async def create_tool_call(
         )
     )
     if existing:
-        if existing.run_id != run_id or existing.tool_code != tool_code:
-            raise HTTPException(409, "Idempotency key belongs to a different tool call.")
+        if (
+            existing.run_id != run_id
+            or existing.tool_code != tool_code
+            or existing.input_hash != _json_hash(input_data)
+        ):
+            raise HTTPException(409, "Idempotency key was reused with a different tool request.")
         return existing
     tool = await session.get(ToolDefinition, tool_code)
     if tool is None or not tool.enabled:
@@ -233,6 +237,8 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
                 raise ValueError("expression must be a string.")
             result = {"value": _calculate(expression)}
         elif call.tool_code == "python_sandbox":
+            if not settings.sandbox_python_enabled:
+                raise ValueError("Python sandbox is disabled by server configuration.")
             code = call.input_json.get("code")
             if not isinstance(code, str) or not code.strip():
                 raise ValueError("code must be a non-empty string.")
@@ -254,7 +260,7 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
-    except (ValueError, httpx.HTTPError) as exc:
+    except (ValueError, ArithmeticError, SyntaxError, RecursionError, MemoryError, httpx.HTTPError) as exc:
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
