@@ -264,9 +264,9 @@ class AgentRun(TimestampMixin, Base):
         Index("ix_agent_runs_task_status", "task_id", "status"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    organization_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    agent_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False, index=True)
+    organization_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True\n    )
+    task_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True\n    )
+    agent_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False, index=True\n    )
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
     risk_level: Mapped[str] = mapped_column(String(24), nullable=False)
     action_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -289,21 +289,21 @@ class AgentRunEvent(Base):
     __tablename__ = "agent_run_events"
     __table_args__ = (Index("ix_agent_run_events_run_time", "run_id", "occurred_at"),)
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    organization_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    run_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True\n    )
+    run_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False, index=True\n    )
     event_type: Mapped[str] = mapped_column(String(100), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(\n        DateTime(timezone=True), server_default=func.now(), nullable=False\n    )
 
 
 class AgentRunDeliverable(Base):
     __tablename__ = "agent_run_deliverables"
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    organization_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    run_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True\n    )
+    run_id: Mapped[UUID] = mapped_column(\n        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False, index=True\n    )
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(\n        DateTime(timezone=True), server_default=func.now(), nullable=False\n    )
