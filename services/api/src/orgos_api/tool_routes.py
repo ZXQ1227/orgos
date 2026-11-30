@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.models import AgentInstance, AgentToolCall, AgentToolGrant, ToolDefinition
 from orgos_api.services import require_organization
+from orgos_api.config import settings
+from orgos_api.models import AuditEvent
 from orgos_api.tool_runtime import approve_tool_call, create_tool_call
 from orgos_api.tool_schemas import (
     AgentToolGrantCreate,
@@ -15,6 +17,7 @@ from orgos_api.tool_schemas import (
     ToolCallCreate,
     ToolCallRead,
     ToolDefinitionRead,
+    ToolEnableUpdate,
 )
 
 router = APIRouter(prefix="/api/v1/organizations/{organization_id}", tags=["agent-tools"])
@@ -154,3 +157,34 @@ async def post_tool_call_approval(
     return await approve_tool_call(
         session, organization_id, call_id, data.approved, data.reason
     )
+
+
+@router.put("/tool-registry/{tool_code}/enabled", response_model=ToolDefinitionRead)
+async def set_tool_enabled(
+    organization_id: UUID,
+    tool_code: str,
+    data: ToolEnableUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> ToolDefinition:
+    await require_organization(session, organization_id)
+    tool = await session.get(ToolDefinition, tool_code)
+    if tool is None:
+        raise HTTPException(404, "Tool is not registered.")
+    if tool_code == "python_sandbox" and data.enabled and not settings.sandbox_python_enabled:
+        raise HTTPException(
+            409,
+            "Set SANDBOX_PYTHON_ENABLED=true and restart API and tool-worker before enabling Python sandbox.",
+        )
+    tool.enabled = data.enabled
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id="human:local-dev",
+        action="tool_registry.enabled" if data.enabled else "tool_registry.disabled",
+        aggregate_type="tool_definition",
+        aggregate_id=__import__("uuid").uuid5(__import__("uuid").NAMESPACE_DNS, tool_code),
+        payload={"tool_code": tool_code, "reason": data.reason},
+    ))
+    await session.commit()
+    await session.refresh(tool)
+    return tool
