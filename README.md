@@ -2,66 +2,46 @@
 
 OrgOS is an autonomous AI company runtime. It turns goals into an accountable organization, coordinates role-based agents, delivers work, governs risk and budget, and improves capabilities from evaluated experience.
 
-> Phase 0.1 foundation. Technology choices remain provisional until their proof-of-concept gates pass.
+> Phase 1 organization core. Agent execution and external side effects are intentionally not enabled.
 
-## Phase 0.1 scope
+## What exists
 
-- FastAPI API with real PostgreSQL readiness checks
-- Framework-independent domain core for task lifecycle and scoped approval decisions
-- Next.js console placeholder with a production build check
-- PostgreSQL/pgvector, Redis and MinIO local infrastructure
-- Containerized API and Docker Compose smoke test
-- Python lint, unit and PostgreSQL integration checks
-- Frontend build in GitHub Actions
-
-Agent orchestration, LLM providers, OpenHands execution and autonomous external actions are intentionally **not** implemented yet.
-
-## Prerequisites
-
-- Python 3.12+
-- Node.js 20+
-- Docker + Docker Compose plugin
+- FastAPI API and Next.js console scaffold
+- PostgreSQL business schema with Alembic migrations
+- Organization, Department, Role and AgentInstance registry
+- Goal, Task and TaskDependency work graph
+- Domain task state machine
+- Audit event records for mutations
+- PostgreSQL, Redis and MinIO local infrastructure
+- CI for lint, migrations, API integration tests, web build and Compose smoke test
 
 ## Quick start
 
-~~~bash
-cp .env.example .env
-docker compose up -d --build
-~~~
+    cp .env.example .env
+    docker compose up -d --build
 
 API: http://localhost:8000  
-API docs: http://localhost:8000/docs  
-Web console: run `cd apps/web && npm install && npm run dev`
+OpenAPI: http://localhost:8000/docs  
+Web console: cd apps/web && npm install && npm run dev
 
-To run the API outside Docker:
+## Useful API sequence
 
-~~~bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e '.[dev]'
-uvicorn orgos_api.main:app --reload --app-dir services/api/src
-~~~
+1. POST /api/v1/organizations
+2. POST /api/v1/organizations/{id}/departments
+3. POST /api/v1/organizations/{id}/roles
+4. POST /api/v1/organizations/{id}/agents
+5. POST /api/v1/organizations/{id}/goals
+6. POST /api/v1/organizations/{id}/tasks
+7. Add task dependencies and transition tasks through the domain lifecycle.
 
-## Verification
+## Development checks
 
-~~~bash
-pytest
-ruff check .
-cd apps/web && npm install && npm run build
-cd ../..
-docker compose config --quiet
-docker compose up -d --build
-curl --fail http://localhost:8000/health/ready
-~~~
+    pip install -e '.[dev]'
+    ruff check .
+    alembic upgrade head
+    alembic check
+    pytest
 
-The PostgreSQL integration test runs when `DATABASE_URL` is set. Without it, readiness correctly returns HTTP 503 rather than claiming that an unavailable database is ready.
+## Security boundary
 
-## Architecture rules
-
-- Domain code must not import FastAPI, SQLAlchemy, LangGraph, OpenHands or UI modules.
-- PostgreSQL is the source of business truth; orchestration checkpoints are execution state only.
-- Approval evidence is bound to an exact action hash, scope and expiry. A boolean supplied by an agent is not approval.
-- Agent tool access must pass through a server-side policy boundary.
-- Skills are immutable after release and require evaluation before promotion.
-
-See [AGENTS.md](AGENTS.md) and [docs/](docs/) before making architectural changes. Never commit `.env` or real credentials.
+The current API has no authentication or tenant authorization. Keep it on localhost and do not expose it to an untrusted network. AgentInstance records are metadata only; no model or tool execution is connected. Read docs/architecture/phase-1-implementation.md and AGENTS.md before extending the system.

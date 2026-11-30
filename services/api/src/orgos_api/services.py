@@ -1,0 +1,206 @@
+from uuid import UUID
+
+from fastapi import HTTPException
+from orgos_domain.tasks import Task as TaskRecord
+from orgos_domain.tasks import TaskStatus, transition
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.models import AgentInstance, AuditEvent, Department, Goal, Organization, Role, Task
+
+
+async def require_organization(session: AsyncSession, organization_id: UUID) -> Organization:
+    organization = await session.get(Organization, organization_id)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return organization
+
+
+async def audit(
+    session: AsyncSession,
+    organization_id: UUID,
+    action: str,
+    aggregate_type: str,
+    aggregate_id: UUID,
+    payload: dict | None = None,
+    actor_id: str = "api:unauthenticated",
+) -> None:
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type="anonymous",
+            actor_id=actor_id,
+            action=action,
+            aggregate_type=aggregate_type,
+            aggregate_id=aggregate_id,
+            payload=payload or {},
+        )
+    )
+
+
+async def validate_role(
+    session: AsyncSession, organization_id: UUID, role_id: UUID | None
+) -> None:
+    if role_id is None:
+        return
+    role = await session.scalar(
+        select(Role).where(Role.id == role_id, Role.organization_id == organization_id)
+    )
+    if role is None:
+        raise HTTPException(status_code=422, detail="Role must belong to this organization")
+
+
+async def validate_agent(
+    session: AsyncSession, organization_id: UUID, agent_id: UUID | None
+) -> None:
+    if agent_id is None:
+        return
+    agent = await session.scalar(
+        select(AgentInstance).where(
+            AgentInstance.id == agent_id, AgentInstance.organization_id == organization_id
+        )
+    )
+    if agent is None:
+        raise HTTPException(status_code=422, detail="Agent must belong to this organization")
+
+
+async def create_department(
+    session: AsyncSession, organization_id: UUID, data: dict
+) -> Department:
+    await require_organization(session, organization_id)
+    parent_id = data.get("parent_id")
+    if parent_id:
+        parent = await session.scalar(
+            select(Department).where(
+                Department.id == parent_id, Department.organization_id == organization_id
+            )
+        )
+        if parent is None:
+            raise HTTPException(status_code=422, detail="Parent department is outside organization")
+    item = Department(organization_id=organization_id, **data)
+    session.add(item)
+    await session.flush()
+    await audit(session, organization_id, "department.created", "department", item.id)
+    return item
+
+
+async def create_role(session: AsyncSession, organization_id: UUID, data: dict) -> Role:
+    await require_organization(session, organization_id)
+    department_id = data.get("department_id")
+    if department_id:
+        department = await session.scalar(
+            select(Department).where(
+                Department.id == department_id, Department.organization_id == organization_id
+            )
+        )
+        if department is None:
+            raise HTTPException(status_code=422, detail="Department is outside organization")
+    item = Role(organization_id=organization_id, **data)
+    session.add(item)
+    await session.flush()
+    await audit(session, organization_id, "role.created", "role", item.id)
+    return item
+
+
+async def create_agent(session: AsyncSession, organization_id: UUID, data: dict) -> AgentInstance:
+    await require_organization(session, organization_id)
+    await validate_role(session, organization_id, data["role_id"])
+    item = AgentInstance(organization_id=organization_id, **data)
+    session.add(item)
+    await session.flush()
+    await audit(session, organization_id, "agent.created", "agent_instance", item.id)
+    return item
+
+
+async def create_goal(session: AsyncSession, organization_id: UUID, data: dict) -> Goal:
+    await require_organization(session, organization_id)
+    item = Goal(organization_id=organization_id, **data)
+    session.add(item)
+    await session.flush()
+    await audit(session, organization_id, "goal.created", "goal", item.id)
+    return item
+
+
+async def create_task(session: AsyncSession, organization_id: UUID, data: dict) -> Task:
+    await require_organization(session, organization_id)
+    await validate_role(session, organization_id, data.get("owner_role_id"))
+    await validate_agent(session, organization_id, data.get("owner_agent_id"))
+    if data.get("goal_id"):
+        goal = await session.scalar(
+            select(Goal).where(
+                Goal.id == data["goal_id"], Goal.organization_id == organization_id
+            )
+        )
+        if goal is None:
+            raise HTTPException(status_code=422, detail="Goal is outside organization")
+    if data.get("parent_task_id"):
+        parent = await session.scalar(
+            select(Task).where(
+                Task.id == data["parent_task_id"], Task.organization_id == organization_id
+            )
+        )
+        if parent is None:
+            raise HTTPException(status_code=422, detail="Parent task is outside organization")
+    if data.get("owner_role_id") and data.get("owner_agent_id"):
+        agent = await session.get(AgentInstance, data["owner_agent_id"])
+        if agent.role_id != data["owner_role_id"]:
+            raise HTTPException(status_code=422, detail="Agent does not hold the assigned role")
+    item = Task(organization_id=organization_id, **data)
+    session.add(item)
+    await session.flush()
+    await audit(session, organization_id, "task.created", "task", item.id)
+    return item
+
+
+async def transition_task(
+    session: AsyncSession, organization_id: UUID, task_id: UUID, target: str
+) -> Task:
+    item = await session.scalar(
+        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    try:
+        updated = transition(
+            TaskRecord(item.id, item.title, TaskStatus(item.status)), TaskStatus(target)
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if updated.status == TaskStatus.RUNNING and not (item.owner_role_id or item.owner_agent_id):
+        raise HTTPException(status_code=422, detail="A running task must have an accountable owner")
+    if updated.status == TaskStatus.DONE and not item.acceptance_criteria:
+        raise HTTPException(status_code=422, detail="A task requires acceptance criteria")
+    previous = item.status
+    item.status = updated.status.value
+    await audit(
+        session,
+        organization_id,
+        "task.status_changed",
+        "task",
+        item.id,
+        {"from": previous, "to": item.status},
+    )
+    await session.flush()
+    return item
+
+
+async def ensure_dependency_is_acyclic(
+    session: AsyncSession, task_id: UUID, depends_on_id: UUID
+) -> None:
+    result = await session.execute(
+        text(
+            """
+            WITH RECURSIVE prerequisites(task_id) AS (
+                SELECT :start_id
+                UNION
+                SELECT dependency.depends_on_task_id
+                FROM task_dependencies AS dependency
+                JOIN prerequisites AS current ON dependency.task_id = current.task_id
+            )
+            SELECT 1 FROM prerequisites WHERE task_id = :target_id LIMIT 1
+            """
+        ),
+        {"start_id": depends_on_id, "target_id": task_id},
+    )
+    if result.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=422, detail="Task dependency would create a cycle")
