@@ -1,5 +1,4 @@
 import pytest
-
 from orgos_api.tool_runtime import _calculate
 
 
