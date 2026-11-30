@@ -62,12 +62,12 @@ class AgentProvider:
 class MockProvider(AgentProvider):
     async def generate(self, agent: dict, task: dict) -> ProviderResult:
         criteria = task.get("acceptance_criteria") or []
-        items = "\\n".join(f"- {item}" for item in criteria) or "- No criteria supplied"
+        items = "\n".join(f"- {item}" for item in criteria) or "- No criteria supplied"
         content = (
-            f"# {task['title']}\\n\\n## Result\\n"
-            f"Deterministic local output from {agent['display_name']}.\\n\\n"
-            f"## Acceptance criteria\\n{items}\\n\\n"
-            "## Limitations\\nMock output only; no external research or side effects were performed."
+            f"# {task['title']}\n\n## Result\n"
+            f"Deterministic local output from {agent['display_name']}.\n\n"
+            f"## Acceptance criteria\n{items}\n\n"
+            "## Limitations\nMock output only; no external research or side effects were performed."
         )
         return ProviderResult(content=content, input_tokens=0, output_tokens=0)
 
@@ -88,7 +88,7 @@ class MockProvider(AgentProvider):
         )
         if last_user is None:
             raise ProviderError("invalid_messages", "A user message is required.")
-        content = str(last_user.get("content") or "No task content supplied.")
+        content = "Deterministic mock turn response."
         assistant_message = {"role": "assistant", "content": content}
         return ProviderTurnResult(
             content=content,
