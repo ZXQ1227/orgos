@@ -212,3 +212,26 @@ Tests cover deterministic projection, disabled/unsupported definitions, invalid 
 ### Slice B remaining integration
 
 Slice C must call this service immediately before each provider request and pass only its returned `ProviderTool` values to `generate_turn`. The resulting provider function name must still be resolved against that exact per-turn allow-list before dispatching through Tool Runtime.
+
+
+## Slice C: Durable Tool Orchestration
+
+The AgentRun worker now performs one provider turn per queue claim and persists conversation messages as `AgentRunEvent(provider.message)`. The conversation is reconstructed from those events on the next claim; it is not held only in worker memory.
+
+Flow:
+
+1. Discover the Agent's current provider-visible tools immediately before each provider request.
+2. Parse the provider response and resolve its function name against that exact turn's allow-list.
+3. Persist provider-turn usage, assistant tool-call message, ToolCall record, provider call ID link, and parent wait state in one database transaction.
+4. Let the dedicated Tool Worker claim and execute the persisted ToolCall. Execution rechecks the parent run, current Registry state, current Grant, input hash, schema, and snapshotted tool version.
+5. For approval-required tools, pause the parent run in `awaiting_tool_approval`. Approval is bound to the exact input hash and tool version and expires after 15 minutes.
+6. On completion, failure, or rejection, append a provider `tool` message using the original provider call ID and requeue the parent run. The next AgentRun claim continues the same attempt and sends the full persisted conversation back to the provider.
+7. A terminal tool call whose result was committed but not yet delivered is recovered by the Tool Worker. Stale `running` calls are failed as unknown-outcome and are not replayed, avoiding duplicate side effects.
+
+New explicit AgentRun states: `awaiting_tool_approval` and `awaiting_tool_result`. Continuation queue claims do not increment the retry attempt counter. Provider turns and usage are recorded per attempt; cumulative run cost is checked before each tool dispatch and final acceptance.
+
+Limits: one tool call per provider turn, at most 8 tool calls per AgentRun, and at most 12 provider turns per attempt. Parallel tool calls are rejected by the Provider Protocol.
+
+### Important operational boundary
+
+The current approval actor remains `human:local-dev` because this repository does not yet have authenticated actor identity. Do not expose approval or tool-management routes to untrusted networks. Stale tool execution outcome is reported as unknown and is not automatically retried; external side-effecting tools will need explicit downstream idempotency contracts before replay can be enabled.
