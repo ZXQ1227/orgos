@@ -83,8 +83,8 @@ async def create_tool_call(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found.")
-    if run.status != "running":
-        raise HTTPException(409, "Tools can only be invoked by an actively running Agent run.")
+    if run.status != "running" or run.cancel_requested_at is not None:
+        raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
     existing = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.organization_id == organization_id,
@@ -175,7 +175,7 @@ async def approve_tool_call(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == organization_id,
     ))
-    if parent is None or parent.status != "running":
+    if parent is None or parent.status != "running" or parent.cancel_requested_at is not None:
         raise HTTPException(409, "Parent Agent run is no longer active.")
     call.approved_by = "human:local-dev"
     call.approved_at = datetime.now(UTC)
@@ -217,7 +217,7 @@ async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
             AgentRun.organization_id == call.organization_id,
         )
     )
-    if run is None or run.status != "running":
+    if run is None or run.status != "running" or run.cancel_requested_at is not None:
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
         call.error_code = "parent_run_not_running"
@@ -249,7 +249,7 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         AgentToolGrant.enabled.is_(True),
     ))
     try:
-        if parent is None or parent.status != "running":
+        if parent is None or parent.status != "running" or parent.cancel_requested_at is not None:
             raise ValueError("Parent Agent run is no longer active.")
         if grant is None:
             raise ValueError("Agent tool grant was revoked before execution.")
