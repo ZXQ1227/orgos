@@ -12,7 +12,11 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.dispatch_schemas import CapabilityVerifyRequest, DispatchDecisionRequest
+from orgos_api.dispatch_schemas import (
+    CapabilityUpdate,
+    CapabilityVerifyRequest,
+    DispatchDecisionRequest,
+)
 from orgos_api.models import (
     AgentCapability,
     AgentInstance,
@@ -53,6 +57,55 @@ async def create_capability(
     await session.refresh(capability)
     return capability
 
+
+
+async def update_capability(
+    session: AsyncSession,
+    organization_id: UUID,
+    capability_id: UUID,
+    data: CapabilityUpdate,
+) -> AgentCapability:
+    capability = await session.scalar(
+        select(AgentCapability)
+        .where(
+            AgentCapability.id == capability_id,
+            AgentCapability.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+    if capability is None:
+        raise HTTPException(status_code=404, detail="Capability not found")
+    before = {
+        "proficiency": capability.proficiency,
+        "status": capability.status,
+        "evidence": capability.evidence,
+    }
+    capability.proficiency = data.proficiency
+    capability.status = data.status
+    capability.evidence = data.evidence
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type="human",
+            actor_id="human:local-dev",
+            action="agent.capability_updated",
+            aggregate_type="agent_instance",
+            aggregate_id=capability.agent_id,
+            payload={
+                "capability_id": str(capability.id),
+                "code": capability.code,
+                "before": before,
+                "after": {
+                    "proficiency": data.proficiency,
+                    "status": data.status,
+                    "evidence": data.evidence,
+                },
+            },
+        )
+    )
+    await session.commit()
+    await session.refresh(capability)
+    return capability
 
 
 async def verify_capability(
@@ -164,6 +217,8 @@ async def _candidate_pool(
             max_concurrency=agent.max_concurrency,
             active_load=loads.get(agent.id, 0),
             capabilities=tuple(capability_map.get(agent.id, [])),
+            display_name=agent.display_name,
+            role_name=role.name,
         )
         for agent, role in rows
     ]
@@ -202,9 +257,22 @@ async def recommend_assignment(
         required_role_id=str(task.owner_role_id) if task.owner_role_id else None,
         task_risk=task.risk_level,
     )
+    candidate_by_id = {candidate.agent_id: candidate for candidate in candidates}
     snapshot = [
         {
             "agent_id": item.agent_id,
+            "display_name": candidate_by_id[item.agent_id].display_name,
+            "role_name": candidate_by_id[item.agent_id].role_name,
+            "status": candidate_by_id[item.agent_id].status,
+            "dispatch_enabled": candidate_by_id[item.agent_id].dispatch_enabled,
+            "risk_ceiling": candidate_by_id[item.agent_id].risk_ceiling,
+            "active_load": candidate_by_id[item.agent_id].active_load,
+            "max_concurrency": candidate_by_id[item.agent_id].max_concurrency,
+            "remaining_capacity": max(0, candidate_by_id[item.agent_id].max_concurrency - candidate_by_id[item.agent_id].active_load),
+            "capabilities": [
+                {"code": cap.code, "proficiency": cap.proficiency, "verified": cap.verified, "active": cap.active}
+                for cap in candidate_by_id[item.agent_id].capabilities
+            ],
             "eligible": item.eligible,
             "score": item.score,
             "reasons": list(item.reasons),

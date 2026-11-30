@@ -28,6 +28,8 @@ class Candidate:
     max_concurrency: int
     active_load: int
     capabilities: tuple[Capability, ...]
+    display_name: str = ""
+    role_name: str = ""
 
 
 @dataclass(frozen=True)

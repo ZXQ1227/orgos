@@ -159,3 +159,36 @@ def test_full_capacity_excludes_agent_from_next_recommendation(client: TestClien
     assert second.status_code == 201, second.text
     assert second.json()["status"] == "no_candidate"
     assert "capacity_exhausted" in second.json()["candidate_snapshot"][0]["reasons"]
+
+
+def test_capability_can_be_maintained_and_candidate_snapshot_is_explainable(
+    client: TestClient,
+) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    capability = client.get(
+        f"/api/v1/organizations/{org_id}/agents/{agent_id}/capabilities"
+    ).json()[0]
+    updated = client.patch(
+        f"/api/v1/organizations/{org_id}/agents/{agent_id}/capabilities/{capability['id']}",
+        json={
+            "proficiency": 5,
+            "status": "active",
+            "evidence": "Updated evaluation evidence",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["proficiency"] == 5
+
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    )
+    assert proposal.status_code == 201, proposal.text
+    candidate = proposal.json()["candidate_snapshot"][0]
+    assert candidate["display_name"] == "Research Agent"
+    assert candidate["role_name"] == "Research"
+    assert candidate["active_load"] == 0
+    assert candidate["max_concurrency"] == 1
+    assert candidate["remaining_capacity"] == 1
+    assert candidate["capabilities"][0]["proficiency"] == 5
+    assert candidate["capabilities"][0]["verified"] is True

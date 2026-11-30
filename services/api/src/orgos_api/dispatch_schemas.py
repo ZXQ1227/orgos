@@ -23,6 +23,12 @@ class CapabilityCreate(BaseModel):
     evidence: str | None = Field(default=None, max_length=2000)
 
 
+class CapabilityUpdate(BaseModel):
+    proficiency: int = Field(ge=1, le=5)
+    status: str = Field(pattern=r"^(active|inactive)$")
+    evidence: str | None = Field(default=None, max_length=2000)
+
+
 class DispatchRecommendRequest(BaseModel):
     task_id: UUID
 
