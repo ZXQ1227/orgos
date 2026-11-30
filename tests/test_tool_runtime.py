@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.tool_runtime import _calculate, resume_parent_after_tool_call
 
 
