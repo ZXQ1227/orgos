@@ -467,7 +467,11 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     }
     try:
         provider = provider_for(agent.provider)
-        tools = await discover_agent_provider_tools(session, run.organization_id, agent.id)
+        tools = (
+            await discover_agent_provider_tools(session, run.organization_id, agent.id)
+            if agent.provider in {"openai", "openai-compatible"}
+            else ()
+        )
         messages = await _load_provider_messages(session, run, task_data, agent_data)
         turn_rows = await session.scalars(select(AgentRunEvent).where(
             AgentRunEvent.run_id == run.id,
