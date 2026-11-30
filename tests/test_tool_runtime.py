@@ -72,7 +72,7 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
     assert parent.lease_owner is None
     assert parent.lease_expires_at is None
     messages = [
-        item.payload["message"]
+        item.args[0].payload["message"]
         for item in session.add.call_args_list
         if getattr(item.args[0], "event_type", None) == "provider.message"
     ]
