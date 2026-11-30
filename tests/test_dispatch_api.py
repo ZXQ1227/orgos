@@ -198,3 +198,85 @@ def test_capability_can_be_maintained_and_candidate_snapshot_is_explainable(
     assert candidate["remaining_capacity"] == 1
     assert candidate["capabilities"][0]["proficiency"] == 5
     assert candidate["capabilities"][0]["verified"] is True
+
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal.json()['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+    changed = client.patch(
+        f"/api/v1/organizations/{org_id}/agents/{agent_id}/capabilities/{capability['id']}",
+        json={
+            "proficiency": 4,
+            "status": "active",
+            "evidence": "Evidence changed after assignment",
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-capability-recheck-001"},
+    )
+    assert run.status_code == 409
+
+
+def test_execution_run_is_idempotent_and_starts_queued(client: TestClient) -> None:
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    path = f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs"
+    first = client.post(path, json={"idempotency_key": "runtime-idempotency-001"})
+    assert first.status_code == 201, first.text
+    assert first.json()["status"] == "queued"
+    second = client.post(path, json={"idempotency_key": "runtime-idempotency-001"})
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] == first.json()["id"]
+
+
+def test_high_risk_execution_waits_for_explicit_approval(client: TestClient) -> None:
+    org_id, role_id, agent_id, _ = setup_dispatch(client)
+    task = client.post(
+        f"/api/v1/organizations/{org_id}/tasks",
+        json={
+            "title": "High risk research action",
+            "acceptance_criteria": ["A reviewable report exists"],
+            "owner_role_id": role_id,
+            "risk_level": "high",
+            "required_capabilities": [
+                {"code": "research.synthesis", "min_proficiency": 3}
+            ],
+        },
+    )
+    assert task.status_code == 201, task.text
+    task_id = task.json()["id"]
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "high-risk-run-approval-001"},
+    )
+    assert run.status_code == 201, run.text
+    assert run.json()["status"] == "awaiting_approval"
+
+    approval = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs/{run.json()['id']}/approval",
+        json={"approved": True, "reason": "Human reviewed the exact task scope"},
+    )
+    assert approval.status_code == 200, approval.text
+    assert approval.json()["status"] == "queued"
