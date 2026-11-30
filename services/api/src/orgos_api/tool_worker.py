@@ -4,10 +4,10 @@ import os
 import socket
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, exists, select
 
 from orgos_api.database import get_session_factory
-from orgos_api.models import AgentToolCall
+from orgos_api.models import AgentRunEvent, AgentToolCall
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
@@ -26,9 +26,23 @@ async def run_tool_worker() -> None:
         try:
             async with factory() as session:
                 await recover_interrupted_tool_calls(session)
+                linked_call = exists(select(AgentRunEvent.id).where(
+                    AgentRunEvent.run_id == AgentToolCall.run_id,
+                    AgentRunEvent.event_type == "tool.call_linked",
+                    AgentRunEvent.payload["tool_call_id"].as_string()
+                    == cast(AgentToolCall.id, String),
+                ))
+                delivered_result = exists(select(AgentRunEvent.id).where(
+                    AgentRunEvent.run_id == AgentToolCall.run_id,
+                    AgentRunEvent.event_type == "provider.tool_result",
+                    AgentRunEvent.payload["tool_call_id"].as_string()
+                    == cast(AgentToolCall.id, String),
+                ))
                 terminal = await session.scalars(
                     select(AgentToolCall).where(
-                        AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled"})
+                        AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled"}),
+                        linked_call,
+                        ~delivered_result,
                     ).order_by(AgentToolCall.created_at).limit(50)
                 )
                 for pending in terminal.all():
