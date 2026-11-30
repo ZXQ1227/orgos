@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -29,7 +29,6 @@ def test_calculator_rejects_non_arithmetic_or_excessive_expressions(expression: 
 def test_calculator_rejects_division_by_zero() -> None:
     with pytest.raises(ZeroDivisionError):
         _calculate("1 / 0")
-
 
 
 @pytest.mark.asyncio
@@ -62,7 +61,7 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
     })
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=[call, parent, linked, None]),
-        add=AsyncMock(),
+        add=Mock(),
         commit=AsyncMock(),
     )
 
@@ -108,7 +107,7 @@ async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
     })
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=[call, parent, linked, uuid4()]),
-        add=AsyncMock(),
+        add=Mock(),
         commit=AsyncMock(),
     )
 
