@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.config import settings
 from orgos_api.models import (
-    AgentInstance,
     AgentRun,
     AgentRunEvent,
     AgentToolCall,
@@ -40,6 +39,8 @@ def _calculate(expression: str) -> float | int:
         if isinstance(node, ast.Expression):
             return visit(node.body)
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            if not math.isfinite(float(node.value)) or abs(node.value) > 1e100:
+                raise ValueError("Numeric literal is outside the allowed range.")
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in {
             ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow
@@ -257,8 +258,6 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
-        if _json_hash(call.input_json) != call.input_hash:
-            raise ValueError("Tool input integrity check failed.")
         if call.tool_code == "calculator":
             expression = call.input_json.get("expression")
             if not isinstance(expression, str):
@@ -288,7 +287,15 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
-    except (ValueError, ArithmeticError, SyntaxError, RecursionError, MemoryError, httpx.HTTPError) as exc:
+    except (
+        ValueError,
+        ArithmeticError,
+        SyntaxError,
+        RecursionError,
+        MemoryError,
+        ValidationError,
+        httpx.HTTPError,
+    ) as exc:
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
