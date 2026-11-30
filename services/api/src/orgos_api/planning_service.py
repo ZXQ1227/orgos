@@ -7,7 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.models import (
-    AgentInstance,
     Approval,
     AuditEvent,
     Department,

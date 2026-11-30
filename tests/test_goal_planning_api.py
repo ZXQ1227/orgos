@@ -34,10 +34,11 @@ def client() -> Iterator[TestClient]:
 
 def seed_goal(client: TestClient) -> tuple[str, str]:
     org = client.post("/api/v1/organizations", json={"name": "Acme", "slug": "acme"}).json()
-    role = client.post(
+    role_response = client.post(
         f"/api/v1/organizations/{org['id']}/roles",
         json={"name": "Product Lead", "code": "product_lead", "responsibility": "Own product outcomes"},
-    ).json()
+    )
+    assert role_response.status_code == 201
     goal = client.post(
         f"/api/v1/organizations/{org['id']}/goals",
         json={
@@ -146,7 +147,8 @@ def test_revising_plan_invalidates_previous_hash_and_validates_role(
     plan = client.post(
         f"/api/v1/organizations/{org_id}/goals/{goal_id}/plans", json={}
     ).json()
-    revised = {key: plan[key] for key in ["title", "goal_interpretation", "summary", "assumptions", "risks", "tasks"]}
+    fields = ["title", "goal_interpretation", "summary", "assumptions", "risks", "tasks"]
+    revised = {key: plan[key] for key in fields}
     revised["tasks"][0]["owner_role_code"] = "not-a-real-role"
     invalid = client.post(
         f"/api/v1/organizations/{org_id}/plans/{plan['id']}/revise", json=revised

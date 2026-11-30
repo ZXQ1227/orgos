@@ -1,7 +1,6 @@
 import pytest
-from pydantic import ValidationError
-
 from orgos_api.planning_schemas import PlanDraft
+from pydantic import ValidationError
 
 
 def task(title: str, depends_on: list[int]) -> dict:
