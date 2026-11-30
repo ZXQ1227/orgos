@@ -94,7 +94,7 @@ def upgrade() -> None:
             "version": "1.0.0", "risk_level": "high", "requires_approval": True,
             "execution_mode": "isolated_container",
             "input_schema": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "maxLength": 20000}}},
-            "timeout_seconds": 5, "enabled": False,
+            "timeout_seconds": 8, "enabled": False,
         },
     ])
 
