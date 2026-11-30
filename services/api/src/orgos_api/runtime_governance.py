@@ -79,14 +79,13 @@ async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
             func.coalesce(func.sum(AgentUsageRecord.cost_micros), 0),
             func.coalesce(func.sum(AgentUsageRecord.input_tokens), 0),
             func.coalesce(func.sum(AgentUsageRecord.output_tokens), 0),
-            func.count(AgentUsageRecord.id),
         ).where(
             AgentUsageRecord.organization_id == organization_id,
             AgentUsageRecord.recorded_at >= start,
             AgentUsageRecord.recorded_at < end,
         )
     )
-    cost, input_tokens, output_tokens, record_count = records.one()
+    cost, input_tokens, output_tokens = records.one()
     unpriced = await session.scalar(
         select(func.count(AgentRun.id)).where(
             AgentRun.organization_id == organization_id,
