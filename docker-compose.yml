@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: orgos
+      POSTGRES_USER: orgos
+      POSTGRES_PASSWORD: orgos
+    ports: ["5432:5432"]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    command: ["redis-server", "--appendonly", "yes"]
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: orgos
+      MINIO_ROOT_PASSWORD: orgos-local-only
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio_data:/data]
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
