@@ -338,7 +338,11 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
                 result = response.json()
         else:
             raise ValueError("No executor is registered for this tool.")
-        output = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+        if not isinstance(result, dict):
+            raise ValueError("Tool executor must return a JSON object.")
+        output = json.dumps(
+            result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
         if len(output) > MAX_TOOL_OUTPUT_BYTES:
             raise ValueError("Tool output exceeds the 64 KB limit.")
         call.result_json = result
