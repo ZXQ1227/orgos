@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from collections.abc import Iterable
+from typing import Iterable  # noqa: UP035
 
 
 RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
