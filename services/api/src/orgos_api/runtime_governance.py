@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -199,8 +199,7 @@ async def retry_run(
         ).status.value
     if task.status != "ready":
         raise HTTPException(409, "Task must be ready before retry")
-    run.attempt_count = 0
-    run.max_attempts = max(run.max_attempts, 3)
+    run.max_attempts = run.attempt_count + 3
     run.error_code = None
     run.error_message = None
     run.completed_at = None
