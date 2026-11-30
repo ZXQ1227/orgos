@@ -2,12 +2,12 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from orgos_domain.execution import RunStatus
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from orgos_api.execution_service import ACTIVE_RUNS, add_event, enforce_runtime_policy, month_window
 from orgos_api.models import (
     AgentRun,
@@ -91,7 +91,9 @@ async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
             AgentRun.organization_id == organization_id,
             AgentRun.created_at >= start,
             AgentRun.created_at < end,
-            AgentRun.status.in_([RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]),
+            AgentRun.status.in_(
+                [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
+            ),
             AgentRun.attempt_count > 0,
             AgentRun.cost_status == "unpriced",
         )
@@ -219,7 +221,12 @@ async def retry_run(
     run.status = (
         RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
     )
-    add_event(session, run, "run.manually_retried", {"reason": reason, "approval_required": approval_required})
+    add_event(
+        session,
+        run,
+        "run.manually_retried",
+        {"reason": reason, "approval_required": approval_required},
+    )
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
