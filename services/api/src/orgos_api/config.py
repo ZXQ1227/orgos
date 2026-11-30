@@ -6,6 +6,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_url: str | None = None
     redis_url: str | None = None
+    planner_api_base_url: str = "https://api.openai.com/v1"
+    planner_api_key: str | None = None
+    planner_model: str | None = None
+    planner_timeout_seconds: float = 45.0
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
