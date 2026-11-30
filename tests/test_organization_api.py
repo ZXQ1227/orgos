@@ -2,12 +2,12 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
 
 from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)

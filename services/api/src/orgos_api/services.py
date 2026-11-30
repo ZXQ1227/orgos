@@ -1,11 +1,12 @@
 from uuid import UUID
 
 from fastapi import HTTPException
+from orgos_domain.tasks import Task as TaskRecord
+from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.models import AgentInstance, AuditEvent, Department, Goal, Organization, Role, Task
-from orgos_domain.tasks import Task as TaskRecord, TaskStatus, transition
 
 
 async def require_organization(session: AsyncSession, organization_id: UUID) -> Organization:
@@ -27,7 +28,7 @@ async def audit(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="system",
+            actor_type="anonymous",
             actor_id=actor_id,
             action=action,
             aggregate_type=aggregate_type,
