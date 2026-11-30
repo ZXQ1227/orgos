@@ -24,7 +24,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
 
-
 @pytest.fixture(autouse=True)
 def clean_database() -> Iterator[None]:
     if not settings.database_url:
@@ -224,12 +223,12 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         assert resumed is not None
         assert resumed.status == "queued"
         assert resumed.attempt_count == 1
-        claimed_again = await execution_service.claim_next_run(
+        claimed_again = await claim_next_run(
             session, "orchestration-test-worker"
         )
         assert claimed_again is not None
         assert claimed_again.attempt_count == 1
-        final = await execution_service.execute_run(
+        final = await execute_run(
             session, run_id, "orchestration-test-worker"
         )
         assert final.status == "completed"
