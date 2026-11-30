@@ -126,3 +126,21 @@ async def test_discovery_rejects_provider_without_function_calling_support() -> 
 
     assert exc.value.code == "provider_tool_calling_unsupported"
     session.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_discovery_hides_python_sandbox_when_server_gate_is_disabled(monkeypatch) -> None:
+    monkeypatch.setattr("orgos_api.tool_discovery.settings.sandbox_python_enabled", False)
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=SimpleNamespace(provider="openai-compatible")),
+        scalars=AsyncMock(return_value=SimpleNamespace(
+            all=lambda: [
+                definition("calculator"),
+                definition("python_sandbox", execution_mode="isolated_container"),
+            ]
+        )),
+    )
+
+    tools = await discover_agent_provider_tools(session, uuid4(), uuid4())
+
+    assert [tool.name for tool in tools] == ["calculator"]
