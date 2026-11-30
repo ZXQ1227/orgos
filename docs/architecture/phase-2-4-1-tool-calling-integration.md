@@ -235,3 +235,6 @@ Limits: one tool call per provider turn, at most 8 tool calls per AgentRun, and 
 ### Important operational boundary
 
 The current approval actor remains `human:local-dev` because this repository does not yet have authenticated actor identity. Do not expose approval or tool-management routes to untrusted networks. Stale tool execution outcome is reported as unknown and is not automatically retried; external side-effecting tools will need explicit downstream idempotency contracts before replay can be enabled.
+
+
+Integration coverage: `tests/test_execution_tool_orchestration.py` drives a full mocked-provider round trip through the real database-backed services: AgentRun claim -> Provider tool call -> persisted ToolCall -> Tool Worker calculator execution -> provider tool-result message -> continuation claim -> final deliverable. It asserts the continuation remains in the same attempt and that exactly one ToolCall is persisted. This exercises the orchestration path without requiring a live provider API key.
