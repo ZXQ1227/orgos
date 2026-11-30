@@ -27,7 +27,6 @@ def upgrade() -> None:
             "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("slug"),
     )
     op.create_index("ix_organizations_slug", "organizations", ["slug"], unique=True)
 
