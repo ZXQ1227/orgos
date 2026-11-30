@@ -80,6 +80,10 @@ async def update_capability(
         "status": capability.status,
         "evidence": capability.evidence,
     }
+    evidence_changed = capability.evidence != data.evidence
+    proficiency_changed = capability.proficiency != data.proficiency
+    if evidence_changed or proficiency_changed:
+        capability.verified = False
     capability.proficiency = data.proficiency
     capability.status = data.status
     capability.evidence = data.evidence
@@ -94,6 +98,7 @@ async def update_capability(
             payload={
                 "capability_id": str(capability.id),
                 "code": capability.code,
+                "verification_invalidated": evidence_changed or proficiency_changed,
                 "before": before,
                 "after": {
                     "proficiency": data.proficiency,

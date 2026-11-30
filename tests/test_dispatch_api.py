@@ -178,6 +178,12 @@ def test_capability_can_be_maintained_and_candidate_snapshot_is_explainable(
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["proficiency"] == 5
+    assert updated.json()["verified"] is False
+    verified = client.post(
+        f"/api/v1/organizations/{org_id}/agents/{agent_id}/capabilities/{capability['id']}/verification",
+        json={"verified": True, "reason": "Re-reviewed updated evidence"},
+    )
+    assert verified.status_code == 200, verified.text
 
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
