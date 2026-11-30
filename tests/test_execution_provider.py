@@ -184,8 +184,14 @@ def test_parse_rejects_parallel_tool_calls() -> None:
     ("payload", "code"),
     [
         ({"choices": []}, "invalid_provider_response"),
-        ({"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]}, "empty_output"),
-        ({"choices": [{"message": {"role": "assistant", "content": "partial"}, "finish_reason": "length"}]}, "provider_output_truncated"),
+        (
+            {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]},
+            "empty_output",
+        ),
+        (
+            {"choices": [{"message": {"role": "assistant", "content": "partial"}, "finish_reason": "length"}]},
+            "provider_output_truncated",
+        ),
         (
             {
                 "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
