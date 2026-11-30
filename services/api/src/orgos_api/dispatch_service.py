@@ -12,7 +12,11 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.dispatch_schemas import CapabilityVerifyRequest, DispatchDecisionRequest
+from orgos_api.dispatch_schemas import (
+    CapabilityUpdate,
+    CapabilityVerifyRequest,
+    DispatchDecisionRequest,
+)
 from orgos_api.models import (
     AgentCapability,
     AgentInstance,
@@ -53,6 +57,60 @@ async def create_capability(
     await session.refresh(capability)
     return capability
 
+
+
+async def update_capability(
+    session: AsyncSession,
+    organization_id: UUID,
+    capability_id: UUID,
+    data: CapabilityUpdate,
+) -> AgentCapability:
+    capability = await session.scalar(
+        select(AgentCapability)
+        .where(
+            AgentCapability.id == capability_id,
+            AgentCapability.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+    if capability is None:
+        raise HTTPException(status_code=404, detail="Capability not found")
+    before = {
+        "proficiency": capability.proficiency,
+        "status": capability.status,
+        "evidence": capability.evidence,
+    }
+    evidence_changed = capability.evidence != data.evidence
+    proficiency_changed = capability.proficiency != data.proficiency
+    if evidence_changed or proficiency_changed:
+        capability.verified = False
+    capability.proficiency = data.proficiency
+    capability.status = data.status
+    capability.evidence = data.evidence
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type="human",
+            actor_id="human:local-dev",
+            action="agent.capability_updated",
+            aggregate_type="agent_instance",
+            aggregate_id=capability.agent_id,
+            payload={
+                "capability_id": str(capability.id),
+                "code": capability.code,
+                "verification_invalidated": evidence_changed or proficiency_changed,
+                "before": before,
+                "after": {
+                    "proficiency": data.proficiency,
+                    "status": data.status,
+                    "evidence": data.evidence,
+                },
+            },
+        )
+    )
+    await session.commit()
+    await session.refresh(capability)
+    return capability
 
 
 async def verify_capability(
@@ -164,6 +222,8 @@ async def _candidate_pool(
             max_concurrency=agent.max_concurrency,
             active_load=loads.get(agent.id, 0),
             capabilities=tuple(capability_map.get(agent.id, [])),
+            display_name=agent.display_name,
+            role_name=role.name,
         )
         for agent, role in rows
     ]
@@ -202,17 +262,39 @@ async def recommend_assignment(
         required_role_id=str(task.owner_role_id) if task.owner_role_id else None,
         task_risk=task.risk_level,
     )
-    snapshot = [
-        {
-            "agent_id": item.agent_id,
-            "eligible": item.eligible,
-            "score": item.score,
-            "reasons": list(item.reasons),
-            "capability_score": item.capability_score,
-            "capacity_score": item.capacity_score,
-        }
-        for item in ranked
-    ]
+    candidate_by_id = {candidate.agent_id: candidate for candidate in candidates}
+    snapshot = []
+    for item in ranked:
+        candidate = candidate_by_id[item.agent_id]
+        snapshot.append(
+            {
+                "agent_id": item.agent_id,
+                "display_name": candidate.display_name,
+                "role_name": candidate.role_name,
+                "status": candidate.status,
+                "dispatch_enabled": candidate.dispatch_enabled,
+                "risk_ceiling": candidate.risk_ceiling,
+                "active_load": candidate.active_load,
+                "max_concurrency": candidate.max_concurrency,
+                "remaining_capacity": max(
+                    0, candidate.max_concurrency - candidate.active_load
+                ),
+                "capabilities": [
+                    {
+                        "code": cap.code,
+                        "proficiency": cap.proficiency,
+                        "verified": cap.verified,
+                        "active": cap.active,
+                    }
+                    for cap in candidate.capabilities
+                ],
+                "eligible": item.eligible,
+                "score": item.score,
+                "reasons": list(item.reasons),
+                "capability_score": item.capability_score,
+                "capacity_score": item.capacity_score,
+            }
+        )
     proposal = AssignmentProposal(
         organization_id=organization_id,
         task_id=task.id,

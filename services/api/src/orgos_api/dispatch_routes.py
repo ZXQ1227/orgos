@@ -7,6 +7,7 @@ from orgos_api.dependencies import get_session
 from orgos_api.dispatch_schemas import (
     CapabilityCreate,
     CapabilityRead,
+    CapabilityUpdate,
     CapabilityVerifyRequest,
     DispatchDecisionRequest,
     DispatchProposalRead,
@@ -17,6 +18,7 @@ from orgos_api.dispatch_service import (
     create_capability,
     list_capabilities,
     recommend_assignment,
+    update_capability,
     verify_capability,
 )
 from orgos_api.models import AgentCapability, AssignmentProposal
@@ -39,6 +41,24 @@ async def register_capability(
     await require_organization(session, organization_id)
     return await create_capability(session, organization_id, agent_id, data.model_dump())
 
+
+
+@router.patch(
+    "/agents/{agent_id}/capabilities/{capability_id}",
+    response_model=CapabilityRead,
+)
+async def patch_capability(
+    organization_id: UUID,
+    agent_id: UUID,
+    capability_id: UUID,
+    data: CapabilityUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> AgentCapability:
+    await require_organization(session, organization_id)
+    capabilities = await list_capabilities(session, organization_id, agent_id)
+    if not any(item.id == capability_id for item in capabilities):
+        raise HTTPException(status_code=404, detail="Capability not found")
+    return await update_capability(session, organization_id, capability_id, data)
 
 
 @router.post(
