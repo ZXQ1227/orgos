@@ -241,7 +241,7 @@ export default function DispatchWorkspace() {
             </article>):<div className="empty-state">当前没有待分派任务。可以创建新任务，或查看公司总览。</div>}
           </section>
           <section className="panel-card"><div className="panel-heading"><div><h2>已分派任务</h2><p>确认分派后，任务进入待执行，不会自动启动 Agent。</p></div></div>
-            {tasks.filter(t=>t.owner_agent_id).map(t=><div className="assigned-row" key={t.id}><div className="grow"><strong>{t.title}</strong><small>{agentMap.get(t.owner_agent_id!)||"Agent"} · {riskLabel[t.risk_level]||t.risk_level}</small></div><span className={`pill ${t.status}`}>{taskLabel[t.status]||t.status}</span></div>)}
+            {tasks.filter(t=>t.owner_agent_id).map(t=><div className="assigned-row" key={t.id}><div className="grow"><strong>{t.title}</strong><small>{agentMap.get(t.owner_agent_id!)?.display_name||"Agent"} · {riskLabel[t.risk_level]||t.risk_level}</small></div><span className={`pill ${t.status}`}>{taskLabel[t.status]||t.status}</span></div>)}
           </section>
         </>}
         <footer className="footer-note">OrgOS · 调度决策可解释、人工确认、服务端复核 · 当前不启动 Agent 执行</footer>
