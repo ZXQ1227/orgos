@@ -1,12 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.execution_schemas import (
-    ExecutionApprovalRequest,
+    DeliverableRead,
     ExecutionCancelRequest,
     ExecutionEventRead,
     ExecutionRunRead,
@@ -97,7 +97,7 @@ async def get_run_events(
     return await list_run_events(session, organization_id, run_id)
 
 
-@router.get("/execution-runs/{run_id}/deliverables")
+@router.get("/execution-runs/{run_id}/deliverables", response_model=list[DeliverableRead])
 async def get_run_deliverables(
     organization_id: UUID, run_id: UUID, session: AsyncSession = Depends(get_session)
 ) -> list[AgentRunDeliverable]:
