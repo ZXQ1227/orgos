@@ -199,6 +199,26 @@ def test_capability_can_be_maintained_and_candidate_snapshot_is_explainable(
     assert candidate["capabilities"][0]["proficiency"] == 5
     assert candidate["capabilities"][0]["verified"] is True
 
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal.json()['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+    changed = client.patch(
+        f"/api/v1/organizations/{org_id}/agents/{agent_id}/capabilities/{capability['id']}",
+        json={
+            "proficiency": 4,
+            "status": "active",
+            "evidence": "Evidence changed after assignment",
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "runtime-capability-recheck-001"},
+    )
+    assert run.status_code == 409
+
 
 def test_execution_run_is_idempotent_and_starts_queued(client: TestClient) -> None:
     org_id, _, agent_id, task_id = setup_dispatch(client)
