@@ -30,15 +30,20 @@ def test_approval_is_bound_to_exact_action_and_scope() -> None:
         scope="repo:write",
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
-    assert authorize(
-        RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:write", approval=grant
-    ) is Decision.ALLOW
-    assert authorize(
-        RiskLevel.CRITICAL, action_hash="sha256:changed", scope="repo:write", approval=grant
-    ) is Decision.DENY
-    assert authorize(
-        RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:admin", approval=grant
-    ) is Decision.DENY
+    assert (
+        authorize(RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:write", approval=grant)
+        is Decision.ALLOW
+    )
+    assert (
+        authorize(
+            RiskLevel.CRITICAL, action_hash="sha256:changed", scope="repo:write", approval=grant
+        )
+        is Decision.DENY
+    )
+    assert (
+        authorize(RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:admin", approval=grant)
+        is Decision.DENY
+    )
 
 
 @pytest.mark.parametrize(
@@ -61,9 +66,10 @@ def test_revoked_consumed_or_expired_approval_is_denied(
     }
     values.update(grant_changes)
     grant = ApprovalGrant(**values)
-    assert authorize(
-        RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write", approval=grant
-    ) is Decision.DENY
+    assert (
+        authorize(RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write", approval=grant)
+        is Decision.DENY
+    )
 
 
 def test_low_and_medium_risk_do_not_require_approval() -> None:
