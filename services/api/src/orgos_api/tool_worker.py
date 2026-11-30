@@ -4,11 +4,15 @@ import os
 import socket
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from orgos_api.database import get_session_factory
+from orgos_api.models import AgentToolCall
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
     resume_parent_after_tool_call,
+    recover_interrupted_tool_calls,
 )
 
 logger = logging.getLogger("orgos.tool-worker")
@@ -21,6 +25,14 @@ async def run_tool_worker() -> None:
     while True:
         try:
             async with factory() as session:
+                await recover_interrupted_tool_calls(session)
+                terminal = await session.scalars(
+                    select(AgentToolCall).where(
+                        AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled"})
+                    ).order_by(AgentToolCall.created_at).limit(50)
+                )
+                for pending in terminal.all():
+                    await resume_parent_after_tool_call(session, pending.id)
                 call = await claim_tool_call(session)
             if call is None:
                 await asyncio.sleep(0.5)
