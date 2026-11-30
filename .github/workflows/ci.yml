@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**"]
+    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**"]
   pull_request:
   workflow_dispatch:
 
@@ -70,7 +70,7 @@ jobs:
       - name: Validate Compose configuration
         run: docker compose config --quiet
       - name: Build and start local stack
-        run: docker compose up -d --build postgres redis minio api
+        run: docker compose up -d --build postgres redis minio api worker
       - name: Wait for API readiness
         run: |
           for attempt in $(seq 1 30); do
