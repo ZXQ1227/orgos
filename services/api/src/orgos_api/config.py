@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     planner_api_key: str | None = None
     planner_model: str | None = None
     planner_timeout_seconds: float = 45.0
+    agent_runtime_api_base_url: str = "https://api.openai.com/v1"
+    agent_runtime_api_key: str | None = None
+    agent_runtime_timeout_seconds: float = 90.0
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
