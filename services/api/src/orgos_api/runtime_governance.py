@@ -147,6 +147,8 @@ async def cancel_run(
         raise HTTPException(404, "Execution run not found")
     if run.status not in ACTIVE_RUNS:
         raise HTTPException(409, "Only active execution runs can be cancelled")
+    if run.cancel_requested_at is not None:
+        raise HTTPException(409, "Cancellation has already been requested")
     now = datetime.now(UTC)
     if run.status == RunStatus.RUNNING.value:
         run.cancel_requested_at = now
