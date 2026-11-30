@@ -424,3 +424,42 @@ async def resume_parent_after_tool_call(
     ))
     await session.commit()
     return True
+
+
+async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
+    """Fail stale running calls as unknown-outcome; never replay a possibly side-effecting tool."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(UTC) - timedelta(seconds=180)
+    rows = await session.scalars(
+        select(AgentToolCall)
+        .where(
+            AgentToolCall.status == "running",
+            AgentToolCall.started_at < cutoff,
+        )
+        .with_for_update(skip_locked=True)
+        .limit(50)
+    )
+    recovered = list(rows.all())
+    for call in recovered:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "tool_worker_interrupted"
+        call.error_message = (
+            "Worker stopped after claiming this call. Execution outcome is unknown; "
+            "the call was not replayed to avoid duplicate side effects."
+        )
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_failed",
+            payload={
+                "tool_call_id": str(call.id),
+                "tool_code": call.tool_code,
+                "error_code": call.error_code,
+            },
+            occurred_at=datetime.now(UTC),
+        ))
+    if recovered:
+        await session.commit()
+    return len(recovered)
