@@ -14,8 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
-from orgos_api.tool_discovery import discover_agent_provider_tools
-from orgos_api.tool_runtime import create_tool_call
 from orgos_api.models import (
     AgentCapability,
     AgentInstance,
@@ -28,6 +26,8 @@ from orgos_api.models import (
     Role,
     Task,
 )
+from orgos_api.tool_discovery import discover_agent_provider_tools
+from orgos_api.tool_runtime import create_tool_call
 
 ACTIVE_RUNS = [
     "awaiting_approval", "awaiting_tool_approval", "awaiting_tool_result",
