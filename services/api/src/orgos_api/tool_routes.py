@@ -1,14 +1,12 @@
-from uuid import UUID
+from uuid import NAMESPACE_DNS, UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
-from orgos_api.models import AgentInstance, AgentToolCall, AgentToolGrant, ToolDefinition
-from orgos_api.services import require_organization
+from orgos_api.models import AgentInstance, AgentRun, AgentToolCall, AgentToolGrant, AuditEvent, ToolDefinition
 from orgos_api.config import settings
-from orgos_api.models import AuditEvent
 from orgos_api.tool_runtime import approve_tool_call, create_tool_call
 from orgos_api.tool_schemas import (
     AgentToolGrantCreate,
@@ -119,23 +117,11 @@ async def list_tool_calls(
     organization_id: UUID, run_id: UUID, session: AsyncSession = Depends(get_session)
 ) -> list[AgentToolCall]:
     await require_organization(session, organization_id)
-    exists = await session.scalar(select(AgentToolCall.id).where(
-        AgentToolCall.run_id == run_id,
-        AgentToolCall.organization_id == organization_id,
+    run = await session.scalar(select(AgentRun.id).where(
+        AgentRun.id == run_id, AgentRun.organization_id == organization_id
     ))
-    run_exists = await session.scalar(
-        select(AgentToolCall.run_id).where(
-            AgentToolCall.run_id == run_id,
-            AgentToolCall.organization_id == organization_id,
-        )
-    )
-    if exists is None and run_exists is None:
-        from orgos_api.models import AgentRun
-        run = await session.scalar(select(AgentRun.id).where(
-            AgentRun.id == run_id, AgentRun.organization_id == organization_id
-        ))
-        if run is None:
-            raise HTTPException(404, "Execution run not found.")
+    if run is None:
+        raise HTTPException(404, "Execution run not found.")
     rows = await session.scalars(select(AgentToolCall).where(
         AgentToolCall.run_id == run_id,
         AgentToolCall.organization_id == organization_id,
@@ -182,7 +168,7 @@ async def set_tool_enabled(
         actor_id="human:local-dev",
         action="tool_registry.enabled" if data.enabled else "tool_registry.disabled",
         aggregate_type="tool_definition",
-        aggregate_id=__import__("uuid").uuid5(__import__("uuid").NAMESPACE_DNS, tool_code),
+        aggregate_id=uuid5(NAMESPACE_DNS, tool_code),
         payload={"tool_code": tool_code, "reason": data.reason},
     ))
     await session.commit()
