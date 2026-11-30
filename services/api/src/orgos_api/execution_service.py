@@ -374,6 +374,8 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
             DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.RUNNING
         ).status.value
     previous_status = run.status
+    if previous_status == RunStatus.RUNNING.value and run.started_at is not None:
+        await persist_attempt_usage(session, run, agent)
     is_continuation = previous_status == RunStatus.QUEUED.value and run.started_at is not None
     run.status = RunStatus.RUNNING.value
     if not is_continuation:
