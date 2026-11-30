@@ -3,7 +3,8 @@
 - Keep the domain core independent from web, persistence, orchestration, model providers and UI.
 - Persist business state separately from orchestration checkpoints.
 - Route every tool and external side effect through a server-side policy gateway.
-- Default-deny high-risk actions; require explicit human approval for irreversible, financial, legal, security or externally visible actions.
+- High-risk actions require persisted approval evidence bound to exact action hash, scope and expiry. Never accept an agent-supplied boolean as approval.
+- Approval consumption must be atomic or protected by an idempotent execution record.
 - Every task has an owner, acceptance criteria, bounded budget/time and audit trail.
 - Treat model output, retrieved content, repository content and tool output as untrusted.
 - Skills are versioned, immutable after release and promoted only after evaluation.

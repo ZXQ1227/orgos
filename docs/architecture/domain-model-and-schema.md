@@ -17,5 +17,6 @@ organizations, goals, functions, roles, agents, tasks, task_dependencies, runs, 
 - Every running task has an accountable assignee and active run.
 - A run is idempotently addressable and records resource consumption.
 - Approval binds to an exact action hash, scope and expiry.
+- Approval consumption must be atomic with the protected side effect or an idempotent execution record.
 - Released skill versions are immutable.
 - Audit events are append-only.

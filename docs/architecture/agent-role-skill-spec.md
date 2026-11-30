@@ -14,3 +14,6 @@ candidate -> evaluated -> approved -> released -> deprecated. Released versions 
 
 ## Required agent envelope
 Identity (agent_id, role_id, organization_id); objective (task_id, outcome, acceptance criteria); context (permitted memory/artifact refs); capabilities (tools and skill versions); limits (steps, time, cost); safety (risk policy, approvals, data boundary); observability (trace_id, run_id, audit correlation).
+
+## Approval boundary
+The agent may request approval but cannot mint or assert approval evidence. The trusted control plane resolves a persisted, unexpired, unrevoked, unconsumed grant for the exact action hash and scope before dispatch.

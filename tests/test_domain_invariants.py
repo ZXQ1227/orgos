@@ -1,5 +1,8 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
-from orgos_domain.policy import Decision, RiskLevel, authorize
+
+from orgos_domain.policy import ApprovalGrant, Decision, RiskLevel, authorize
 from orgos_domain.tasks import Task, TaskStatus, transition
 
 
@@ -15,12 +18,54 @@ def test_terminal_task_cannot_restart() -> None:
         transition(Task("t-2", "Done", TaskStatus.DONE), TaskStatus.READY)
 
 
-@pytest.mark.parametrize("risk", [RiskLevel.HIGH, RiskLevel.CRITICAL])
-def test_high_risk_requires_human_approval(risk: RiskLevel) -> None:
-    assert authorize(risk) is Decision.REQUIRE_APPROVAL
-    assert authorize(risk, human_approved=True) is Decision.ALLOW
+def test_high_risk_requires_scoped_approval() -> None:
+    assert authorize(RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write") is Decision.REQUIRE_APPROVAL
 
 
-def test_low_and_medium_risk_are_allowed() -> None:
-    assert authorize(RiskLevel.LOW) is Decision.ALLOW
-    assert authorize(RiskLevel.MEDIUM) is Decision.ALLOW
+def test_approval_is_bound_to_exact_action_and_scope() -> None:
+    grant = ApprovalGrant(
+        approval_id="approval-1",
+        approved_by="operator-1",
+        action_hash="sha256:abc",
+        scope="repo:write",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    assert authorize(
+        RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:write", approval=grant
+    ) is Decision.ALLOW
+    assert authorize(
+        RiskLevel.CRITICAL, action_hash="sha256:changed", scope="repo:write", approval=grant
+    ) is Decision.DENY
+    assert authorize(
+        RiskLevel.CRITICAL, action_hash="sha256:abc", scope="repo:admin", approval=grant
+    ) is Decision.DENY
+
+
+@pytest.mark.parametrize(
+    "grant_changes",
+    [
+        {"revoked_at": datetime.now(UTC)},
+        {"consumed_at": datetime.now(UTC)},
+        {"expires_at": datetime.now(UTC) - timedelta(seconds=1)},
+    ],
+)
+def test_revoked_consumed_or_expired_approval_is_denied(
+    grant_changes: dict[str, datetime],
+) -> None:
+    values = {
+        "approval_id": "approval-2",
+        "approved_by": "operator-1",
+        "action_hash": "sha256:abc",
+        "scope": "repo:write",
+        "expires_at": datetime.now(UTC) + timedelta(minutes=5),
+    }
+    values.update(grant_changes)
+    grant = ApprovalGrant(**values)
+    assert authorize(
+        RiskLevel.HIGH, action_hash="sha256:abc", scope="repo:write", approval=grant
+    ) is Decision.DENY
+
+
+def test_low_and_medium_risk_do_not_require_approval() -> None:
+    assert authorize(RiskLevel.LOW, action_hash="x", scope="internal") is Decision.ALLOW
+    assert authorize(RiskLevel.MEDIUM, action_hash="x", scope="internal") is Decision.ALLOW
