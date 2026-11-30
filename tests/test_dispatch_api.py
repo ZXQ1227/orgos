@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 
@@ -407,10 +407,6 @@ def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
 
 
 def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient) -> None:
-    from sqlalchemy import text
-
-    from orgos_api.models import ToolDefinition
-
     org_id, _, agent_id, task_id = setup_dispatch(client)
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
@@ -485,10 +481,6 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient
 
 
 def test_high_risk_tool_call_waits_for_human_approval(client: TestClient, monkeypatch) -> None:
-    from sqlalchemy import text
-
-    from orgos_api.config import settings
-
     org_id, _, agent_id, task_id = setup_dispatch(client)
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
