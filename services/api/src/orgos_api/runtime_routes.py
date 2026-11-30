@@ -14,7 +14,7 @@ from orgos_api.execution_schemas import (
     RuntimePolicyUpdate,
     UsageSummaryRead,
 )
-from orgos_api.execution_service import approve_run, create_run, list_runs
+from orgos_api.execution_service import approve_run
 from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 from orgos_api.runtime_governance import (
     cancel_run,
@@ -105,24 +105,3 @@ async def get_run_deliverables(
     return await list_run_deliverables(session, organization_id, run_id)
 
 
-@router.post(
-    "/tasks/{task_id}/execution-runs/{run_id}/approval", response_model=ExecutionRunRead
-)
-async def post_run_approval(
-    organization_id: UUID,
-    task_id: UUID,
-    run_id: UUID,
-    data: ExecutionApprovalRequest,
-    session: AsyncSession = Depends(get_session),
-) -> AgentRun:
-    await require_organization(session, organization_id)
-    exists = await session.scalar(
-        select(AgentRun.id).where(
-            AgentRun.id == run_id,
-            AgentRun.task_id == task_id,
-            AgentRun.organization_id == organization_id,
-        )
-    )
-    if exists is None:
-        raise HTTPException(404, "Execution run not found")
-    return await approve_run(session, organization_id, run_id, data.approved, data.reason)
