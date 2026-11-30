@@ -404,3 +404,151 @@ def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
     assert usage.status_code == 200
     assert usage.json()["active_runs"] == 1
     assert usage.json()["currency"] == "USD"
+
+
+def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient) -> None:
+    from sqlalchemy import text
+
+    from orgos_api.models import ToolDefinition
+
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "tool-run-created-0001"},
+    )
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+
+    engine = create_engine(settings.database_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),
+            {"run_id": run_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO tool_definitions "
+                "(code,name,description,version,risk_level,requires_approval,execution_mode,"
+                "input_schema,timeout_seconds,enabled) "
+                "VALUES ('calculator','Calculator','Bounded arithmetic','1.0.0','low',false,"
+                "'in_process', CAST(:schema AS json), 2, true)"
+            ),
+            {"schema": '{"type":"object","required":["expression"]}'},
+        )
+    engine.dispose()
+
+    base = f"/api/v1/organizations/{org_id}"
+    denied = client.post(
+        f"{base}/execution-runs/{run_id}/tool-calls",
+        json={
+            "tool_code": "calculator",
+            "input": {"expression": "2+2"},
+            "idempotency_key": "tool-call-no-grant-0001",
+        },
+    )
+    assert denied.status_code == 403
+
+    grant = client.post(
+        f"{base}/agents/{agent_id}/tool-grants",
+        json={
+            "tool_code": "calculator",
+            "enabled": True,
+            "reason": "Allow deterministic arithmetic for task estimates",
+        },
+    )
+    assert grant.status_code == 201, grant.text
+
+    payload = {
+        "tool_code": "calculator",
+        "input": {"expression": "2+2"},
+        "idempotency_key": "tool-call-idempotent-001",
+    }
+    first = client.post(f"{base}/execution-runs/{run_id}/tool-calls", json=payload)
+    assert first.status_code == 201, first.text
+    assert first.json()["status"] == "queued"
+    again = client.post(f"{base}/execution-runs/{run_id}/tool-calls", json=payload)
+    assert again.status_code == 201
+    assert again.json()["id"] == first.json()["id"]
+
+    changed = {**payload, "input": {"expression": "9+9"}}
+    conflict = client.post(f"{base}/execution-runs/{run_id}/tool-calls", json=changed)
+    assert conflict.status_code == 409
+
+
+def test_high_risk_tool_call_waits_for_human_approval(client: TestClient, monkeypatch) -> None:
+    from sqlalchemy import text
+
+    from orgos_api.config import settings
+
+    org_id, _, agent_id, task_id = setup_dispatch(client)
+    proposal = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    ).json()
+    assigned = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
+        json={"agent_id": agent_id},
+    )
+    assert assigned.status_code == 200
+    run = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "tool-run-approval-0001"},
+    )
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+
+    engine = create_engine(settings.database_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),
+            {"run_id": run_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO tool_definitions "
+                "(code,name,description,version,risk_level,requires_approval,execution_mode,"
+                "input_schema,timeout_seconds,enabled) "
+                "VALUES ('python_sandbox','Python Sandbox','Isolated Python','1.0.0','high',true,"
+                "'isolated_container', CAST(:schema AS json), 5, true)"
+            ),
+            {"schema": '{"type":"object","required":["code"]}'},
+        )
+    engine.dispose()
+    monkeypatch.setattr(settings, "sandbox_python_enabled", True)
+
+    base = f"/api/v1/organizations/{org_id}"
+    grant = client.post(
+        f"{base}/agents/{agent_id}/tool-grants",
+        json={
+            "tool_code": "python_sandbox",
+            "enabled": True,
+            "reason": "Temporary reviewed test grant",
+        },
+    )
+    assert grant.status_code == 201, grant.text
+    call = client.post(
+        f"{base}/execution-runs/{run_id}/tool-calls",
+        json={
+            "tool_code": "python_sandbox",
+            "input": {"code": "print('hello')"},
+            "idempotency_key": "tool-call-approval-0001",
+        },
+    )
+    assert call.status_code == 201, call.text
+    assert call.json()["status"] == "awaiting_approval"
+
+    approval = client.post(
+        f"{base}/tool-calls/{call.json()['id']}/approval",
+        json={"approved": True, "reason": "Reviewed sandbox request"},
+    )
+    assert approval.status_code == 200, approval.text
+    assert approval.json()["status"] == "queued"
