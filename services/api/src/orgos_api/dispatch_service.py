@@ -2,6 +2,13 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
+from orgos_domain.dispatch import (
+    STRATEGY_VERSION,
+    Candidate,
+    Capability,
+    Requirement,
+    rank_candidates,
+)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,13 +20,6 @@ from orgos_api.models import (
     AuditEvent,
     Role,
     Task,
-)
-from orgos_domain.dispatch import (
-    STRATEGY_VERSION,
-    Candidate,
-    Capability,
-    Requirement,
-    rank_candidates,
 )
 
 

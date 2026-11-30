@@ -16,8 +16,8 @@ from orgos_api.dispatch_service import (
     confirm_assignment,
     create_capability,
     list_capabilities,
-    verify_capability,
     recommend_assignment,
+    verify_capability,
 )
 from orgos_api.models import AgentCapability, AssignmentProposal
 from orgos_api.services import require_organization
