@@ -79,7 +79,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["run_id"], ["agent_runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_agent_run_deliverables_organization_id", "agent_run_deliverables", ["organization_id"])
+    op.create_index(\n        "ix_agent_run_deliverables_organization_id",\n        "agent_run_deliverables",\n        ["organization_id"],\n    )
     op.create_index("ix_agent_run_deliverables_run_id", "agent_run_deliverables", ["run_id"])
 
 
