@@ -80,7 +80,7 @@ async def test_discovery_scopes_agent_and_grant_to_same_organization() -> None:
     agent_id = uuid4()
     result = SimpleNamespace(all=lambda: [definition()])
     session = SimpleNamespace(
-        scalar=AsyncMock(return_value=agent_id),
+        scalar=AsyncMock(return_value=SimpleNamespace(id=agent_id, provider="openai-compatible")),
         scalars=AsyncMock(return_value=result),
     )
 
@@ -110,4 +110,19 @@ async def test_discovery_rejects_agent_from_another_organization() -> None:
         await discover_agent_provider_tools(session, uuid4(), uuid4())
 
     assert exc.value.code == "agent_not_found"
+    session.scalars.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_discovery_rejects_provider_without_function_calling_support() -> None:
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=SimpleNamespace(id=uuid4(), provider="mock")),
+        scalars=AsyncMock(),
+    )
+
+    with pytest.raises(AgentToolDiscoveryError) as exc:
+        await discover_agent_provider_tools(session, uuid4(), uuid4())
+
+    assert exc.value.code == "provider_tool_calling_unsupported"
     session.scalars.assert_not_awaited()
