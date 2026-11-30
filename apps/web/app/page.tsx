@@ -199,7 +199,7 @@ export default function Home() {
       </aside>
 
       <section className="main-panel">
-        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
+        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><a className="text-button" href="/planning">✳ AI 计划审批</a><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
         <div className="content">
           {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
           {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}

@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from orgos_api.database import close_database
 from orgos_api.health import router as health_router
+from orgos_api.planning_routes import router as planning_router
 from orgos_api.routes import router as api_router
 
 
@@ -16,9 +17,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await close_database()
 
 
-app = FastAPI(title="OrgOS API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="OrgOS API", version="0.3.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(api_router)
+app.include_router(planning_router)
 
 
 @app.exception_handler(IntegrityError)
@@ -28,4 +30,4 @@ async def integrity_error_handler(_: Request, __: IntegrityError) -> JSONRespons
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {"name": "OrgOS", "phase": "1"}
+    return {"name": "OrgOS", "phase": "2"}

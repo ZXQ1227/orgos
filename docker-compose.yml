@@ -58,6 +58,10 @@ services:
     environment:
       APP_ENV: local
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
+      PLANNER_API_BASE_URL: ${PLANNER_API_BASE_URL:-https://api.openai.com/v1}
+      PLANNER_API_KEY: ${PLANNER_API_KEY:-}
+      PLANNER_MODEL: ${PLANNER_MODEL:-}
+      PLANNER_TIMEOUT_SECONDS: ${PLANNER_TIMEOUT_SECONDS:-45}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
