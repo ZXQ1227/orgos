@@ -59,7 +59,9 @@ async def runtime_snapshot(
             AgentRun.organization_id == organization_id,
             AgentRun.created_at >= start,
             AgentRun.created_at < end,
-            AgentRun.status.in_([RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]),
+            AgentRun.status.in_(
+                [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
+            ),
             AgentRun.attempt_count > 0,
             AgentRun.cost_status == "unpriced",
         )
