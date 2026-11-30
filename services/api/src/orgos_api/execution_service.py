@@ -712,7 +712,11 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         model=agent.model,
         input_tokens=attempt_input,
         output_tokens=attempt_output,
-        cost_micros=sum(item["cost_micros"] for item in usage_items),
+        cost_micros=(
+            sum(item["cost_micros"] for item in usage_items)
+            if all(item.get("cost_micros") is not None for item in usage_items)
+            else None
+        ),
     ))
     session.add(AgentRunDeliverable(
         organization_id=run.organization_id, run_id=run.id, kind="markdown", title=task.title,
