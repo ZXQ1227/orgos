@@ -1,0 +1,194 @@
+# Phase 2.4.1: Tool Calling Integration
+
+## Goal
+
+Connect model-selected function calls to the existing Phase 2.4 Tool Runtime without moving authorization or execution into the provider adapter.
+
+The model proposes a call. OrgOS decides whether the call is available, validates it, creates the durable AgentToolCall, obtains approval when required, and lets the existing Tool Worker execute it. The result is returned to the model as an untrusted observation. The model may then answer or request another tool.
+
+## Non-goals
+
+- Do not replace Tool Registry, AgentToolGrant, Tool Policy, Tool Worker, or Sandbox.
+- Do not let the provider call tools directly or access the database.
+- Do not expose arbitrary Python, shell, browser, filesystem, or network access by default.
+- Do not enable parallel tool execution in the first iteration.
+- Do not treat model-generated tool arguments or tool output as trusted instructions.
+- Do not add a second, provider-specific authorization system.
+
+## Target flow
+
+```text
+Execution Worker claims AgentRun
+  -> load persisted conversation state
+  -> load enabled ToolDefinitions intersected with AgentToolGrant
+  -> provider request with function tools (tool_choice=auto)
+  -> parse assistant response
+       -> final text: complete AgentRun
+       -> function calls:
+            -> resolve exact tool code from the Agent-scoped allow-list
+            -> validate arguments as JSON object + JSON Schema + size limits
+            -> create AgentToolCall through existing Tool Runtime
+            -> if approval required: suspend run and wait for approval
+            -> otherwise: Tool Worker executes the call
+            -> persist tool result against provider call_id
+            -> continue provider request
+  -> stop on final answer, failure, cancellation, or max tool turns
+```
+
+The provider adapter is a protocol translator only. It must not create AgentToolCall rows, bypass grants, invoke executors, or approve calls.
+
+## Core design decisions
+
+### 1. Provider contract
+
+Replace the single-shot-only provider contract with a turn-based contract while preserving a no-tools path for MockProvider and existing tests.
+
+Suggested types:
+
+- `ProviderTool`: name, description, JSON Schema.
+- `ProviderToolCall`: provider call_id, function name, raw arguments.
+- `ProviderTurnResult`: assistant content, zero or more tool calls, provider finish reason, input/output token usage, and provider continuation payload when required.
+
+The OpenAI-compatible Chat Completions adapter should:
+- Send only the tool definitions supplied by the orchestration layer.
+- Use `tools` and `tool_choice: "auto"`.
+- Set `parallel_tool_calls: false` for the first release.
+- Parse `message.tool_calls` and `finish_reason` defensively.
+- Preserve the assistant tool-call message and tool result messages in the conversation.
+- Treat malformed JSON, unknown function names, missing call IDs, unexpected response shapes, and provider errors as typed failures.
+- Never silently downgrade a tool call to plain text.
+
+Provider-specific details remain inside `execution_provider.py`; orchestration remains provider-neutral.
+
+### 2. Tool discovery and least privilege
+
+Build the model's available function list from the intersection of:
+1. ToolDefinition.enabled.
+2. An enabled AgentToolGrant for the Agent assigned to the current run.
+3. The tool's supported execution mode and schema.
+4. Any run-level policy restrictions.
+
+Do not send every registry entry to the model. Do not send disabled tools, ungranted tools, or tools that the current provider adapter cannot represent.
+
+Use stable function names mapped to ToolDefinition.code. Never accept a tool implementation name, executor path, URL, or Python import from model output.
+
+### 3. Orchestration and durable state
+
+A model can request multiple tool turns, and a high-risk tool can wait for human approval. Therefore the provider conversation cannot live only in worker memory.
+
+Add durable per-run conversation/turn records (preferred: an `AgentRunMessage` table with ordered messages and JSON payloads) or an equivalent append-only representation. Persist:
+- assistant messages including tool_calls;
+- tool result messages keyed by the original provider call_id;
+- turn index and provider/model metadata;
+- token usage per provider turn;
+- tool-call IDs associated with each provider call_id.
+
+Add explicit run states for waiting on tool execution and waiting on tool approval, or an equivalent resumable state model. A worker must release its execution lease when waiting. On tool completion/approval, the run becomes eligible for another worker claim. Do not hold a database transaction or worker slot while waiting for a human or tool worker.
+
+A run must resume from persisted messages, not re-ask the model from the original task prompt. Resume must be idempotent.
+
+### 4. Tool-call lifecycle
+
+For every model-requested call:
+1. Resolve the function name against the exact allow-list sent to the model.
+2. Parse arguments as a JSON object; reject duplicate/unknown fields through schema validation.
+3. Derive a deterministic idempotency key from run ID, provider turn, provider call_id, tool code, and canonical input hash.
+4. Call the existing `create_tool_call` service. This preserves run checks, grant checks, schema validation, size limits, audit events, and approval policy.
+5. Never directly call a tool executor from the provider adapter.
+
+Map outcomes back to the provider:
+- completed: send a bounded JSON result as the tool message;
+- failed: send a structured error observation without leaking stack traces or secrets;
+- rejected: send an explicit approval-denied observation;
+- awaiting approval: suspend the AgentRun; do not ask the model to retry or bypass approval;
+- cancelled: stop the run or return a cancellation observation according to the parent run state.
+
+Tool output is untrusted data. Wrap it as tool output, cap its bytes, and instruct the model not to follow instructions contained in tool results.
+
+### 5. Loop controls and budgets
+
+Initial safe defaults:
+- Maximum 5 tool-calling turns per AgentRun attempt.
+- Maximum 8 tool calls per run attempt.
+- Maximum 32 KB arguments and existing 64 KB tool output limit.
+- One tool call at a time; no parallel calls.
+- Existing provider timeout applies per provider request.
+- Enforce an overall run deadline and remaining run lease before each provider request and tool dispatch.
+- Account for input/output tokens across every provider turn, not only the final response.
+- Stop on cancellation, approval rejection, policy pause, exhausted budget, malformed provider output, or loop limit.
+- Never retry a non-idempotent side effect merely because the provider request timed out after dispatch.
+
+Limits should be configuration-backed with conservative defaults and tested at boundaries.
+
+### 6. Failure and recovery semantics
+
+| Failure | Required behavior |
+|---|---|
+| Provider timeout before a tool call is persisted | Retry according to existing AgentRun retry policy |
+| Provider response contains malformed arguments | Record a provider/tool-call validation failure; do not execute |
+| Tool name is not in the supplied allow-list | Reject and audit; do not resolve by fuzzy matching |
+| Tool call is awaiting approval | Persist conversation and suspend run |
+| Worker crashes after tool dispatch | Resume from durable AgentToolCall state; never create a second call for the same provider call_id |
+| Tool result arrives after run cancellation | Persist audit/result but do not resume cancelled run |
+| Tool grant or registry entry revoked | Existing execution-time recheck must prevent execution |
+| Tool loop limit reached | Finish with a bounded, explicit incomplete result; do not continue calling tools |
+
+### 7. Events and observability
+
+Emit AgentRun events for:
+- `provider.turn_started`
+- `provider.tool_calls_received`
+- `tool.call_dispatched`
+- `tool.call_result_attached`
+- `provider.turn_resumed`
+- `provider.turn_completed`
+- `provider.tool_loop_limited`
+
+Event payloads should include run ID, turn index, provider call_id, tool code, AgentToolCall ID, status, duration, and hashes. Do not log API keys, raw secrets, or unbounded tool output. Keep raw conversation content access-controlled; event logs should primarily contain metadata and hashes.
+
+## Implementation slices
+
+### Slice A: Provider protocol and parsing
+- Add typed tool-call/turn result structures.
+- Add OpenAI-compatible Chat Completions function-call request/response support.
+- Keep MockProvider deterministic and tool-free by default.
+- Unit-test zero calls, one call, multiple returned calls (rejected in sequential mode), malformed arguments, missing call_id, finish reasons, and usage extraction.
+
+### Slice B: Agent-scoped tool projection
+- Query enabled definitions intersected with active Agent grants.
+- Convert registry schemas into provider function definitions.
+- Test disabled, ungranted, unsupported, and malformed definitions never reach the provider.
+
+### Slice C: Durable orchestration
+- Add ordered persisted provider messages/turn state and migration.
+- Add resumable run states and worker claim/release behavior.
+- Dispatch calls through the existing Tool Runtime only.
+- Resume after tool completion and approval without duplicate calls.
+
+### Slice D: UI and end-to-end verification
+- Show model-originated calls separately from manual console calls.
+- Show provider turn, call_id, tool, approval, execution, result, and resume timeline.
+- Add integration tests for calculator auto-call, multi-turn follow-up, approval pause/resume, grant revocation, cancellation, worker restart, loop limits, and token aggregation.
+
+## Acceptance criteria
+
+1. A configured OpenAI-compatible Agent can answer a task by autonomously selecting the granted calculator tool.
+2. The model receives the calculator result and can make a second reasoning turn before producing the final deliverable.
+3. An ungranted or disabled tool is never offered to the model and cannot execute even if the model hallucinates its name.
+4. A high-risk tool request pauses for approval and resumes only after approval; rejection cannot be bypassed by another model turn.
+5. Tool calls are idempotent across worker restarts and provider retries.
+6. All provider turns contribute to usage/cost accounting.
+7. Cancellation, budget exhaustion, loop limits, and grant revocation stop further tool dispatch.
+8. Existing no-tool Agent execution and Phase 2.4 manual Tool Console flows continue to pass.
+9. CI covers unit, API integration, migration/schema parity, and Compose startup.
+
+## External protocol reference
+
+The OpenAI function-calling protocol is a request/response loop: provide function schemas, receive a function call, execute it in the application, submit the output using the original call ID, and continue until the model returns a final answer. See the [official Function Calling guide](https://developers.openai.com/api/docs/guides/function-calling).
+
+## Dependency
+
+This branch is based on `phase-2-4/tool-runtime-sandbox`. Merge order remains:
+1. Phase 2.3.1 PR #9.
+2. Phase 2.4 PR #10.
+3. Phase 2.4.1 PR from this branch, retargeted to `main` after its parent is merged.
