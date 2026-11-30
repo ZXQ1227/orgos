@@ -539,6 +539,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     else:
         run.total_cost_micros = None
         run.cost_status = "unpriced"
+    await session.commit()
 
     policy, _ = await runtime_snapshot(session, run.organization_id)
     budget_enabled = bool(policy and (
@@ -626,9 +627,9 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
             await session.rollback()
             return await session.get(AgentRun, run_id)
         current.status = (
-            "awaiting_tool_approval"
+            RunStatus.AWAITING_TOOL_APPROVAL.value
             if tool_call.status == "awaiting_approval"
-            else "awaiting_tool_result"
+            else RunStatus.AWAITING_TOOL_RESULT.value
         )
         current.lease_owner = None
         current.lease_expires_at = None
