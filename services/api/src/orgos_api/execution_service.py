@@ -78,6 +78,8 @@ async def runtime_snapshot(
 
 
 def calculate_cost_micros(input_tokens: int | None, output_tokens: int | None) -> int | None:
+    if input_tokens == 0 and output_tokens == 0:
+        return 0
     if input_tokens is None or output_tokens is None:
         return None
     input_rate = settings.agent_runtime_input_price_per_1m_micros
@@ -93,6 +95,11 @@ async def enforce_runtime_policy(
     policy, snapshot = await runtime_snapshot(session, organization_id, exclude_run_id)
     if policy is None:
         return
+    if (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
+        settings.agent_runtime_input_price_per_1m_micros is None
+        or settings.agent_runtime_output_price_per_1m_micros is None
+    ):
+        raise HTTPException(409, "Configure both provider token prices before enabling runtime budgets.")
     estimated = policy.max_run_cost_micros
     if policy.monthly_budget_micros is not None and estimated is None:
         raise HTTPException(409, "Set a per-run cost cap before enabling a monthly budget.")
@@ -258,6 +265,17 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         return None
     policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
     estimated = policy.max_run_cost_micros if policy else None
+    if policy and (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
+        settings.agent_runtime_input_price_per_1m_micros is None
+        or settings.agent_runtime_output_price_per_1m_micros is None
+    ):
+        run.status = RunStatus.FAILED.value
+        run.error_code = "runtime_pricing_unconfigured"
+        run.error_message = "Configure provider token prices before execution."
+        run.completed_at = now
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
+        return None
     if policy and policy.monthly_budget_micros is not None and estimated is None:
         run.status = RunStatus.FAILED.value
         run.error_code = "budget_policy_unconfigured"
@@ -440,6 +458,23 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         await session.refresh(run)
         return run
     policy, _ = await runtime_snapshot(session, run.organization_id)
+    budget_enabled = bool(policy and (
+        policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None
+    ))
+    if budget_enabled and cost is None:
+        run.status = RunStatus.FAILED.value
+        run.error_code = "execution_cost_unpriced"
+        run.error_message = "Provider did not return token usage; budgeted execution cannot be accepted."
+        run.completed_at = datetime.now(UTC)
+        run.lease_owner = None
+        run.lease_expires_at = None
+        task.status = transition(
+            DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.FAILED
+        ).status.value
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
+        await session.refresh(run)
+        return run
     if policy and policy.max_run_cost_micros is not None and cost is not None and cost > policy.max_run_cost_micros:
         run.status = RunStatus.FAILED.value
         run.error_code = "run_cost_limit_exceeded"
