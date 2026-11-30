@@ -64,3 +64,19 @@ API endpoints:
 - GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/deliverables`
 
 Tool execution, sandboxing, streaming heartbeats, token/cost accounting, in-flight cancellation, delegation and production auth remain out of scope.
+
+
+## Phase 2.3.1: Execution Console and Runtime Governance
+
+Open the operator console at `/execution`. It provides run inspection, event timelines, deliverables, high-risk approvals, cancellation requests, manual retries, organization pause, active-run limits and budget policy.
+
+For monetary budgets, configure provider token rates in `.env` (micro-USD per one million tokens):
+
+```dotenv
+AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS=
+AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS=
+```
+
+Set the organization monthly budget and per-run maximum in the console. Both rates and a per-run maximum are required before monetary budgets can be enabled. Check the provider's current pricing before configuring these values.
+
+See [Phase 2.3.1 architecture and limits](docs/architecture/phase-2-3-1-execution-control-plane.md).
