@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.models import IdentityRevocation
@@ -117,5 +118,24 @@ async def revoke_identity(
         reason=reason,
     )
     session.add(record)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        # Concurrent duplicate request keys race at the unique constraint.
+        await session.rollback()
+        existing = await session.scalar(
+            select(IdentityRevocation).where(IdentityRevocation.request_key == request_key)
+        )
+        if existing is None:
+            raise
+        same_target = (
+            existing.revocation_type == revocation_type
+            and existing.issuer == issuer
+            and existing.subject_id == subject_id
+            and existing.identifier_hash == digest
+            and existing.organization_id == organization_id
+        )
+        if not same_target:
+            raise HTTPException(409, "Revocation request key was already used for another target.")
+        return existing
     return record
