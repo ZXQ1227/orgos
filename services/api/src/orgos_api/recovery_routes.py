@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -323,11 +324,31 @@ async def resolve_recovery_case(
         if call.output_schema_snapshot is None:
             raise HTTPException(409, "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.")
         try:
-            from jsonschema import Draft202012Validator, SchemaError, ValidationError
             Draft202012Validator.check_schema(call.output_schema_snapshot)
             Draft202012Validator(call.output_schema_snapshot).validate(data.verified_result)
         except (SchemaError, ValidationError) as exc:
             raise HTTPException(422, "Verified result does not satisfy the ToolCall output schema.") from exc
+        encoded = json.dumps(
+            data.verified_result,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+        verified_result_hash = hashlib.sha256(encoded).hexdigest()
+        evidence_binds_result = await session.scalar(
+            select(ToolRecoveryEvent.id).where(
+                ToolRecoveryEvent.case_id == case.id,
+                ToolRecoveryEvent.event_type == "evidence_added",
+                ToolRecoveryEvent.payload["episode"].as_integer() == case.episode,
+                ToolRecoveryEvent.payload["verification"]["verified"].as_boolean().is_(True),
+                (
+                    (ToolRecoveryEvent.payload["details"]["result"] == data.verified_result)
+                    | (ToolRecoveryEvent.payload["details"]["result_hash"].as_string() == verified_result_hash)
+                ),
+            ).limit(1)
+        )
+        if evidence_binds_result is None:
+            raise HTTPException(409, "Signed downstream evidence must bind the exact verified result or its hash.")
         try:
             encoded = json.dumps(
                 data.verified_result,
