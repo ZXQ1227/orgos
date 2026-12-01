@@ -4,6 +4,11 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 
 > Phase 1 organization core. Agent execution and external side effects are intentionally not enabled.
 
+## Engineering baseline
+
+- [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
+- [Current system status and security boundaries](docs/engineering/current-system-status.md)
+
 ## What exists
 
 - FastAPI API and Next.js console scaffold
