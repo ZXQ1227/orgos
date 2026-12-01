@@ -22,6 +22,7 @@ from orgos_api.tool_schemas import (
     ToolCallApproval,
     ToolCallCreate,
     ToolCallRead,
+    ToolAuditEventRead,
     ToolDefinitionRead,
     ToolEnableUpdate,
 )
@@ -193,3 +194,30 @@ async def set_tool_enabled(
     await session.commit()
     await session.refresh(tool)
     return tool
+
+
+@router.get(
+    "/execution-runs/{run_id}/tool-calls/{call_id}/audit-events",
+    response_model=list[ToolAuditEventRead],
+)
+async def list_tool_call_audit_events(
+    organization_id: UUID,
+    run_id: UUID,
+    call_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> list[AuditEvent]:
+    await require_organization(session, organization_id)
+    call = await session.scalar(select(AgentToolCall.id).where(
+        AgentToolCall.id == call_id,
+        AgentToolCall.run_id == run_id,
+        AgentToolCall.organization_id == organization_id,
+    ))
+    if call is None:
+        raise HTTPException(404, "Tool call not found.")
+    rows = await session.scalars(select(AuditEvent).where(
+        AuditEvent.organization_id == organization_id,
+        AuditEvent.aggregate_type == "agent_run",
+        AuditEvent.aggregate_id == run_id,
+        AuditEvent.payload["tool_call_id"].as_string() == str(call_id),
+    ).order_by(AuditEvent.occurred_at, AuditEvent.id))
+    return list(rows.all())
