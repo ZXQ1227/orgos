@@ -32,8 +32,18 @@ from orgos_api.models import (
 from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
+from orgos_api.worker_identity import create_worker_delegation
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
+
+
+@pytest.fixture(autouse=True)
+def worker_delegation_signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        settings,
+        "api_access_token_secret",
+        "recovery-test-delegation-secret-at-least-32-bytes",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -129,6 +139,20 @@ async def seed_unknown_call() -> tuple[str, str, str]:
         )
         session.add_all([run, tool])
         await session.flush()
+        delegation_payload, delegation_signature = create_worker_delegation(
+            {
+                "sub": "user:recovery-initiator",
+                "actor_type": "human",
+                "org_ids": [str(org.id)],
+                "agent_ids": [str(agent.id)],
+                "permissions": ["tool.invoke"],
+            },
+            run.id,
+            org.id,
+            agent.id,
+        )
+        run.delegation_payload = delegation_payload
+        run.delegation_signature = delegation_signature
         grant = AgentToolGrant(
             organization_id=org.id,
             agent_id=agent.id,
