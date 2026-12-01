@@ -165,27 +165,19 @@ async def post_tool_call_approval(
     actor: dict = Depends(get_approval_actor),
 ) -> AgentToolCall:
     await require_organization(session, organization_id)
-    if str(organization_id) not in actor["org_ids"]:
-        raise HTTPException(403, "Actor is not a member of this organization.")
-    if "*" not in actor["agent_ids"]:
-        call = await session.scalar(select(AgentToolCall).where(
-            AgentToolCall.id == call_id,
-            AgentToolCall.organization_id == organization_id,
-        ))
-        if call is None:
-            raise HTTPException(404, "Tool call not found.")
-        if str(call.agent_id) not in actor["agent_ids"]:
-            raise HTTPException(403, "Actor is outside this Agent approval scope.")
-    if "tool.approve" not in actor["permissions"]:
-        raise HTTPException(403, "Actor lacks tool.approve permission.")
     target = await session.scalar(select(AgentToolCall).where(
         AgentToolCall.id == call_id,
         AgentToolCall.organization_id == organization_id,
     ))
     if target is None:
         raise HTTPException(404, "Tool call not found.")
-    if target.risk_level in {"high", "critical"} and "tool.approve.high" not in actor["permissions"]:
-        raise HTTPException(403, "High-risk tool approval requires tool.approve.high.")
+    require_scoped_permission(
+        actor, str(organization_id), "tool.approve", str(target.agent_id)
+    )
+    if target.risk_level in {"high", "critical"}:
+        require_scoped_permission(
+            actor, str(organization_id), "tool.approve.high", str(target.agent_id)
+        )
     return await approve_tool_call(
         session, organization_id, call_id, data.approved, data.reason, actor["sub"]
     )
