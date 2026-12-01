@@ -118,6 +118,10 @@ async def create_tool_call(
     actor = current_actor_context.get()
     if actor is None:
         raise HTTPException(401, "A verified principal is required to invoke a Tool.")
+    try:
+        actor = await assert_worker_identity_active(run, session)
+    except WorkerDelegationError as exc:
+        raise HTTPException(409, "The initiating identity is no longer active.") from exc
     ensure_worker_delegation_active(actor)
     require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
     if (
@@ -734,6 +738,30 @@ async def resume_parent_after_tool_call(
         or parent.cancel_requested_at is not None
         or getattr(parent, "delegation_revoked_at", None) is not None
     ):
+        return False
+    try:
+        await assert_worker_identity_active(parent, session)
+    except WorkerDelegationError:
+        parent.status = "cancelled"
+        parent.completed_at = datetime.now(UTC)
+        parent.error_code = "identity_revoked"
+        parent.error_message = "The initiating identity was revoked before Agent continuation."
+        session.add(AgentRunEvent(
+            organization_id=parent.organization_id,
+            run_id=parent.id,
+            event_type="run.cancelled",
+            payload={"reason": "identity_revoked_after_tool_completion"},
+        ))
+        session.add(AuditEvent(
+            organization_id=parent.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="execution_run.cancelled",
+            aggregate_type="task",
+            aggregate_id=parent.task_id,
+            payload={"run_id": str(parent.id), "reason": "identity_revoked"},
+        ))
+        await session.commit()
         return False
     linked = await session.scalar(
         select(AgentRunEvent).where(
