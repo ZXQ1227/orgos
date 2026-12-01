@@ -2,7 +2,6 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
 from sqlalchemy import create_engine
@@ -10,10 +9,8 @@ from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)
-def clean_database() -> Iterator[None]:
-    if not settings.database_url:
-        pytest.skip("DATABASE_URL is required for organization integration tests")
-    engine: Engine = create_engine(settings.database_url)
+def clean_database(test_database_url: str) -> Iterator[None]:
+    engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)

@@ -4,6 +4,11 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 
 > Phase 1 organization core. Agent execution and external side effects are intentionally not enabled.
 
+## Engineering baseline
+
+- [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
+- [Current system status and security boundaries](docs/engineering/current-system-status.md)
+
 ## What exists
 
 - FastAPI API and Next.js console scaffold
@@ -44,7 +49,7 @@ Web console: cd apps/web && npm install && npm run dev
 
 ## Security boundary
 
-The current API has no authentication or tenant authorization. Keep it on localhost and do not expose it to an untrusted network. AgentInstance records are metadata only; no model or tool execution is connected. Read docs/architecture/phase-1-implementation.md and AGENTS.md before extending the system.
+General API authentication and tenant authorization are not yet complete. The API startup guard therefore permits only APP_ENV=local or test; non-local startup fails closed until every route and background execution path is protected. Keep it on localhost and do not expose it to an untrusted network. AgentInstance records are metadata only; no model or tool execution is connected. Read docs/architecture/phase-1-implementation.md and AGENTS.md before extending the system.
 
 
 ## Phase 2.3: Agent Execution Runtime

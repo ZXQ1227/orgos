@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     app_env: str = "local"
     log_level: str = "INFO"
     database_url: str | None = None
+    test_database_url: str | None = None
     redis_url: str | None = None
     planner_api_base_url: str = "https://api.openai.com/v1"
     planner_api_key: str | None = None

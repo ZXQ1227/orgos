@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -19,3 +20,35 @@ def test_approval_policy_is_action_scoped() -> None:
     assert "scope: str" in policy
     assert "expires_at" in policy
     assert "human_approved" not in policy
+
+
+
+def test_destructive_integration_fixtures_require_validated_test_database() -> None:
+    for source in (ROOT / "tests").glob("test_*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in {"drop_all", "truncate"}:
+                    fixture = next(
+                        (
+                            item for item in tree.body
+                            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                            and item.name == "clean_database"
+                        ),
+                        None,
+                    )
+                    assert fixture is not None, (
+                        f"{source} has destructive DB operation without clean_database"
+                    )
+                    assert any(
+                        arg.arg == "test_database_url" for arg in fixture.args.args
+                    ), (
+                        f"{source} destructive DB fixture must depend on validated test_database_url"
+                    )
+
+
+def test_web_api_proxy_forwards_authorization_header() -> None:
+    proxy = ROOT / "apps/web/app/api/orgos/[...path]/route.ts"
+    source = proxy.read_text(encoding="utf-8")
+    assert 'request.headers.get("authorization")' in source
+    assert 'headers.set("authorization", authorization)' in source

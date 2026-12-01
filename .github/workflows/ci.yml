@@ -21,18 +21,19 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_DB: orgos
+          POSTGRES_DB: orgos_test
           POSTGRES_USER: orgos
           POSTGRES_PASSWORD: orgos-local-only
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U orgos -d orgos"
+          --health-cmd "pg_isready -U orgos -d orgos_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
     env:
-      DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos
+      DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos_test
+      ORGOS_TEST_DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos_test
       AGENT_RUNTIME_API_KEY: ${{ secrets.AGENT_RUNTIME_API_KEY }}
       ORGOS_LIVE_PROVIDER_MODEL: ${{ vars.ORGOS_LIVE_PROVIDER_MODEL }}
     steps:

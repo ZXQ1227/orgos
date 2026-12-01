@@ -74,6 +74,7 @@ These instructions apply to the entire repository. Treat the code and current ar
 - Before changing an area, read the relevant implementation, tests and architecture decision/specification. Do not infer implementation details from a phase title alone.
 - Keep documentation aligned with the code. Mark planned, experimental and partially protected capabilities accurately.
 - Update the closest existing architecture document when changing a contract, state machine, trust boundary, recovery rule or cross-component responsibility.
+- Engineering requirements and maturity status are defined in `docs/engineering/engineering-standards-v1.md` and `docs/engineering/current-system-status.md`; update both when a control's implementation or enforcement state changes.
 - Relevant architecture references:
   - `docs/architecture/agent-role-skill-spec.md`
   - `docs/architecture/phase-2-3-agent-execution-runtime.md`
