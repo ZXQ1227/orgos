@@ -144,10 +144,17 @@ async def create_tool_call(
     )
     if grant is None:
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
+    if not isinstance(tool.output_schema, dict) or not tool.output_schema:
+        raise HTTPException(409, "Tool output schema is not configured; execution is disabled.")
+    if tool.replay_policy not in {"manual_only", "pure"}:
+        raise HTTPException(409, "Tool replay policy requires a registered downstream adapter.")
+    if tool.replay_policy == "pure" and tool.side_effect_mode != "pure":
+        raise HTTPException(409, "Pure replay policy is only valid for pure tools.")
     try:
+        Draft202012Validator.check_schema(tool.output_schema)
         Draft202012Validator(tool.input_schema).validate(input_data)
     except (SchemaError, ValidationError) as exc:
-        raise HTTPException(422, "Tool input schema validation failed.") from exc
+        raise HTTPException(422, "Tool input/output schema validation failed.") from exc
     status = "awaiting_approval" if tool.requires_approval else "queued"
     call = AgentToolCall(
         organization_id=organization_id,
@@ -159,6 +166,8 @@ async def create_tool_call(
         idempotency_key=idempotency_key,
         input_json=input_data,
         input_hash=input_hash,
+        output_schema_snapshot=tool.output_schema,
+        replay_policy_snapshot=tool.replay_policy,
         status=status,
         risk_level=tool.risk_level,
         requires_approval=tool.requires_approval,
@@ -410,6 +419,10 @@ async def execute_tool_call(
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
+        output_schema = call.output_schema_snapshot
+        if not isinstance(output_schema, dict) or not output_schema:
+            raise ValueError("Tool call has no immutable output-schema snapshot; recreate the call.")
+        Draft202012Validator.check_schema(output_schema)
         if call.tool_code == "calculator":
             expression = call.input_json.get("expression")
             if not isinstance(expression, str):
@@ -432,6 +445,7 @@ async def execute_tool_call(
             raise ValueError("No executor is registered for this tool.")
         if not isinstance(result, dict):
             raise ValueError("Tool executor must return a JSON object.")
+        Draft202012Validator(output_schema).validate(result)
         output = json.dumps(
             result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()

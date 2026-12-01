@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +21,7 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
+from orgos_api.recovery_evidence import verify_signed_evidence
 from orgos_api.services import require_organization
 from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
 from orgos_api.tool_schemas import (
@@ -177,6 +179,12 @@ async def add_recovery_evidence(
 ) -> dict:
     await require_organization(session, organization_id)
     case, call = await _authorized_case(session, organization_id, case_id, actor)
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call.id,
+            AgentToolCall.organization_id == organization_id,
+        ).with_for_update()
+    )
     case = await session.scalar(
         select(ToolRecoveryCase).where(
             ToolRecoveryCase.id == case_id,
@@ -215,6 +223,19 @@ async def add_recovery_evidence(
             "details": details,
             "details_hash": hashlib.sha256(encoded).hexdigest(),
             "episode": case.episode,
+            "signature": data.signature,
+            "verification": verify_signed_evidence(
+                organization_id=organization_id,
+                case_id=case.id,
+                episode=case.episode,
+                evidence_type=data.evidence_type,
+                source=data.source,
+                reference=data.reference,
+                observed_at=data.observed_at,
+                summary=data.summary,
+                details=details,
+                signature=data.signature,
+            ),
         },
     )
     session.add(AuditEvent(
@@ -280,17 +301,33 @@ async def resolve_recovery_case(
     evidence_rows = await session.scalars(
         select(ToolRecoveryEvent).where(
             ToolRecoveryEvent.case_id == case.id,
-            ToolRecoveryEvent.event_type == "evidence_added",
         )
     )
+    evidence_records = list(evidence_rows.all())
     has_external_evidence = any(
-        event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
+        event.event_type == "evidence_added"
+        and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
-        for event in evidence_rows.all()
+        and event.payload.get("verification", {}).get("verified") is True
+        for event in evidence_records
     )
     if not has_external_evidence:
         raise HTTPException(
             409, "Add at least one external-system evidence record before resolution."
+        )
+    episode_opening = next((
+        event for event in evidence_records
+        if event.event_type in {"case_opened", "case_reopened"}
+        and event.payload.get("episode") == case.episode
+    ), None)
+    if (
+        episode_opening is None
+        or episode_opening.payload.get("idempotency_key") != call.idempotency_key
+        or episode_opening.payload.get("input_hash") != call.input_hash
+        or episode_opening.payload.get("tool_version") != call.tool_version
+    ):
+        raise HTTPException(
+            409, "ToolCall replay identity changed after this recovery episode was opened."
         )
     now = datetime.now(UTC)
     parent = await session.scalar(
@@ -305,6 +342,16 @@ async def resolve_recovery_case(
     if data.outcome == "confirmed_succeeded":
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
+        if not isinstance(call.output_schema_snapshot, dict) or not call.output_schema_snapshot:
+            raise HTTPException(
+                409,
+                "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.",
+            )
+        try:
+            Draft202012Validator.check_schema(call.output_schema_snapshot)
+            Draft202012Validator(call.output_schema_snapshot).validate(data.verified_result)
+        except (SchemaError, ValidationError) as exc:
+            raise HTTPException(422, "Verified result does not satisfy the ToolCall output schema.") from exc
         try:
             encoded = json.dumps(
                 data.verified_result,
@@ -316,6 +363,21 @@ async def resolve_recovery_case(
             raise HTTPException(422, "Verified result must be finite JSON data.") from exc
         if len(encoded) > 64_000:
             raise HTTPException(413, "Verified result exceeds the 64 KB tool output limit.")
+        verified_result_hash = hashlib.sha256(encoded).hexdigest()
+        evidence_binds_result = any(
+            event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and (
+                event.payload.get("details", {}).get("result") == data.verified_result
+                or event.payload.get("details", {}).get("result_hash") == verified_result_hash
+            )
+            for event in evidence_records
+        )
+        if not evidence_binds_result:
+            raise HTTPException(
+                409,
+                "Signed downstream evidence must bind the exact verified result or its hash.",
+            )
         call.result_json = data.verified_result
         call.output_hash = hashlib.sha256(encoded).hexdigest()
         call.status = "completed"
@@ -346,6 +408,8 @@ async def resolve_recovery_case(
             or tool.side_effect_mode != call.side_effect_mode
             or tool.requires_approval != call.requires_approval
             or tool.risk_level != call.risk_level
+            or tool.output_schema != call.output_schema_snapshot
+            or tool.replay_policy != call.replay_policy_snapshot
         ):
             raise HTTPException(409, "Tool definition changed; create a new reviewed call.")
         call.status = "awaiting_approval" if call.requires_approval else "queued"
@@ -389,8 +453,11 @@ async def resolve_recovery_case(
             "tool_call_id": str(call.id),
             "input_hash": call.input_hash,
             "output_hash": call.output_hash,
-            "version": case.version,
+            "idempotency_key": call.idempotency_key,
+            "replay_policy": call.replay_policy_snapshot,
+            "tool_version": call.tool_version,
             "episode": case.episode,
+            "version": case.version,
         },
         occurred_at=now,
     )
@@ -408,6 +475,10 @@ async def resolve_recovery_case(
             "action": case.resolution_action,
             "input_hash": call.input_hash,
             "output_hash": call.output_hash,
+            "idempotency_key": call.idempotency_key,
+            "replay_policy": call.replay_policy_snapshot,
+            "tool_version": call.tool_version,
+            "episode": case.episode,
             "case_version": case.version,
         },
     ))

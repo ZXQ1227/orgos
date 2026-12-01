@@ -391,6 +391,8 @@ class ToolDefinition(Base):
     execution_mode: Mapped[str] = mapped_column(String(40), nullable=False)
     side_effect_mode: Mapped[str] = mapped_column(String(24), default="non_idempotent", nullable=False)
     input_schema: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    output_schema: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    replay_policy: Mapped[str] = mapped_column(String(32), default="manual_only", nullable=False)
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
 
@@ -445,6 +447,8 @@ class AgentToolCall(Base):
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     input_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    output_schema_snapshot: Mapped[dict | None] = mapped_column(JSON)
+    replay_policy_snapshot: Mapped[str] = mapped_column(String(32), default="manual_only", nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     risk_level: Mapped[str] = mapped_column(String(24), nullable=False)
     requires_approval: Mapped[bool] = mapped_column(default=False, nullable=False)

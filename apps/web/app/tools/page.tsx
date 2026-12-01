@@ -280,7 +280,8 @@ export default function ToolConsole() {
                 <pre>{JSON.stringify(event.payload,null,2)}</pre>
               </div>)}</div>
               <div className="recovery-evidence-form">
-                <h3>追加外部证据</h3>
+                <h3>追加调查记录</h3>
+                <p>此表单记录人工核验信息，不会自动成为可信回执。用于恢复决策的外部证据必须由已配置的下游适配器提交组织级签名；未签名记录仅供参考。</p>
                 <input value={evidenceSource} onChange={e=>setEvidenceSource(e.target.value)} placeholder="证据来源，例如 billing-api"/>
                 <input value={evidenceReference} onChange={e=>setEvidenceReference(e.target.value)} placeholder="外部请求 ID / 交易流水号（可选）"/>
                 <textarea value={evidenceSummary} onChange={e=>setEvidenceSummary(e.target.value)} placeholder="描述你在下游系统看到的事实"/>
@@ -289,7 +290,7 @@ export default function ToolConsole() {
               </div>
               <div className="recovery-decisions">
                 <h3>核实结果与恢复决策</h3>
-                <p>确认成功需要提供已核实的结果 JSON；确认未执行会重新排队，并清除旧审批；结果仍不明确则保持案例打开。</p>
+                <p>确认成功需要提供符合原工具输出契约、且与签名回执绑定的结果 JSON。确认未执行也必须有当前 Episode 的可信回执，系统会保留原 ToolCall 与 Idempotency Key，并清除旧审批；结果仍不明确则保持案例打开。</p>
                 <button className="primary-button compact" disabled={busy} onClick={()=>decideRecovery("confirmed_succeeded")}>确认已成功</button>
                 <button disabled={busy} onClick={()=>decideRecovery("confirmed_not_executed")}>确认未执行，重新排队</button>
                 <button className="subtle-danger" disabled={busy} onClick={()=>decideRecovery("inconclusive")}>仍不确定，继续调查</button>

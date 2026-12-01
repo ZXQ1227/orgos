@@ -33,6 +33,8 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos
+      AGENT_RUNTIME_API_KEY: ${{ secrets.AGENT_RUNTIME_API_KEY }}
+      ORGOS_LIVE_PROVIDER_MODEL: ${{ vars.ORGOS_LIVE_PROVIDER_MODEL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

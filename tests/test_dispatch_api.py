@@ -463,11 +463,18 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(
             text(
                 "INSERT INTO tool_definitions "
                 "(code,name,description,version,risk_level,requires_approval,execution_mode,"
-                "side_effect_mode,input_schema,timeout_seconds,enabled) "
+                "side_effect_mode,input_schema,output_schema,replay_policy,timeout_seconds,enabled) "
                 "VALUES ('calculator','Calculator','Bounded arithmetic','1.0.0','low',false,"
-                "'in_process','pure', CAST(:schema AS json), 2, true)"
+                "'in_process','pure', CAST(:schema AS json), "
+                "CAST(:output_schema AS json), 'manual_only', 2, true)"
             ),
-            {"schema": '{"type":"object","required":["expression"]}'},
+            {
+                "schema": '{"type":"object","required":["expression"]}',
+                "output_schema": (
+                    '{"type":"object","required":["value"],'
+                    '"properties":{"value":{"type":"number"}}}'
+                ),
+            },
         )
     engine.dispose()
 
@@ -540,11 +547,19 @@ def test_high_risk_tool_call_waits_for_human_approval(
             text(
                 "INSERT INTO tool_definitions "
                 "(code,name,description,version,risk_level,requires_approval,execution_mode,"
-                "side_effect_mode,input_schema,timeout_seconds,enabled) "
+                "side_effect_mode,input_schema,output_schema,replay_policy,timeout_seconds,enabled) "
                 "VALUES ('python_sandbox','Python Sandbox','Isolated Python','1.0.0','high',true,"
-                "'isolated_container','non_idempotent', CAST(:schema AS json), 5, true)"
+                "'isolated_container','non_idempotent', CAST(:schema AS json), "
+                "CAST(:output_schema AS json), 'manual_only', 5, true)"
             ),
-            {"schema": '{"type":"object","required":["code"]}'},
+            {
+                "schema": '{"type":"object","required":["code"]}',
+                "output_schema": (
+                    '{"type":"object","required":["stdout","stderr","exit_code"],'
+                    '"properties":{"stdout":{"type":"string"},"stderr":{"type":"string"},'
+                    '"exit_code":{"type":"integer"}}}'
+                ),
+            },
         )
     engine.dispose()
     monkeypatch.setattr(settings, "sandbox_python_enabled", True)
