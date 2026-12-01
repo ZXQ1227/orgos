@@ -105,6 +105,19 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    var dockerInstalled: Bool { dockerPath() != nil }
+
+    func launchDockerDesktop() {
+        let app = URL(fileURLWithPath: "/Applications/Docker.app")
+        guard FileManager.default.fileExists(atPath: app.path) else {
+            openDockerDownload()
+            return
+        }
+        NSWorkspace.shared.open(app)
+        status = "正在启动 Docker Desktop"
+        detail = "Docker Desktop 启动后，请点击重新检测。"
+    }
+
     private func dockerPath() -> String? {
         let candidates = [
             "/usr/local/bin/docker",
@@ -269,7 +282,11 @@ struct ContentView: View {
 
                 if !model.dockerReady {
                     HStack {
-                        Button("下载 Docker Desktop") { model.openDockerDownload() }.buttonStyle(.borderedProminent)
+                        if model.dockerInstalled {
+                            Button("启动 Docker Desktop") { model.launchDockerDesktop() }.buttonStyle(.borderedProminent)
+                        } else {
+                            Button("下载 Docker Desktop") { model.openDockerDownload() }.buttonStyle(.borderedProminent)
+                        }
                         Button("检测 Docker 状态") { Task { await model.checkDocker() } }.buttonStyle(.bordered)
                     }
                 } else {
@@ -333,7 +350,7 @@ struct SettingsView: View {
                 SecureField("sk-…", text: $model.apiKey).textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("模型 ID").font(.system(size: 11, weight: .medium))
+                Text("规划模型 ID（Agent 模型可在 Agent 名册中单独设置）").font(.system(size: 11, weight: .medium))
                 TextField("例如 gpt-4.1", text: $model.model).textFieldStyle(.roundedBorder)
             }
             HStack {
