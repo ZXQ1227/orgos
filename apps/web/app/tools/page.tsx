@@ -1,3 +1,4 @@
+import { apiFetch } from "../../lib/api";
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -29,7 +30,7 @@ const statusLabel: Record<string,string> = {
   failed:"失败", unknown_outcome:"结果待核实", rejected:"已拒绝", cancelled:"已取消",
 };
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const res=await fetch(`/api/orgos/api/v1${path}`,{
+  const res=await apiFetch(`/api/orgos/api/v1${path}`,{
     ...init,headers:{"Content-Type":"application/json",...(init?.headers||{})},cache:"no-store",
   });
   const body=await res.json().catch(()=>({}));
@@ -52,6 +53,7 @@ export default function ToolConsole() {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [approvalToken,setApprovalToken]=useState("");
+  useEffect(()=>{setApprovalToken(window.sessionStorage.getItem("orgos_access_token")||"")},[]);
   const [recoveryCases,setRecoveryCases]=useState<RecoveryCase[]>([]);
   const [selectedRecoveryId,setSelectedRecoveryId]=useState("");
   const [evidenceSource,setEvidenceSource]=useState("");
@@ -227,9 +229,9 @@ export default function ToolConsole() {
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         <div className="section-title"><div><div className="eyebrow">AGENT TOOL RUNTIME</div><h1>工具与沙箱</h1><p>工具先注册、再授权、按风险审批，最后由独立 Worker 执行并记录结果。</p></div></div>
         <div className="panel" style={{marginBottom:16}}>
-          <label htmlFor="approval-token">审批身份令牌</label>
+          <label htmlFor="approval-token">API / 审批身份令牌</label>
           <input id="approval-token" type="password" autoComplete="off" value={approvalToken}
-            onChange={event=>setApprovalToken(event.target.value)}
+            onChange={event=>{const value=event.target.value;setApprovalToken(value);if(value.trim())window.sessionStorage.setItem("orgos_access_token",value.trim());else window.sessionStorage.removeItem("orgos_access_token")}}
             placeholder="粘贴由身份服务签发的短时 Bearer Token" />
           <small>令牌仅保存在当前页面内存中。按操作需要 tool.invoke、tool.grant、tool.registry.manage、tool.approve 或 tool.recovery.manage；高风险审批还需要 tool.approve.high，并限定组织与 Agent 范围。</small>
         </div>
@@ -261,7 +263,7 @@ export default function ToolConsole() {
         </section>
         <section className="panel-card">
           <div className="panel-heading"><div><h2>Unknown Outcome 恢复中心</h2><p>{recoveryCases.length} 个待核实案例 · 先收集下游证据，再做恢复决策</p></div></div>
-          {!approvalToken?<div className="empty-state">输入有 tool.recovery.manage 权限的身份令牌以查看恢复案例。</div>:
+          {!approvalToken?<div className="empty-state">输入含 tool.recovery.manage 权限的身份令牌以查看恢复案例。</div>:
           recoveryCases.length===0?<div className="empty-state">当前没有待核实案例。</div>:<div className="recovery-layout">
             <div className="recovery-case-list">{recoveryCases.map(item=><button key={item.id}
               className={selectedRecoveryId===item.id?"recovery-case selected":"recovery-case"}
