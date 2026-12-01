@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     sandbox_python_enabled: bool = False
     tool_lease_seconds: int = 180
     tool_lease_heartbeat_seconds: int = 30
+    api_access_token_secret: str | None = None
     approval_token_secret: str | None = None
     recovery_evidence_hmac_keys: str | None = None
 
