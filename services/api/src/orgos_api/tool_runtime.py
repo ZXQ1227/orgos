@@ -27,9 +27,9 @@ from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.worker_identity import (
     WorkerDelegationError,
     WorkerDelegationRevoked,
+    assert_worker_identity_active,
     bind_worker_identity,
     ensure_worker_delegation_active,
-    verify_worker_delegation,
 )
 
 MAX_TOOL_INPUT_BYTES = 32_000
@@ -330,7 +330,7 @@ async def claim_tool_call(
     )
     try:
         if run is not None:
-            verify_worker_delegation(run)
+            await assert_worker_identity_active(run, session)
         else:
             raise WorkerDelegationError("Parent execution run is missing.")
     except WorkerDelegationRevoked:
@@ -439,7 +439,7 @@ async def execute_tool_call(
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
-        actor = verify_worker_delegation(parent)
+        actor = await assert_worker_identity_active(parent, session)
     except WorkerDelegationRevoked as exc:
         if (
             call.status != "running"
@@ -532,7 +532,7 @@ async def _execute_tool_call(
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
-        actor = verify_worker_delegation(parent)
+        actor = await assert_worker_identity_active(parent, session)
         require_scoped_permission(
             actor, str(call.organization_id), "tool.invoke", str(call.agent_id)
         )
