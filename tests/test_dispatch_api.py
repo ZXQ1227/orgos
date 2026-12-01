@@ -37,7 +37,12 @@ def act_as_test_approver(
 
 
 @pytest.fixture(autouse=True)
-def clean_database(test_database_url: str) -> Iterator[None]:
+def clean_database(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(
+        settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
+    )
     engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)

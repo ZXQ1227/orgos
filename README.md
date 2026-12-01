@@ -9,6 +9,7 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 - [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
 - [Phase A API authentication and tenant authorization](docs/security/api-authentication-phase-a.md)
+- [Phase A.1 worker identity delegation](docs/security/worker-identity-delegation.md)
 
 ## What exists
 
@@ -54,7 +55,7 @@ All business API requests under `/api/v1` require a signed Bearer token from a t
 
 ## Security boundary
 
-All business HTTP routes under `/api/v1` now enforce signed-token authentication, organization scope and route-level permissions. Background Agent/Tool workers do not yet receive a verified delegated principal or re-check end-user authorization at execution time, so the API startup guard still permits only `APP_ENV=local` or `test`. Keep the service on a trusted local network and do not expose it to untrusted users. The Python sandbox remains experimental. See [Current system status](docs/engineering/current-system-status.md) and [Phase A security contract](docs/security/api-authentication-phase-a.md).
+All business HTTP routes under `/api/v1` now enforce signed-token authentication, organization scope and route-level permissions. Agent and Tool workers now receive a signed, run-scoped delegation and verify it before claim and execution. This is not yet live identity-provider revocation or complete authorization for every recovery/sandbox path, so the API startup guard still permits only `APP_ENV=local` or `test`. Keep the service on a trusted local network and do not expose it to untrusted users. The Python sandbox remains experimental. See [Current system status](docs/engineering/current-system-status.md) and [Phase A security contract](docs/security/api-authentication-phase-a.md).
 
 
 ## Phase 2.3: Agent Execution Runtime
@@ -73,7 +74,7 @@ API endpoints:
 - GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/events`
 - GET `/api/v1/organizations/{org}/tasks/{task}/execution-runs/{run}/deliverables`
 
-Tool execution, sandboxing, streaming heartbeats, token/cost accounting, in-flight cancellation, delegation and production auth remain out of scope.
+Tool execution, sandboxing, streaming heartbeats and token/cost accounting are covered by later runtime phases. Run-scoped worker identity delegation is documented in [Phase A.1](docs/security/worker-identity-delegation.md); production authorization remains blocked pending Phase A.2.
 
 
 ## Phase 2.3.1: Execution Console and Runtime Governance

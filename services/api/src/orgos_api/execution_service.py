@@ -12,7 +12,11 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_identity, require_current_agent_scope
+from orgos_api.api_authorization import (
+    current_actor_context,
+    current_actor_identity,
+    require_current_agent_scope,
+)
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
@@ -29,6 +33,12 @@ from orgos_api.models import (
 )
 from orgos_api.tool_discovery import discover_agent_provider_tools
 from orgos_api.tool_runtime import create_tool_call
+from orgos_api.worker_identity import (
+    WorkerDelegationError,
+    bind_worker_identity,
+    create_worker_delegation,
+    verify_worker_delegation,
+)
 
 ACTIVE_RUNS = [
     "awaiting_approval", "awaiting_tool_approval", "awaiting_tool_result",
@@ -203,6 +213,8 @@ async def create_run(
     ).with_for_update())
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     idempotency_key = key or str(uuid4())
     existing = await session.scalar(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.idempotency_key == idempotency_key
@@ -213,7 +225,6 @@ async def create_run(
         return existing
     if task.status != "ready" or task.owner_agent_id is None:
         raise HTTPException(409, "Task must be assigned and ready")
-    require_current_agent_scope(str(task.owner_agent_id))
     await enforce_runtime_policy(session, organization_id)
     active = await session.scalar(select(AgentRun.id).where(
         AgentRun.task_id == task_id, AgentRun.status.in_(ACTIVE_RUNS)
@@ -230,10 +241,28 @@ async def create_run(
         raise HTTPException(409, ineligible)
     approval_required, max_attempts, _ = policy_for_risk(task.risk_level)
     status = RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(401, "A verified initiating principal is required for execution.")
+    run_id = uuid4()
+    try:
+        delegation_payload, delegation_signature = create_worker_delegation(
+            actor, run_id, organization_id, agent.id
+        )
+    except WorkerDelegationError as exc:
+        raise HTTPException(503, "Worker identity delegation is not available.") from exc
     run = AgentRun(
-        organization_id=organization_id, task_id=task.id, agent_id=agent.id, status=status,
-        risk_level=task.risk_level, action_hash=action_hash(task, agent),
-        idempotency_key=idempotency_key, max_attempts=max_attempts,
+        id=run_id,
+        organization_id=organization_id,
+        task_id=task.id,
+        agent_id=agent.id,
+        status=status,
+        risk_level=task.risk_level,
+        action_hash=action_hash(task, agent),
+        idempotency_key=idempotency_key,
+        delegation_payload=delegation_payload,
+        delegation_signature=delegation_signature,
+        max_attempts=max_attempts,
     )
     session.add(run)
     await session.flush()
@@ -317,6 +346,16 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         (AgentRun.status == RunStatus.RUNNING.value) & (AgentRun.lease_expires_at < now),
     )).order_by(AgentRun.created_at).with_for_update(skip_locked=True).limit(1))
     if run is None:
+        return None
+    try:
+        verify_worker_delegation(run)
+    except WorkerDelegationError:
+        run.status = RunStatus.FAILED.value
+        run.error_code = "worker_delegation_invalid"
+        run.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        run.completed_at = now
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
         return None
     policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
     estimated = policy.max_run_cost_micros if policy else None
@@ -490,6 +529,24 @@ async def _load_provider_messages(
 
 
 async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> AgentRun:
+    run = await session.scalar(select(AgentRun).where(AgentRun.id == run_id))
+    if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
+        raise RuntimeError("Worker does not own execution lease")
+    try:
+        actor = verify_worker_delegation(run)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation is missing, invalid, or expired.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    with bind_worker_identity(actor):
+        return await _execute_run_with_delegated_identity(session, run_id, worker_id)
+
+
+async def _execute_run_with_delegated_identity(
+    session: AsyncSession, run_id: UUID, worker_id: str
+) -> AgentRun:
     run = await session.scalar(select(AgentRun).where(AgentRun.id == run_id).with_for_update())
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         raise RuntimeError("Worker does not own execution lease")
@@ -559,6 +616,14 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     ).with_for_update())
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return run
+    try:
+        verify_worker_delegation(run)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation expired during provider execution.", False,
+        )
+        return await session.get(AgentRun, run_id)
 
     cost = calculate_cost_micros(
         provider_result.input_tokens, provider_result.output_tokens

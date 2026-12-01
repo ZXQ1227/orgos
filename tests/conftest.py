@@ -34,15 +34,21 @@ def test_database_url() -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def allow_test_api_principal():
-    from orgos_api.api_authorization import authorize_api_request
+    from orgos_api.api_authorization import authorize_api_request, current_actor_context
     from orgos_api.main import app
 
-    app.dependency_overrides[authorize_api_request] = lambda: {
+    principal = {
         "sub": "user:test-suite",
         "actor_type": "human",
         "org_ids": ["*"],
         "agent_ids": ["*"],
         "permissions": ["*"],
     }
+
+    async def test_principal():
+        current_actor_context.set(principal)
+        return principal
+
+    app.dependency_overrides[authorize_api_request] = test_principal
     yield
     app.dependency_overrides.pop(authorize_api_request, None)

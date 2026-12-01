@@ -278,6 +278,8 @@ class AgentRun(TimestampMixin, Base):
     risk_level: Mapped[str] = mapped_column(String(24), nullable=False)
     action_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    delegation_payload: Mapped[dict | None] = mapped_column(JSON)
+    delegation_signature: Mapped[str | None] = mapped_column(String(64))
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

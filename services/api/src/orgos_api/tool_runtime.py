@@ -12,6 +12,8 @@ from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_context, current_actor_identity
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.models import (
     AgentRun,
@@ -22,6 +24,12 @@ from orgos_api.models import (
     ToolDefinition,
 )
 from orgos_api.tool_recovery import ensure_tool_recovery_case
+from orgos_api.worker_identity import (
+    WorkerDelegationError,
+    bind_worker_identity,
+    ensure_worker_delegation_active,
+    verify_worker_delegation,
+)
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
@@ -106,6 +114,11 @@ async def create_tool_call(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found.")
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(401, "A verified principal is required to invoke a Tool.")
+    ensure_worker_delegation_active(actor)
+    require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
     if run.status != "running" or run.cancel_requested_at is not None:
         raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
     try:
@@ -310,6 +323,18 @@ async def claim_tool_call(
             AgentRun.organization_id == call.organization_id,
         )
     )
+    try:
+        if run is not None:
+            verify_worker_delegation(run)
+        else:
+            raise WorkerDelegationError("Parent execution run is missing.")
+    except WorkerDelegationError:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        await session.commit()
+        return None
     if (
         run is None
         or run.status not in {"running", "awaiting_tool_result"}
@@ -358,6 +383,62 @@ async def renew_tool_call_lease(
 
 
 async def execute_tool_call(
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str | None = None,
+    lease_generation: int | None = None,
+) -> AgentToolCall:
+    if worker_id is None:
+        return await _execute_tool_call(session, call_id, worker_id, lease_generation)
+    call = await session.scalar(select(AgentToolCall).where(AgentToolCall.id == call_id))
+    if call is None:
+        raise RuntimeError("Tool call is not claimed.")
+    if (
+        call.status != "running"
+        or call.lease_owner != worker_id
+        or call.lease_expires_at is None
+        or call.lease_expires_at <= datetime.now(UTC)
+        or (
+            lease_generation is not None
+            and call.lease_generation != lease_generation
+        )
+    ):
+        raise RuntimeError("Worker does not own the active tool-call lease.")
+    parent = await session.scalar(select(AgentRun).where(
+        AgentRun.id == call.run_id,
+        AgentRun.organization_id == call.organization_id,
+    ))
+    try:
+        if parent is None:
+            raise WorkerDelegationError("Parent execution run is missing.")
+        actor = verify_worker_delegation(parent)
+    except WorkerDelegationError as exc:
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or (lease_generation is not None and call.lease_generation != lease_generation)
+        ):
+            raise RuntimeError(
+                "Worker does not own the active tool-call lease."
+            ) from exc
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_failed",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        await session.commit()
+        await session.refresh(call)
+        return call
+    with bind_worker_identity(actor):
+        return await _execute_tool_call(session, call_id, worker_id, lease_generation)
+
+
+async def _execute_tool_call(
     session: AsyncSession,
     call_id: UUID,
     worker_id: str | None = None,
@@ -533,10 +614,11 @@ async def execute_tool_call(
             "error_code": call.error_code,
         },
     ))
+    actor_type, actor_id = current_actor_identity()
     session.add(AuditEvent(
         organization_id=call.organization_id,
-        actor_type="system",
-        actor_id="orgos:tool-worker",
+        actor_type=actor_type,
+        actor_id=actor_id,
         action=f"tool_call.{call.status}",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,

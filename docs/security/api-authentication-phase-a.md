@@ -57,9 +57,9 @@ Do not use a long-lived human password or provider API key as an access token. U
 
 ## Background execution boundary
 
-This phase protects HTTP request entry points. It does not yet propagate an end-user principal through queued Agent Runs, Tool Calls, Worker claims, recovery replay, or sandbox execution. Those paths still require a separately designed service identity/delegation envelope, audience restriction, revocation strategy, and authorization re-check at execution time.
+The HTTP entry point persists a signed, run-scoped delegation envelope when an authenticated principal creates an executable Agent Run. The Agent Worker verifies that envelope before claiming and executing the run. The Tool Worker verifies the parent run delegation before claiming and immediately before executing a Tool Call. The envelope is audience-restricted to `orgos-worker`, binds one organization, one Agent and one run, and expires after the configured `WORKER_DELEGATION_TTL_SECONDS` (default 3600 seconds). See [Worker Identity Delegation](worker-identity-delegation.md). Live identity-provider revocation/introspection and complete recovery/sandbox execution-time authorization remain outstanding.
 
-Therefore the non-local deployment guard remains in place. Do not mark production authentication complete or enable staging/production until background execution identity propagation and worker-side authorization are implemented and tested.
+Therefore the non-local deployment guard remains in place. Do not mark production authentication complete or enable staging/production until Phase A.2 completes execution-time authorization, revocation policy, and recovery/sandbox identity coverage with negative tests.
 
 ## Verification requirements
 

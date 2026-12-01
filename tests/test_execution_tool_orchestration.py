@@ -15,6 +15,7 @@ from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentToolCall,
+    AuditEvent,
     Base,
     ToolDefinition,
 )
@@ -23,12 +24,18 @@ from orgos_api.tool_runtime import (
     execute_tool_call,
     resume_parent_after_tool_call,
 )
+from orgos_api.worker_identity import verify_worker_delegation
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)
-def clean_database(test_database_url: str) -> Iterator[None]:
+def clean_database(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(
+        settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
+    )
     engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
@@ -177,6 +184,13 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
+    async with get_session_factory()() as session:
+        persisted_run = await session.get(AgentRun, run_id)
+        assert persisted_run is not None
+        delegated_actor = verify_worker_delegation(persisted_run)
+        assert delegated_actor["sub"] == "user:test-suite"
+        assert delegated_actor["org_ids"] == [organization_id]
+        assert delegated_actor["agent_ids"] == [agent_id]
 
     provider_requests: list[dict] = []
 
@@ -238,10 +252,12 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         assert first.attempt_count == 1
 
     async with factory() as session:
-        tool_call = await claim_tool_call(session)
+        tool_call = await claim_tool_call(session, "orchestration-test-tool-worker")
         assert tool_call is not None
         assert tool_call.tool_code == "calculator"
-        completed = await execute_tool_call(session, tool_call.id)
+        completed = await execute_tool_call(
+            session, tool_call.id, "orchestration-test-tool-worker", tool_call.lease_generation
+        )
         assert completed.status == "completed"
         assert completed.result_json == {"value": 42}
         assert await resume_parent_after_tool_call(session, completed.id) is True
@@ -277,6 +293,15 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         tool_call = calls[0]
         assert tool_call.input_hash
         assert tool_call.output_hash
+        completion_audit = await session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.aggregate_id == run_id,
+                AuditEvent.action == "tool_call.completed",
+            )
+        )
+        assert completion_audit is not None
+        assert completion_audit.actor_type == "human"
+        assert completion_audit.actor_id == "user:test-suite"
 
     timeline = client.get(
         f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/events"
