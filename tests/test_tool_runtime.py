@@ -139,6 +139,10 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
         status="running",
         input_json={"expression": "6 * 7"},
         input_hash=_json_hash({"expression": "6 * 7"}),
+        output_schema_snapshot={
+            "type": "object", "required": ["value"],
+            "properties": {"value": {"type": "number"}}, "additionalProperties": False,
+        },
         requires_approval=False,
         approved_at=None,
         approved_by=None,
