@@ -16,6 +16,7 @@ class ToolDefinitionRead(BaseModel):
     side_effect_mode: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
+    replay_policy: str
     enabled: bool
 
 
