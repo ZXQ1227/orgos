@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -87,9 +89,6 @@ def test_adapter_receipt_signature_covers_original_replay_identity() -> None:
         summary=receipt.summary,
         details=receipt.details,
     )
-    import hashlib
-    import hmac
-
     expected = "sha256=" + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
     assert signature == expected
 
