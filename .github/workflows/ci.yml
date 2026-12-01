@@ -120,7 +120,11 @@ jobs:
             -H "Authorization: Bearer $token" \
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
       - name: Execute signed Sandbox Worker E2E and adversarial probes
-        run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e
+        run: |
+          docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e || {
+            docker compose logs --tail=200 tool-worker sandbox
+            exit 1
+          }
       - name: Restart Sandbox process without deleting replay state
         run: |
           docker compose restart sandbox
