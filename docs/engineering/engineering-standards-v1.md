@@ -52,7 +52,7 @@ Automated acceptance:
 - Negative tests verify that guessed UUIDs and organization IDs do not disclose another tenant's resources.
 - CI runs authorization tests against every route family, not only Tool Runtime endpoints.
 
-Current status: **Partial**. Signed approval-token checks cover selected Tool Runtime mutations. The general Organization, Planning, Dispatch, Execution and Runtime Governance APIs do not yet have complete principal authentication and tenant authorization. Keep deployment restricted to trusted local development until this is closed.
+Current status: **Enforced for HTTP entry points; Partial for end-to-end execution identity**. Every `/api/v1` business router inherits centralized bearer authentication, tenant-scope checks and route permission mapping; health probes remain public. The web console forwards a session-scoped token. Background Agent/Tool workers do not yet receive a verified delegated principal or re-check end-user authorization, so keep deployment restricted to trusted local development. See [Phase A API authentication contract](../security/api-authentication-phase-a.md).
 
 ### 2.3 Sandbox boundary
 
