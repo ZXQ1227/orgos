@@ -139,7 +139,6 @@ async def revoke_identity(
     reason: str,
 ) -> IdentityRevocation:
     subject_lock = await lock_identity_subject(session, issuer, subject_id, exclusive=True)
-    subject_lock.generation += 1
     digest = identifier_digest(identifier) if identifier is not None else None
     existing = await session.scalar(
         select(IdentityRevocation).where(IdentityRevocation.request_key == request_key)
@@ -156,6 +155,7 @@ async def revoke_identity(
             raise HTTPException(409, "Revocation request key was already used for another target.")
         return existing
 
+    subject_lock.generation += 1
     record = IdentityRevocation(
         revocation_type=revocation_type,
         issuer=issuer,
