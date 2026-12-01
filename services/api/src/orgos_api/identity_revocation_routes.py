@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.api_authorization import current_actor_context, current_actor_identity
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.dependencies import get_session
 from orgos_api.identity_revocation import revoke_identity
 from orgos_api.models import AuditEvent
