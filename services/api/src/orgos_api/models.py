@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -533,6 +534,10 @@ class IdentityRevocation(Base):
 
     __tablename__ = "identity_revocations"
     __table_args__ = (
+        CheckConstraint(
+            "revocation_type IN ('subject', 'session', 'token', 'service_principal')",
+            name="ck_identity_revocations_type",
+        ),
         UniqueConstraint("request_key", name="uq_identity_revocations_request_key"),
         Index(
             "ix_identity_revocations_lookup",
