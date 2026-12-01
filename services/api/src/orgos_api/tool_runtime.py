@@ -452,8 +452,6 @@ async def execute_tool_call(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
     ).with_for_update())
-    sandbox_invocation = None
-    sandbox_invocation = None
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
@@ -547,6 +545,7 @@ async def _execute_tool_call(
         AgentToolGrant.tool_code == call.tool_code,
         AgentToolGrant.enabled.is_(True),
     ))
+    sandbox_invocation = None
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
