@@ -88,6 +88,7 @@ async def _case_read(session: AsyncSession, case: ToolRecoveryCase) -> dict:
         "organization_id": case.organization_id,
         "tool_call_id": case.tool_call_id,
         "status": case.status,
+        "episode": case.episode,
         "opened_reason": case.opened_reason,
         "opened_at": case.opened_at,
         "resolved_outcome": case.resolved_outcome,
@@ -213,6 +214,7 @@ async def add_recovery_evidence(
             "summary": data.summary,
             "details": details,
             "details_hash": hashlib.sha256(encoded).hexdigest(),
+            "episode": case.episode,
         },
     )
     session.add(AuditEvent(
@@ -283,6 +285,7 @@ async def resolve_recovery_case(
     )
     has_external_evidence = any(
         event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
+        and event.payload.get("episode") == case.episode
         for event in evidence_rows.all()
     )
     if not has_external_evidence:
@@ -387,6 +390,7 @@ async def resolve_recovery_case(
             "input_hash": call.input_hash,
             "output_hash": call.output_hash,
             "version": case.version,
+            "episode": case.episode,
         },
         occurred_at=now,
     )
