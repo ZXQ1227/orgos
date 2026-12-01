@@ -24,12 +24,12 @@ from orgos_api.models import (
 from orgos_api.recovery_evidence import verify_signed_evidence
 from orgos_api.services import require_organization
 from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
-from orgos_api.worker_identity import WorkerDelegationError, assert_worker_identity_active
 from orgos_api.tool_schemas import (
     ToolRecoveryCaseRead,
     ToolRecoveryEvidenceCreate,
     ToolRecoveryResolve,
 )
+from orgos_api.worker_identity import WorkerDelegationError, assert_worker_identity_active
 
 router = APIRouter(
     prefix="/api/v1/organizations/{organization_id}/tool-recovery",
