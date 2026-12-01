@@ -440,6 +440,7 @@ async def _load_provider_messages(
             AgentRunEvent.run_id == run.id,
             AgentRunEvent.organization_id == run.organization_id,
             AgentRunEvent.event_type == "provider.message",
+            AgentRunEvent.payload["attempt"].as_integer() == run.attempt_count,
         )
         .order_by(AgentRunEvent.occurred_at, AgentRunEvent.id)
     )
