@@ -24,6 +24,7 @@ from orgos_api.models import (
     Base,
     Organization,
     Role,
+    SandboxInvocation,
     Task,
     ToolDefinition,
     ToolRecoveryCase,
@@ -887,6 +888,21 @@ async def test_expired_worker_lease_after_possible_side_effect_is_never_auto_rep
         call.error_code = None
         call.error_message = None
         original_idempotency_key = call.idempotency_key
+        invocation = SandboxInvocation(
+            invocation_id=str(uuid4()),
+            nonce_hash=hashlib.sha256(uuid4().bytes).hexdigest(),
+            organization_id=call.organization_id,
+            agent_id=call.agent_id,
+            run_id=call.run_id,
+            tool_call_id=call.id,
+            tool_code=call.tool_code,
+            tool_version=call.tool_version,
+            input_hash=call.input_hash,
+            revocation_generation=0,
+            status="issued",
+            expires_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+        session.add(invocation)
         await session.commit()
 
     async with factory() as session:
@@ -912,5 +928,6 @@ async def test_expired_worker_lease_after_possible_side_effect_is_never_auto_rep
         assert call.error_code == "tool_worker_interrupted"
         assert case is not None and case.status == "open"
         assert call.idempotency_key == original_idempotency_key
+        assert invocation.status == "unknown_outcome"
         assert await recover_interrupted_tool_calls(session) == 0
         assert call.status != "queued"
