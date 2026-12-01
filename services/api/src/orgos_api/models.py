@@ -577,3 +577,39 @@ class IdentitySubjectLock(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class SandboxInvocation(Base):
+    __tablename__ = "sandbox_invocations"
+    __table_args__ = (
+        UniqueConstraint("invocation_id"),
+        UniqueConstraint("nonce_hash"),
+        Index("ix_sandbox_invocations_org_created", "organization_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    invocation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    nonce_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_call_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_tool_calls.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    revocation_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="issued", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    output_hash: Mapped[str | None] = mapped_column(String(64))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
