@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-
 from orgos_api.identity_revocation import (
     assert_identity_active,
     identifier_digest,
