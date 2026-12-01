@@ -1,3 +1,4 @@
+import { apiFetch } from "../../lib/api";
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -11,7 +12,7 @@ type Plan = { id: string; goal_id: string; status: string; provider: string; mod
 type Draft = Omit<Plan, "id" | "goal_id" | "status" | "provider" | "model" | "content_hash" | "applied_task_ids">;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/orgos/api/v1${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
+  const response = await apiFetch(`/api/orgos/api/v1${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
   return body as T;
