@@ -129,6 +129,7 @@ class ToolRecoveryCaseRead(BaseModel):
     organization_id: UUID
     tool_call_id: UUID
     status: str
+    episode: int
     opened_reason: str
     opened_at: datetime
     resolved_outcome: str | None
