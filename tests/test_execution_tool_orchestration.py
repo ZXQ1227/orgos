@@ -152,6 +152,12 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
                 "properties": {"expression": {"type": "string", "maxLength": 500}},
                 "additionalProperties": False,
             },
+            output_schema={
+                "type": "object",
+                "required": ["value"],
+                "properties": {"value": {"type": "number"}},
+                "additionalProperties": False,
+            },
             timeout_seconds=2,
             enabled=True,
         ))
