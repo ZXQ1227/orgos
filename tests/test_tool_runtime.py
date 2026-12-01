@@ -269,3 +269,42 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
     assert result.status == "failed"
     assert result.error_code == "tool_execution_failed"
     assert "current, recorded human approval" in result.error_message
+
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_wrong_or_expired_worker_lease() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="running",
+        lease_owner="worker-a",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        get=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="active tool-call lease"):
+        await execute_tool_call(session, call.id, "worker-b")
+
+    session.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_expired_lease_even_for_owner() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="running",
+        lease_owner="worker-a",
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        get=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="active tool-call lease"):
+        await execute_tool_call(session, call.id, "worker-a")
+
+    session.get.assert_not_awaited()
