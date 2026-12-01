@@ -1,5 +1,5 @@
-import pytest
 from fastapi import HTTPException
+import pytest
 
 from orgos_sandbox.app import ExecuteRequest, execute
 
