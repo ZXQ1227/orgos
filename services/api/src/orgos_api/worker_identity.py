@@ -8,7 +8,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from orgos_api.api_authorization import current_actor_context
+from fastapi import HTTPException
+
 from orgos_api.config import settings
+from orgos_api.identity_revocation import assert_identity_active
 
 
 class WorkerDelegationError(ValueError):
@@ -56,6 +59,8 @@ def create_worker_delegation(
         "iss": "orgos",
         "aud": "orgos-worker",
         "sub": actor["sub"],
+        "source_jti": actor.get("jti"),
+        "source_sid": actor.get("sid"),
         "actor_type": actor_type,
         "org_id": str(organization_id),
         "agent_id": str(agent_id),
@@ -96,6 +101,8 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
         or not isinstance(payload.get("sub"), str)
         or not payload["sub"].strip()
         or payload.get("actor_type") not in {"human", "service"}
+        or ("source_jti" in payload and not isinstance(payload["source_jti"], str))
+        or ("source_sid" in payload and not isinstance(payload["source_sid"], str))
         or not isinstance(payload.get("permissions"), list)
         or not all(isinstance(item, str) and item for item in payload["permissions"])
         or not isinstance(payload.get("iat"), int)
@@ -106,7 +113,10 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
     ):
         raise WorkerDelegationError("Worker identity delegation is expired or out of scope.")
     return {
+        "iss": payload["iss"],
         "sub": payload["sub"],
+        "jti": payload.get("source_jti"),
+        "sid": payload.get("source_sid"),
         "actor_type": payload["actor_type"],
         "org_ids": [payload["org_id"]],
         "agent_ids": [payload["agent_id"]],
@@ -142,3 +152,18 @@ def ensure_worker_delegation_active(actor: dict[str, Any]) -> None:
     expires_at = delegation.get("expires_at") if isinstance(delegation, dict) else None
     if not isinstance(expires_at, int) or expires_at <= int(time.time()):
         raise WorkerDelegationError("Worker identity delegation has expired.")
+
+
+
+async def assert_worker_identity_active(run: Any, session) -> dict[str, Any]:
+    """Verify delegation and current source-principal revocation before privileged work."""
+    actor = verify_worker_delegation(run)
+    try:
+        await assert_identity_active(actor, session, run.organization_id)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            raise WorkerDelegationRevoked(
+                "The source identity, session, or API credential was revoked."
+            ) from exc
+        raise
+    return actor
