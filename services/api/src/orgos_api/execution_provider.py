@@ -229,6 +229,9 @@ def build_chat_completion_request(
 
 
 class OpenAICompatibleProvider(AgentProvider):
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._transport = transport
+
     async def generate(self, agent: dict, task: dict) -> ProviderResult:
         system = (
             "You are an execution agent inside OrgOS. Produce a useful, verifiable Markdown "
@@ -265,7 +268,9 @@ class OpenAICompatibleProvider(AgentProvider):
         if not agent.get("model"):
             raise ProviderError("model_not_configured", "Agent model is not configured.")
         try:
-            async with httpx.AsyncClient(timeout=settings.agent_runtime_timeout_seconds) as client:
+            async with httpx.AsyncClient(
+                timeout=settings.agent_runtime_timeout_seconds, transport=self._transport
+            ) as client:
                 response = await client.post(
                     f"{settings.agent_runtime_api_base_url.rstrip('/')}/chat/completions",
                     headers={"Authorization": f"Bearer {settings.agent_runtime_api_key}"},
