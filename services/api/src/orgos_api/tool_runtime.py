@@ -475,7 +475,7 @@ async def resume_parent_after_tool_call(
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
-    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled", "unknown_outcome"}:
         return False
     parent = await session.scalar(
         select(AgentRun).where(
@@ -573,7 +573,7 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     )
     recovered = list(rows.all())
     for call in recovered:
-        call.status = "failed"
+        call.status = "unknown_outcome"
         call.completed_at = now
         call.lease_owner = None
         call.lease_expires_at = None
@@ -585,11 +585,12 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
         session.add(AgentRunEvent(
             organization_id=call.organization_id,
             run_id=call.run_id,
-            event_type="tool.call_failed",
+            event_type="tool.call_unknown_outcome",
             payload={
                 "tool_call_id": str(call.id),
                 "tool_code": call.tool_code,
                 "error_code": call.error_code,
+                "lease_generation": call.lease_generation,
             },
             occurred_at=datetime.now(UTC),
         ))
