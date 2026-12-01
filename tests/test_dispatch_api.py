@@ -2,11 +2,37 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.main import app
 from orgos_api.models import Base
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+
+
+def act_as_test_approver(
+    monkeypatch: pytest.MonkeyPatch, organization_id: str, agent_id: str
+) -> None:
+    """Bypass token auth with an actor holding every tool-management permission.
+
+    The mechanics of signed approval tokens are covered in
+    tests/test_approval_auth.py; these tests exercise grant and approval flows.
+    """
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_approval_actor,
+        lambda: {
+            "sub": "user:test-approver",
+            "org_ids": [organization_id],
+            "agent_ids": [agent_id],
+            "permissions": [
+                "tool.grant",
+                "tool.invoke",
+                "tool.approve",
+                "tool.approve.high",
+            ],
+        },
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -406,8 +432,11 @@ def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
     assert usage.json()["currency"] == "USD"
 
 
-def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient) -> None:
+def test_agent_tool_requires_explicit_grant_and_is_idempotent(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     org_id, _, agent_id, task_id = setup_dispatch(client)
+    act_as_test_approver(monkeypatch, org_id, agent_id)
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
         json={"task_id": task_id},
@@ -434,9 +463,9 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient
             text(
                 "INSERT INTO tool_definitions "
                 "(code,name,description,version,risk_level,requires_approval,execution_mode,"
-                "input_schema,timeout_seconds,enabled) "
+                "side_effect_mode,input_schema,timeout_seconds,enabled) "
                 "VALUES ('calculator','Calculator','Bounded arithmetic','1.0.0','low',false,"
-                "'in_process', CAST(:schema AS json), 2, true)"
+                "'in_process','pure', CAST(:schema AS json), 2, true)"
             ),
             {"schema": '{"type":"object","required":["expression"]}'},
         )
@@ -480,8 +509,11 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(client: TestClient
     assert conflict.status_code == 409
 
 
-def test_high_risk_tool_call_waits_for_human_approval(client: TestClient, monkeypatch) -> None:
+def test_high_risk_tool_call_waits_for_human_approval(
+    client: TestClient, monkeypatch
+) -> None:
     org_id, _, agent_id, task_id = setup_dispatch(client)
+    act_as_test_approver(monkeypatch, org_id, agent_id)
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
         json={"task_id": task_id},
@@ -508,9 +540,9 @@ def test_high_risk_tool_call_waits_for_human_approval(client: TestClient, monkey
             text(
                 "INSERT INTO tool_definitions "
                 "(code,name,description,version,risk_level,requires_approval,execution_mode,"
-                "input_schema,timeout_seconds,enabled) "
+                "side_effect_mode,input_schema,timeout_seconds,enabled) "
                 "VALUES ('python_sandbox','Python Sandbox','Isolated Python','1.0.0','high',true,"
-                "'isolated_container', CAST(:schema AS json), 5, true)"
+                "'isolated_container','non_idempotent', CAST(:schema AS json), 5, true)"
             ),
             {"schema": '{"type":"object","required":["code"]}'},
         )
