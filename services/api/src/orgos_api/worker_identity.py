@@ -10,7 +10,6 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 
 from orgos_api.api_authorization import current_actor_context
-
 from orgos_api.config import settings
 from orgos_api.identity_revocation import assert_identity_active
 
