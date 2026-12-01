@@ -13,6 +13,7 @@ from orgos_api.models import (
     AgentInstance,
     AgentRun,
     AgentToolCall,
+    ToolRecoveryEvent,
     AgentToolGrant,
     Base,
     Organization,
@@ -21,7 +22,7 @@ from orgos_api.models import (
     ToolDefinition,
     ToolRecoveryCase,
 )
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
 
@@ -191,6 +192,25 @@ def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
         "decision_recorded",
     ]
 
+    async def read_call() -> tuple[str, str | None, str | None, str]:
+        factory = get_session_factory()
+        async with factory() as session:
+            call = await session.scalar(
+                select(AgentToolCall).where(
+                    AgentToolCall.id == body["tool_call_id"]
+                )
+            )
+            parent = await session.scalar(
+                select(AgentRun).where(AgentRun.id == call.run_id)
+            )
+            return call.status, call.approved_by, call.approval_scope_hash, parent.status
+
+    status, approved_by, approval_hash, parent_status = asyncio.run(read_call())
+    assert status == "awaiting_approval"
+    assert approved_by is None
+    assert approval_hash is None
+    assert parent_status == "awaiting_tool_approval"
+
 
 def test_confirmed_success_requires_verified_result_and_records_output_hash(
     client: TestClient,
@@ -268,3 +288,27 @@ def test_evidence_rejects_secret_fields(client: TestClient) -> None:
         },
     )
     assert response.status_code == 422
+
+
+def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> None:
+    org_id, _, case_id = seed(client)
+    add_evidence(client, org_id, case_id)
+
+    async def tamper() -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            event = await session.scalar(
+                select(ToolRecoveryEvent).where(
+                    ToolRecoveryEvent.case_id == case_id,
+                    ToolRecoveryEvent.event_type == "evidence_added",
+                )
+            )
+            event.payload["summary"] = "tampered after insertion"
+            await session.commit()
+
+    asyncio.run(tamper())
+    response = client.get(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["chain_valid"] is False
