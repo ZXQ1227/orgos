@@ -33,13 +33,10 @@ def test_database_url() -> Iterator[str]:
 
 
 @pytest.fixture(autouse=True)
-def allow_test_api_principal(monkeypatch: pytest.MonkeyPatch):
+def allow_test_api_principal():
     from orgos_api.api_authorization import authorize_api_request, current_actor_context
     from orgos_api.main import app
 
-    monkeypatch.setattr(
-        settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
-    )
     principal = {
         "sub": "user:test-suite",
         "actor_type": "human",
