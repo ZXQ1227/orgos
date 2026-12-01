@@ -36,7 +36,7 @@ Authorization is deny-by-default at the API router boundary:
 
 Baseline permissions:
 - `org.list`, `org.create`
-- `org.read`, `org.write`
+- `org.read`, `org.write`, `org.audit.read`
 - `task.transition`
 - `planning.write`, `planning.approve`, `planning.apply`
 - `dispatch.recommend`, `dispatch.approve`
@@ -47,7 +47,7 @@ Baseline permissions:
 
 Sensitive endpoints have explicit permissions. Other GET/HEAD/OPTIONS routes require `org.read`; other write methods require `org.write`. `org.admin` and `*` are administrative bypass permissions and must only be issued to trusted administrators.
 
-Organization creation is a platform-level `org.create` operation. The identity service must provision/issue a subsequent token containing the newly created organization ID before the creator can access organization-scoped endpoints. Organization listing is filtered to the caller's `org_ids`.
+Organization creation is a platform-level `org.create` operation. The identity service must provision/issue a subsequent token containing the newly created organization ID before the creator can access organization-scoped endpoints. Organization listing is filtered to the caller's `org_ids`. Agent listings, dispatch candidate pools, run controls, run event/deliverable reads and Tool Call audit reads also enforce `agent_ids`; organization-wide runtime usage requires an all-Agent principal.
 
 ## Frontend
 
