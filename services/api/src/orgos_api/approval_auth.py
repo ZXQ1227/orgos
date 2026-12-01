@@ -18,7 +18,10 @@ async def get_approval_actor(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     if not settings.approval_token_secret or len(settings.approval_token_secret) < 32:
-        raise HTTPException(503, "Approval authentication requires a signing secret of at least 32 characters.")
+        raise HTTPException(
+            503,
+            "Approval authentication requires a signing secret of at least 32 characters.",
+        )
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "A signed approval bearer token is required.")
     token = authorization[7:].strip()

@@ -6,9 +6,9 @@ import time
 
 import pytest
 from fastapi import HTTPException
-
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
+
 
 def _segment(value: dict) -> str:
     raw = json.dumps(value, separators=(",", ":")).encode()
@@ -37,7 +37,8 @@ async def test_approval_actor_accepts_valid_scoped_token(monkeypatch) -> None:
         "permissions": ["tool.approve", "tool.approve.high"],
     }
 
-    actor = await get_approval_actor(f"Bearer {_token('test-approval-secret-for-unit-tests-32chars', claims)}")
+    token = _token("test-approval-secret-for-unit-tests-32chars", claims)
+    actor = await get_approval_actor(f"Bearer {token}")
 
     assert actor["sub"] == "user:alice"
     assert actor["org_ids"] == ["org-1"]
