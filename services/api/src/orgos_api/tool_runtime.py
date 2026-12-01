@@ -270,6 +270,7 @@ async def approve_tool_call(
         payload={
             "tool_call_id": str(call.id), "tool_code": call.tool_code,
             "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_scope_hash": scope_hash,
             "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
         },
     ))
