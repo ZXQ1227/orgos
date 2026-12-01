@@ -19,7 +19,7 @@ def upgrade() -> None:
         sa.Column("subject_id", sa.String(length=200), nullable=False),
         sa.Column("generation", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.PrimaryKeyConstraint("issuer", "subject_id", name="pk_identity_subject_locks"),
+        sa.PrimaryKeyConstraint("issuer", "subject_id"),
     )
 
 
