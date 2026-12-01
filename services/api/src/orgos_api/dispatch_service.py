@@ -341,6 +341,7 @@ async def confirm_assignment(
     proposal_id: UUID,
     data: DispatchDecisionRequest,
 ) -> AssignmentProposal:
+    require_current_agent_scope(str(data.agent_id))
     proposal = await session.scalar(
         select(AssignmentProposal)
         .where(
