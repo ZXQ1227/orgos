@@ -483,6 +483,7 @@ class ToolRecoveryCase(TimestampMixin, Base):
         Uuid, ForeignKey("agent_tool_calls.id", ondelete="CASCADE"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
+    episode: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     opened_reason: Mapped[str] = mapped_column(String(100), nullable=False)
     opened_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
