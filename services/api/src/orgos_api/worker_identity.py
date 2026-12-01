@@ -2,8 +2,9 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 from uuid import UUID, uuid4
 
 from orgos_api.api_authorization import current_actor_context
