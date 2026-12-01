@@ -224,35 +224,6 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         else:
             assert len(provider_requests) == 2
 
-    # A subsequent queued run is revoked before a worker can claim it.
-    async with factory() as session:
-        task_record = await session.get(Task, UUID(task_id))
-        assert task_record is not None
-        task_record.status = "ready"
-        await session.commit()
-
-    queued_run = client.post(
-        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs",
-        json={"idempotency_key": "calculator-revocation-0001"},
-    )
-    assert queued_run.status_code == 201, queued_run.text
-    revoked_run_id = UUID(queued_run.json()["id"])
-    revoked_response = client.post(
-        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/"
-        f"{revoked_run_id}/delegation/revoke",
-        json={"reason": "Operator revoked this queued execution."},
-    )
-    assert revoked_response.status_code == 200, revoked_response.text
-    assert revoked_response.json()["status"] == "cancelled"
-
-    async with factory() as session:
-        revoked_run = await session.get(AgentRun, revoked_run_id)
-        assert revoked_run is not None
-        assert revoked_run.delegation_revoked_at is not None
-        assert revoked_run.delegation_revoked_by == "user:test-suite"
-        assert revoked_run.cancel_requested_at is not None
-        assert await claim_next_run(session, "revocation-test-worker") is None
-
             assert payload["messages"][-1]["role"] == "tool"
             assert payload["messages"][-1]["tool_call_id"] == "call_calculator_001"
             assert payload["messages"][-1]["content"] == '{"value":42}'
@@ -360,3 +331,34 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     assert "tool_call.created" in audit_actions
     assert "tool_call.completed" in audit_actions
     assert len(provider_requests) == 2
+
+
+    # A subsequent queued run is revoked before a worker can claim it.
+    async with factory() as session:
+        task_record = await session.get(Task, UUID(task_id))
+        assert task_record is not None
+        task_record.status = "ready"
+        await session.commit()
+
+    queued_run = client.post(
+        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "calculator-revocation-0001"},
+    )
+    assert queued_run.status_code == 201, queued_run.text
+    revoked_run_id = UUID(queued_run.json()["id"])
+    revoked_response = client.post(
+        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/"
+        f"{revoked_run_id}/delegation/revoke",
+        json={"reason": "Operator revoked this queued execution."},
+    )
+    assert revoked_response.status_code == 200, revoked_response.text
+    assert revoked_response.json()["status"] == "cancelled"
+
+    async with factory() as session:
+        revoked_run = await session.get(AgentRun, revoked_run_id)
+        assert revoked_run is not None
+        assert revoked_run.delegation_revoked_at is not None
+        assert revoked_run.delegation_revoked_by == "user:test-suite"
+        assert revoked_run.cancel_requested_at is not None
+        assert await claim_next_run(session, "revocation-test-worker") is None
+
