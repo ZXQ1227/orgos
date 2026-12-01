@@ -238,3 +238,36 @@ The current approval actor remains `human:local-dev` because this repository doe
 
 
 Integration coverage: `tests/test_execution_tool_orchestration.py` drives a full mocked-provider round trip through the real database-backed services: AgentRun claim -> Provider tool call -> persisted ToolCall -> Tool Worker calculator execution -> provider tool-result message -> continuation claim -> final deliverable. It asserts the continuation remains in the same attempt and that exactly one ToolCall is persisted. This exercises the orchestration path without requiring a live provider API key.
+
+
+## Slice C: Durable Tool Orchestration and Recovery
+
+The current execution path now completes the provider → tool runtime → worker → provider round trip:
+
+1. Each provider turn receives a freshly discovered Agent-scoped tool allow-list.
+2. A returned function name must resolve against that exact allow-list before dispatch.
+3. OrgOS persists the original assistant tool-call message and links the provider call ID to the durable `AgentToolCall`.
+4. The Tool Runtime re-checks parent run state, organization-scoped grant, registry enablement, tool version, approval evidence, input hash and JSON Schema before execution.
+5. The tool result is persisted and returned as a provider `tool` message using the original provider call ID.
+6. The parent run is re-queued and the provider continues until a final text response is stored as the deliverable.
+
+### Reliability hardening in this slice
+
+- Added `lease_owner` and `lease_expires_at` to AgentToolCall with migration `0008_tool_call_worker_lease`.
+- Both execution worker and dedicated tool worker pass their worker identity when claiming and executing tool calls.
+- Tool execution rejects a mismatched or expired lease when the worker identity is supplied.
+- Terminal success/failure clears the lease; recovery marks expired running calls as unknown-outcome and does not replay them automatically.
+- The general execution worker now resumes the parent run after it completes a tool call, rather than relying on the dedicated tool worker to discover the terminal call later.
+- Provider message history is filtered by the current run attempt, preventing a retry from accidentally replaying an earlier attempt's assistant/tool-call conversation.
+- Existing bounds remain: 12 provider turns per attempt and 8 linked tool calls per run; parallel provider tool calls are rejected by Slice A.
+
+### At-least-once boundary
+
+The lease is a coordination mechanism, not proof of exactly-once external side effects. If a worker loses its lease while an external operation is still in flight, the operation's outcome may be unknown. Recovery therefore marks the call failed with `tool_worker_interrupted` and never automatically replays it. Tools with external side effects should additionally implement their own idempotency key at the destination system.
+
+### Remaining production hardening
+
+- A lease heartbeat/renewal endpoint is not yet implemented; current lease duration is 180 seconds. Tool timeouts must remain below that duration until renewal is available.
+- Authentication and real human identity are not yet wired into this development environment; approval actor identity remains a local placeholder.
+- Provider-side request idempotency is not guaranteed. If a worker crashes after the provider accepted a request but before OrgOS persisted the response, a retry may spend tokens or receive a different model response.
+- Parallel tool calls remain disabled intentionally; add them only with explicit batch approval, atomic persistence and per-call result ordering.
