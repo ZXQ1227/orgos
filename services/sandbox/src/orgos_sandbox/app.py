@@ -41,7 +41,7 @@ async def _allocate_execution_uid() -> int:
     """Allocate a distinct unprivileged UID for every concurrent invocation."""
     async with _UID_LOCK:
         for _ in range(1000):
-            candidate = 100_000 + secrets.randbelow(1_000_000)
+            candidate = 10_000 + secrets.randbelow(50_000)
             if candidate not in _ACTIVE_UIDS:
                 _ACTIVE_UIDS.add(candidate)
                 return candidate
