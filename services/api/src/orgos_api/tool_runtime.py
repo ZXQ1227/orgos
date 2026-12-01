@@ -344,6 +344,9 @@ async def claim_tool_call(
         else:
             raise WorkerDelegationError("Parent execution run is missing.")
     except WorkerDelegationRevoked:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_revoked"
@@ -366,6 +369,9 @@ async def claim_tool_call(
         await session.commit()
         return None
     except WorkerDelegationError:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
@@ -446,6 +452,7 @@ async def execute_tool_call(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
     ).with_for_update())
+    sandbox_invocation = None
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
@@ -609,6 +616,7 @@ async def _execute_tool_call(
                 status="issued",
                 expires_at=datetime.fromtimestamp(envelope_payload["exp"], UTC),
             )
+            sandbox_invocation = invocation
             session.add(invocation)
             await session.commit()
 
@@ -683,6 +691,9 @@ async def _execute_tool_call(
         call.error_code = "worker_delegation_invalid"
         call.error_message = "The initiating identity delegation is invalid or expired."
     except HTTPException:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_authorization_denied"
@@ -693,6 +704,9 @@ async def _execute_tool_call(
         httpx.WriteError,
         httpx.RemoteProtocolError,
     ) as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "unknown_outcome"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "unknown_outcome"
         call.completed_at = datetime.now(UTC)
         call.error_code = (
@@ -706,6 +720,11 @@ async def _execute_tool_call(
         )
         await ensure_tool_recovery_case(session, call, call.error_code)
     except httpx.HTTPStatusError as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = (
+                "unknown_outcome" if exc.response.status_code >= 500 else "rejected"
+            )
+            sandbox_invocation.completed_at = datetime.now(UTC)
         if exc.response.status_code >= 500:
             call.status = "unknown_outcome"
             call.completed_at = datetime.now(UTC)
@@ -731,6 +750,9 @@ async def _execute_tool_call(
         TypeError,
         httpx.HTTPError,
     ) as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "failed"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
