@@ -12,7 +12,11 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_agent_ids, current_actor_identity, require_current_agent_scope
+from orgos_api.api_authorization import (
+    current_actor_agent_ids,
+    current_actor_identity,
+    require_current_agent_scope,
+)
 from orgos_api.dispatch_schemas import (
     CapabilityUpdate,
     CapabilityVerifyRequest,
