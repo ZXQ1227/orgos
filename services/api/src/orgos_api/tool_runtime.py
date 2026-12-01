@@ -453,6 +453,7 @@ async def execute_tool_call(
         AgentRun.organization_id == call.organization_id,
     ).with_for_update())
     sandbox_invocation = None
+    sandbox_invocation = None
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
@@ -681,11 +682,17 @@ async def _execute_tool_call(
         call.error_code = None
         call.error_message = None
     except WorkerDelegationRevoked:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_revoked"
         call.error_message = "The initiating execution delegation was revoked."
     except WorkerDelegationError:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
