@@ -146,6 +146,10 @@ async def create_tool_call(
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
     if not isinstance(tool.output_schema, dict) or not tool.output_schema:
         raise HTTPException(409, "Tool output schema is not configured; execution is disabled.")
+    if tool.replay_policy not in {"manual_only", "pure"}:
+        raise HTTPException(409, "Tool replay policy requires a registered downstream adapter.")
+    if tool.replay_policy == "pure" and tool.side_effect_mode != "pure":
+        raise HTTPException(409, "Pure replay policy is only valid for pure tools.")
     try:
         Draft202012Validator.check_schema(tool.output_schema)
         Draft202012Validator(tool.input_schema).validate(input_data)
