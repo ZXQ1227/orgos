@@ -1,0 +1,74 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ToolDefinitionRead(BaseModel):
+    code: str
+    name: str
+    description: str
+    version: str
+    risk_level: str
+    requires_approval: bool
+    execution_mode: str
+    input_schema: dict[str, Any]
+    enabled: bool
+
+
+class AgentToolGrantCreate(BaseModel):
+    tool_code: str = Field(min_length=2, max_length=100)
+    enabled: bool = True
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class AgentToolGrantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    agent_id: UUID
+    tool_code: str
+    enabled: bool
+    granted_by: str
+    reason: str
+    created_at: datetime
+
+
+class ToolCallCreate(BaseModel):
+    tool_code: str = Field(min_length=2, max_length=100)
+    input: dict[str, Any]
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class ToolCallApproval(BaseModel):
+    approved: bool
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class ToolCallRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    run_id: UUID
+    agent_id: UUID
+    tool_code: str
+    status: str
+    risk_level: str
+    requires_approval: bool
+    input_hash: str
+    input_json: dict[str, Any]
+    result_json: dict[str, Any] | None
+    output_hash: str | None
+    error_code: str | None
+    error_message: str | None
+    approved_by: str | None
+    approval_reason: str | None
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+class ToolEnableUpdate(BaseModel):
+    enabled: bool
+    reason: str = Field(min_length=3, max_length=2000)

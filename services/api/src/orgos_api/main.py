@@ -12,6 +12,7 @@ from orgos_api.health import router as health_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.routes import router as api_router
 from orgos_api.runtime_routes import router as runtime_router
+from orgos_api.tool_routes import router as tool_router
 
 
 @asynccontextmanager
@@ -20,13 +21,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await close_database()
 
 
-app = FastAPI(title="OrgOS API", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="OrgOS API", version="0.5.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(api_router)
 app.include_router(planning_router)
 app.include_router(dispatch_router)
 app.include_router(execution_router)
 app.include_router(runtime_router)
+app.include_router(tool_router)
 
 
 @app.exception_handler(IntegrityError)
@@ -36,4 +38,4 @@ async def integrity_error_handler(_: Request, __: IntegrityError) -> JSONRespons
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {"name": "OrgOS", "phase": "2.3"}
+    return {"name": "OrgOS", "phase": "2.4"}

@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     agent_runtime_timeout_seconds: float = 90.0
     agent_runtime_input_price_per_1m_micros: int | None = None
     agent_runtime_output_price_per_1m_micros: int | None = None
+    sandbox_socket_path: str = "/run/orgos-sandbox/sandbox.sock"
+    sandbox_python_enabled: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
