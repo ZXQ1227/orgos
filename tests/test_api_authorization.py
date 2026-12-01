@@ -79,3 +79,41 @@ def test_business_api_requires_authentication_and_health_remains_public(
     finally:
         if previous is not None:
             app.dependency_overrides[authorize_api_request] = previous
+
+
+def test_tenant_scope_and_route_permission_are_enforced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api.api_authorization import authorize_api_request
+
+    secret = "test-api-access-token-secret-at-least-32-characters"
+    monkeypatch.setattr(settings, "api_access_token_secret", secret)
+    previous = app.dependency_overrides.pop(authorize_api_request, None)
+    organization_id = str(uuid4())
+    try:
+        with TestClient(app) as client:
+            outside_tenant = _token(secret, {
+                "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+                "exp": int(time.time()) + 300, "org_ids": [str(uuid4())],
+                "agent_ids": ["*"], "permissions": ["*"],
+            })
+            response = client.get(
+                f"/api/v1/organizations/{organization_id}/tasks",
+                headers={"Authorization": f"Bearer {outside_tenant}"},
+            )
+            assert response.status_code == 403
+
+            missing_permission = _token(secret, {
+                "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+                "exp": int(time.time()) + 300, "org_ids": [organization_id],
+                "agent_ids": ["*"], "permissions": ["org.read"],
+            })
+            response = client.post(
+                f"/api/v1/organizations/{organization_id}/tasks",
+                headers={"Authorization": f"Bearer {missing_permission}"},
+                json={"title": "not allowed", "description": "test"},
+            )
+            assert response.status_code == 403
+    finally:
+        if previous is not None:
+            app.dependency_overrides[authorize_api_request] = previous
