@@ -115,7 +115,7 @@ def verify_and_consume_invocation(
 
     now = int(time.time())
     required_strings = (
-        "sub", "actor_type", "organization_id", "agent_id", "run_id",
+        "sub", "principal_issuer", "actor_type", "organization_id", "agent_id", "run_id",
         "tool_call_id", "tool_code", "tool_version", "invocation_id",
         "nonce", "parent_delegation_id", "audit_correlation_id", "input_hash",
     )
