@@ -110,9 +110,11 @@ def verify_and_consume_invocation(
     if not isinstance(payload, dict) or not isinstance(signature, str):
         raise SandboxIdentityError("Sandbox invocation envelope is malformed.")
 
+    public_key = _public_key()
+    signature_bytes = _decode_signature(signature)
     try:
-        _public_key().verify(_decode_signature(signature), _canonical_json(payload))
-    except (InvalidSignature, ValueError, TypeError) as exc:
+        public_key.verify(signature_bytes, _canonical_json(payload))
+    except InvalidSignature as exc:
         raise SandboxIdentityError("Sandbox invocation signature is invalid.") from exc
 
     now = int(time.time())
