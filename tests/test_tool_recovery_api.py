@@ -146,7 +146,10 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             output_schema_snapshot={
                 "type": "object",
                 "required": ["receipt_id", "status"],
-                "properties": {"receipt_id": {"type": "string"}, "status": {"type": "string", "enum": ["issued"]}},
+                "properties": {
+                    "receipt_id": {"type": "string"},
+                    "status": {"type": "string", "enum": ["issued"]},
+                },
                 "additionalProperties": False,
             },
             replay_policy_snapshot="manual_only",
