@@ -11,6 +11,7 @@ from orgos_api.approval_auth import get_approval_actor, require_scoped_permissio
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentRun,
+    AgentRunEvent,
     AgentToolCall,
     AgentToolGrant,
     AuditEvent,
@@ -243,6 +244,19 @@ async def resolve_recovery_case(
         raise HTTPException(409, "Recovery case changed. Refresh before deciding.")
     if call.status != "unknown_outcome":
         raise HTTPException(409, "Only unknown-outcome tool calls can be reconciled.")
+    delivered_result = await session.scalar(
+        select(AgentRunEvent.id).where(
+            AgentRunEvent.run_id == call.run_id,
+            AgentRunEvent.event_type == "provider.tool_result",
+            AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+        ).limit(1)
+    )
+    if delivered_result is not None and data.outcome != "inconclusive":
+        raise HTTPException(
+            409,
+            "This legacy unknown outcome was already delivered to the Agent. "
+            "Do not rewrite its provider history; reconcile in a new run.",
+        )
     evidence_exists = await session.scalar(
         select(ToolRecoveryEvent.id).where(
             ToolRecoveryEvent.case_id == case.id,
@@ -278,6 +292,8 @@ async def resolve_recovery_case(
         call.result_json = data.verified_result
         call.output_hash = hashlib.sha256(encoded).hexdigest()
         call.status = "completed"
+        call.lease_owner = None
+        call.lease_expires_at = None
         call.completed_at = now
         call.error_code = None
         call.error_message = None
