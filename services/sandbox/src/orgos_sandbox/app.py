@@ -76,7 +76,8 @@ async def execute(request: ExecuteRequest) -> dict:
     except SandboxIdentityError as exc:
         raise HTTPException(401, str(exc)) from exc
     with tempfile.TemporaryDirectory(prefix="orgos-tool-", dir="/tmp") as workdir:
-        os.chmod(workdir, 0o733)
+        os.chown(workdir, 65533, 65533)
+        os.chmod(workdir, 0o700)
         process = await asyncio.create_subprocess_exec(
             "python",
             "-I",
