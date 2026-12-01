@@ -107,6 +107,8 @@ services:
       SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
       SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
       SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
+      SANDBOX_INVOCATION_TTL_SECONDS: ${SANDBOX_INVOCATION_TTL_SECONDS:-60}
+      SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
     volumes:
       - sandbox_socket:/run/orgos-sandbox
     depends_on:
