@@ -112,7 +112,6 @@ async def create_global_identity_revocation(
     permissions = actor.get("permissions", [])
     if (
         "identity.revoke.global" not in permissions
-        and "org.admin" not in permissions
         and "*" not in permissions
     ):
         raise HTTPException(403, "Actor lacks identity.revoke.global permission.")
