@@ -130,3 +130,44 @@ def test_delegation_requires_a_configured_signing_secret(
             uuid4(),
             uuid4(),
         )
+
+
+
+def test_delegation_rejects_principal_outside_run_organization(
+    delegation_secret: str,
+) -> None:
+    with pytest.raises(WorkerDelegationError, match="cannot be delegated"):
+        create_worker_delegation(
+            {
+                "sub": "user:alice",
+                "org_ids": [str(uuid4())],
+                "agent_ids": ["*"],
+                "permissions": ["org.read"],
+            },
+            uuid4(),
+            uuid4(),
+            uuid4(),
+        )
+
+
+def test_delegation_does_not_outlive_source_access_token(
+    delegation_secret: str,
+) -> None:
+    import orgos_api.worker_identity as worker_identity
+
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    now = int(worker_identity.time.time())
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:alice",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["org.read"],
+            "exp": now + 120,
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    assert payload["exp"] == now + 120
+    assert signature
