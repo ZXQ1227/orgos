@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -451,7 +452,7 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(
     assert run.status_code == 201
     run_id = run.json()["id"]
 
-    engine = create_engine(settings.test_database_url)
+    engine = create_engine(os.environ["ORGOS_TEST_DATABASE_URL"])
     with engine.begin() as connection:
         connection.execute(
             text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),
