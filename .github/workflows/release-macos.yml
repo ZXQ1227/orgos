@@ -25,7 +25,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ github.ref_name }}
-        run: ./scripts/build-macos-app.sh
+        run: bash ./scripts/build-macos-app.sh
       - uses: actions/upload-artifact@v4
         with:
           name: OrgOS-macos-${{ matrix.arch }}
