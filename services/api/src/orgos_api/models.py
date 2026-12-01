@@ -452,6 +452,7 @@ class AgentToolCall(Base):
     approved_by: Mapped[str | None] = mapped_column(String(160))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_scope_hash: Mapped[str | None] = mapped_column(String(64))
     approval_reason: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_owner: Mapped[str | None] = mapped_column(String(200))
