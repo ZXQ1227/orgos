@@ -1,5 +1,4 @@
 import pytest
-
 from orgos_api import main
 from orgos_api.config import settings
 
