@@ -52,12 +52,12 @@ async def run_tool_worker() -> None:
                 )
                 for pending in terminal.all():
                     await resume_parent_after_tool_call(session, pending.id)
-                call = await claim_tool_call(session)
+                call = await claim_tool_call(session, worker_id)
             if call is None:
                 await asyncio.sleep(0.5)
                 continue
             async with factory() as session:
-                completed = await execute_tool_call(session, call.id)
+                completed = await execute_tool_call(session, call.id, worker_id)
             if completed.status in {"completed", "failed", "cancelled"}:
                 async with factory() as session:
                     await resume_parent_after_tool_call(session, completed.id)
