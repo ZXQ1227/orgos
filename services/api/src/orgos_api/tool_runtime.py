@@ -115,9 +115,10 @@ async def create_tool_call(
     if run is None:
         raise HTTPException(404, "Execution run not found.")
     actor = current_actor_context.get()
-    if actor is not None:
-        ensure_worker_delegation_active(actor)
-        require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
+    if actor is None:
+        raise HTTPException(401, "A verified principal is required to invoke a Tool.")
+    ensure_worker_delegation_active(actor)
+    require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
     if run.status != "running" or run.cancel_requested_at is not None:
         raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
     try:
