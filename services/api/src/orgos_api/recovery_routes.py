@@ -264,9 +264,15 @@ async def resolve_recovery_case(
     if data.outcome == "confirmed_succeeded":
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
-        encoded = json.dumps(
-            data.verified_result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode()
+        try:
+            encoded = json.dumps(
+                data.verified_result,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Verified result must be finite JSON data.") from exc
         if len(encoded) > 64_000:
             raise HTTPException(413, "Verified result exceeds the 64 KB tool output limit.")
         call.result_json = data.verified_result
@@ -281,6 +287,8 @@ async def resolve_recovery_case(
         if parent.cancel_requested_at is None:
             parent.status = "awaiting_tool_result"
     elif data.outcome == "confirmed_not_executed":
+        if parent.cancel_requested_at is not None:
+            raise HTTPException(409, "Parent Agent run is cancelled; the tool call cannot be requeued.")
         tool = await session.get(ToolDefinition, call.tool_code)
         grant = await session.scalar(select(AgentToolGrant).where(
             AgentToolGrant.organization_id == organization_id,
