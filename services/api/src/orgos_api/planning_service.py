@@ -167,7 +167,7 @@ async def revise_plan_proposal(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="plan.revised",
             aggregate_type="plan_proposal",
@@ -218,7 +218,7 @@ async def decide_plan(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="plan.approved" if decision == "approve" else "plan.rejected",
             aggregate_type="plan_proposal",
