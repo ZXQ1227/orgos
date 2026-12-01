@@ -799,7 +799,7 @@ async def test_reopened_case_requires_evidence_from_the_new_episode(
 @pytest.mark.asyncio
 async def test_cross_tenant_resource_id_guessing_is_not_found(client: TestClient) -> None:
     tenant_a, _, case_a = await seed_unknown_call()
-    tenant_b, _, case_b = await seed_unknown_call()
+    tenant_b, agent_b, case_b = await seed_unknown_call()
     factory = get_session_factory()
     async with factory() as session:
         case = await session.scalar(
@@ -850,6 +850,11 @@ async def test_cross_tenant_resource_id_guessing_is_not_found(client: TestClient
         f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}/tool-calls"
     )
     assert guessed_tool_list.status_code == 404
+
+    guessed_grants = client.get(
+        f"/api/v1/organizations/{tenant_a}/agents/{agent_b}/tool-grants"
+    )
+    assert guessed_grants.status_code == 404
 
     guessed_tool_audit = client.get(
         f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}"
