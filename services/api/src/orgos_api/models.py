@@ -530,7 +530,7 @@ class ToolRecoveryEvent(Base):
 
 
 class IdentityRevocation(Base):
-    """Append-only revocation marker. Raw bearer tokens are never persisted."""
+    """Durable revocation marker. Raw bearer tokens are never persisted."""
 
     __tablename__ = "identity_revocations"
     __table_args__ = (
