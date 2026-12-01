@@ -595,3 +595,37 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     if recovered:
         await session.commit()
     return len(recovered)
+
+
+async def execute_tool_call_with_heartbeat(
+    session_factory,
+    call_id: UUID,
+    worker_id: str,
+    lease_generation: int,
+) -> AgentToolCall:
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(
+                    stop.wait(), timeout=settings.tool_lease_heartbeat_seconds
+                )
+                return
+            except TimeoutError:
+                async with session_factory() as heartbeat_session:
+                    renewed = await renew_tool_call_lease(
+                        heartbeat_session, call_id, worker_id, lease_generation
+                    )
+                if not renewed:
+                    return
+
+    heartbeat_task = asyncio.create_task(heartbeat())
+    try:
+        async with session_factory() as execution_session:
+            return await execute_tool_call(
+                execution_session, call_id, worker_id, lease_generation
+            )
+    finally:
+        stop.set()
+        await heartbeat_task
