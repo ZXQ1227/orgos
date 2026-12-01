@@ -1,0 +1,338 @@
+import hashlib
+import json
+from datetime import UTC, datetime
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.approval_auth import get_approval_actor, require_scoped_permission
+from orgos_api.dependencies import get_session
+from orgos_api.models import (
+    AgentRun,
+    AgentToolCall,
+    AgentToolGrant,
+    AuditEvent,
+    ToolDefinition,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
+)
+from orgos_api.services import require_organization
+from orgos_api.tool_schemas import (
+    ToolRecoveryCaseRead,
+    ToolRecoveryEvidenceCreate,
+    ToolRecoveryResolve,
+)
+
+router = APIRouter(
+    prefix="/api/v1/organizations/{organization_id}/tool-recovery",
+    tags=["tool-recovery"],
+)
+
+_ALLOWED_EVIDENCE_TYPES = {
+    "provider_lookup",
+    "downstream_lookup",
+    "webhook_delivery",
+    "transaction_receipt",
+    "operator_note",
+    "external_reference",
+}
+_FORBIDDEN_KEY_PARTS = {
+    "authorization", "password", "passwd", "secret", "token", "api_key",
+    "access_key", "private_key", "credential",
+}
+
+
+def _reject_secret_fields(value: object) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            normalized = str(key).lower().replace("-", "_")
+            if any(part in normalized for part in _FORBIDDEN_KEY_PARTS):
+                raise HTTPException(422, "Evidence must not contain credentials or secrets.")
+            _reject_secret_fields(child)
+    elif isinstance(value, list):
+        for child in value:
+            _reject_secret_fields(child)
+
+
+async def _case_read(session: AsyncSession, case: ToolRecoveryCase) -> dict:
+    events = await session.scalars(
+        select(ToolRecoveryEvent)
+        .where(
+            ToolRecoveryEvent.organization_id == case.organization_id,
+            ToolRecoveryEvent.case_id == case.id,
+        )
+        .order_by(ToolRecoveryEvent.occurred_at, ToolRecoveryEvent.id)
+    )
+    return {
+        "id": case.id,
+        "organization_id": case.organization_id,
+        "tool_call_id": case.tool_call_id,
+        "status": case.status,
+        "opened_reason": case.opened_reason,
+        "opened_at": case.opened_at,
+        "resolved_outcome": case.resolved_outcome,
+        "resolution_action": case.resolution_action,
+        "resolution_reason": case.resolution_reason,
+        "resolved_by": case.resolved_by,
+        "resolved_at": case.resolved_at,
+        "version": case.version,
+        "events": list(events.all()),
+    }
+
+
+async def _authorized_case(
+    session: AsyncSession,
+    organization_id: UUID,
+    case_id: UUID,
+    actor: dict,
+) -> tuple[ToolRecoveryCase, AgentToolCall]:
+    case = await session.scalar(
+        select(ToolRecoveryCase).where(
+            ToolRecoveryCase.id == case_id,
+            ToolRecoveryCase.organization_id == organization_id,
+        )
+    )
+    if case is None:
+        raise HTTPException(404, "Recovery case not found.")
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == case.tool_call_id,
+            AgentToolCall.organization_id == organization_id,
+        )
+    )
+    if call is None:
+        raise HTTPException(404, "Tool call not found.")
+    require_scoped_permission(
+        actor, str(organization_id), "tool.recovery.manage", str(call.agent_id)
+    )
+    return case, call
+
+
+@router.get("/cases", response_model=list[ToolRecoveryCaseRead])
+async def list_recovery_cases(
+    organization_id: UUID,
+    status: str = "open",
+    session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
+) -> list[dict]:
+    await require_organization(session, organization_id)
+    require_scoped_permission(actor, str(organization_id), "tool.recovery.manage")
+    query = select(ToolRecoveryCase).where(
+        ToolRecoveryCase.organization_id == organization_id
+    )
+    if status != "all":
+        query = query.where(ToolRecoveryCase.status == status)
+    rows = await session.scalars(query.order_by(ToolRecoveryCase.opened_at.desc()).limit(200))
+    return [await _case_read(session, case) for case in rows.all()]
+
+
+@router.get("/cases/{case_id}", response_model=ToolRecoveryCaseRead)
+async def get_recovery_case(
+    organization_id: UUID,
+    case_id: UUID,
+    session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
+) -> dict:
+    await require_organization(session, organization_id)
+    case, _ = await _authorized_case(session, organization_id, case_id, actor)
+    return await _case_read(session, case)
+
+
+@router.post("/cases/{case_id}/evidence", response_model=ToolRecoveryCaseRead)
+async def add_recovery_evidence(
+    organization_id: UUID,
+    case_id: UUID,
+    data: ToolRecoveryEvidenceCreate,
+    session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
+) -> dict:
+    await require_organization(session, organization_id)
+    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case = await session.scalar(
+        select(ToolRecoveryCase).where(
+            ToolRecoveryCase.id == case_id,
+            ToolRecoveryCase.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if case is None or case.status != "open" or call.status != "unknown_outcome":
+        raise HTTPException(409, "Evidence can only be appended to an open unknown-outcome case.")
+    if data.evidence_type not in _ALLOWED_EVIDENCE_TYPES:
+        raise HTTPException(422, "Unsupported evidence type.")
+    details = data.details
+    _reject_secret_fields(details)
+    encoded = json.dumps(details, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    if len(encoded) > 16_000:
+        raise HTTPException(413, "Evidence details exceed the 16 KB limit.")
+    case.version += 1
+    session.add(ToolRecoveryEvent(
+        organization_id=organization_id,
+        case_id=case.id,
+        event_type="evidence_added",
+        actor_id=actor["sub"],
+        payload={
+            "evidence_type": data.evidence_type,
+            "source": data.source,
+            "reference": data.reference,
+            "observed_at": data.observed_at.isoformat() if data.observed_at else None,
+            "summary": data.summary,
+            "details": details,
+            "details_hash": hashlib.sha256(encoded).hexdigest(),
+        },
+    ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="tool_recovery.evidence_added",
+        aggregate_type="agent_run",
+        aggregate_id=call.run_id,
+        payload={
+            "recovery_case_id": str(case.id),
+            "tool_call_id": str(call.id),
+            "evidence_type": data.evidence_type,
+            "details_hash": hashlib.sha256(encoded).hexdigest(),
+        },
+    ))
+    await session.commit()
+    await session.refresh(case)
+    return await _case_read(session, case)
+
+
+@router.post("/cases/{case_id}/resolve", response_model=ToolRecoveryCaseRead)
+async def resolve_recovery_case(
+    organization_id: UUID,
+    case_id: UUID,
+    data: ToolRecoveryResolve,
+    session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
+) -> dict:
+    await require_organization(session, organization_id)
+    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case = await session.scalar(
+        select(ToolRecoveryCase).where(
+            ToolRecoveryCase.id == case_id,
+            ToolRecoveryCase.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if case is None or case.status != "open":
+        raise HTTPException(409, "Recovery case is not open.")
+    if case.version != data.expected_version:
+        raise HTTPException(409, "Recovery case changed. Refresh before deciding.")
+    if call.status != "unknown_outcome":
+        raise HTTPException(409, "Only unknown-outcome tool calls can be reconciled.")
+    evidence_exists = await session.scalar(
+        select(ToolRecoveryEvent.id).where(
+            ToolRecoveryEvent.case_id == case.id,
+            ToolRecoveryEvent.event_type == "evidence_added",
+        ).limit(1)
+    )
+    if evidence_exists is None:
+        raise HTTPException(409, "Add at least one external evidence record before resolution.")
+    now = datetime.now(UTC)
+    parent = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == call.run_id,
+            AgentRun.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if parent is None:
+        raise HTTPException(409, "Parent Agent run no longer exists.")
+
+    if data.outcome == "confirmed_succeeded":
+        if data.verified_result is None:
+            raise HTTPException(422, "A verified result payload is required for confirmed success.")
+        encoded = json.dumps(
+            data.verified_result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+        if len(encoded) > 64_000:
+            raise HTTPException(413, "Verified result exceeds the 64 KB tool output limit.")
+        call.result_json = data.verified_result
+        call.output_hash = hashlib.sha256(encoded).hexdigest()
+        call.status = "completed"
+        call.completed_at = now
+        call.error_code = None
+        call.error_message = None
+        case.status = "resolved"
+        case.resolution_action = "accept_verified_success"
+        case.resolved_at = now
+        if parent.cancel_requested_at is None:
+            parent.status = "awaiting_tool_result"
+    elif data.outcome == "confirmed_not_executed":
+        tool = await session.get(ToolDefinition, call.tool_code)
+        grant = await session.scalar(select(AgentToolGrant).where(
+            AgentToolGrant.organization_id == organization_id,
+            AgentToolGrant.agent_id == call.agent_id,
+            AgentToolGrant.tool_code == call.tool_code,
+            AgentToolGrant.enabled.is_(True),
+        ))
+        if tool is None or not tool.enabled or grant is None:
+            raise HTTPException(409, "Tool or Agent grant is no longer enabled; create a new reviewed call.")
+        if tool.version != call.tool_version or tool.side_effect_mode != call.side_effect_mode:
+            raise HTTPException(409, "Tool definition changed; create a new reviewed call.")
+        call.status = "awaiting_approval" if call.requires_approval else "queued"
+        call.started_at = None
+        call.completed_at = None
+        call.lease_owner = None
+        call.lease_expires_at = None
+        call.error_code = None
+        call.error_message = None
+        call.result_json = None
+        call.output_hash = None
+        call.approved_by = None
+        call.approved_at = None
+        call.approval_expires_at = None
+        call.approval_scope_hash = None
+        call.approval_reason = None
+        case.status = "resolved"
+        case.resolution_action = "requeue_confirmed_not_executed"
+        case.resolved_at = now
+        if parent.cancel_requested_at is None:
+            parent.status = "awaiting_tool_approval" if call.requires_approval else "awaiting_tool_result"
+    else:
+        if data.verified_result is not None:
+            raise HTTPException(422, "Do not attach a result payload to an inconclusive decision.")
+        case.status = "open"
+        case.resolution_action = "hold_for_more_evidence"
+
+    case.resolved_outcome = data.outcome
+    case.resolution_reason = data.reason
+    case.resolved_by = actor["sub"]
+    case.version += 1
+    session.add(ToolRecoveryEvent(
+        organization_id=organization_id,
+        case_id=case.id,
+        event_type="decision_recorded",
+        actor_id=actor["sub"],
+        payload={
+            "outcome": data.outcome,
+            "action": case.resolution_action,
+            "reason": data.reason,
+            "tool_call_id": str(call.id),
+            "input_hash": call.input_hash,
+            "output_hash": call.output_hash,
+            "version": case.version,
+        },
+        occurred_at=now,
+    ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="tool_recovery.decision_recorded",
+        aggregate_type="agent_run",
+        aggregate_id=call.run_id,
+        payload={
+            "recovery_case_id": str(case.id),
+            "tool_call_id": str(call.id),
+            "outcome": data.outcome,
+            "action": case.resolution_action,
+            "input_hash": call.input_hash,
+            "output_hash": call.output_hash,
+            "case_version": case.version,
+        },
+    ))
+    await session.commit()
+    await session.refresh(case)
+    return await _case_read(session, case)
