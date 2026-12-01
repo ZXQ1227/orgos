@@ -91,7 +91,7 @@ async def update_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="agent.capability_updated",
             aggregate_type="agent_instance",
@@ -134,7 +134,7 @@ async def verify_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="agent.capability_verified" if data.verified else "agent.capability_unverified",
             aggregate_type="agent_instance",
@@ -416,7 +416,7 @@ async def confirm_assignment(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="task.assignment_confirmed",
             aggregate_type="task",
