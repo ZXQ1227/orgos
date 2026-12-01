@@ -250,7 +250,9 @@ async def approve_tool_call(
     return call
 
 
-async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
+async def claim_tool_call(
+    session: AsyncSession, worker_id: str = "orgos:tool-worker"
+) -> AgentToolCall | None:
     call = await session.scalar(
         select(AgentToolCall)
         .where(AgentToolCall.status == "queued")
@@ -277,19 +279,30 @@ async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
         call.error_message = "Parent Agent run is no longer active."
         await session.commit()
         return None
+    now = datetime.now(UTC)
     call.status = "running"
-    call.started_at = datetime.now(UTC)
+    call.started_at = now
+    call.lease_owner = worker_id
+    call.lease_expires_at = now + timedelta(seconds=180)
     await session.commit()
     await session.refresh(call)
     return call
 
 
-async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCall:
+async def execute_tool_call(
+    session: AsyncSession, call_id: UUID, worker_id: str | None = None
+) -> AgentToolCall:
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
     if call is None or call.status != "running":
         raise RuntimeError("Tool call is not claimed.")
+    if worker_id is not None and (
+        call.lease_owner != worker_id
+        or call.lease_expires_at is None
+        or call.lease_expires_at <= datetime.now(UTC)
+    ):
+        raise RuntimeError("Worker does not own the active tool-call lease.")
     tool = await session.get(ToolDefinition, call.tool_code)
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
@@ -371,7 +384,9 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         httpx.HTTPError,
     ) as exc:
         call.status = "failed"
-        call.completed_at = datetime.now(UTC)
+        call.completed_at = now
+        call.lease_owner = None
+        call.lease_expires_at = None
         call.error_code = "tool_execution_failed"
         call.error_message = str(exc)[:2000]
     session.add(AgentRunEvent(
@@ -398,6 +413,8 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
             "output_hash": call.output_hash,
         },
     ))
+    call.lease_owner = None
+    call.lease_expires_at = None
     await session.commit()
     await session.refresh(call)
     return call
@@ -497,12 +514,13 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     """Fail stale running calls as unknown-outcome; never replay a possibly side-effecting tool."""
     from datetime import timedelta
 
-    cutoff = datetime.now(UTC) - timedelta(seconds=180)
+    now = datetime.now(UTC)
     rows = await session.scalars(
         select(AgentToolCall)
         .where(
             AgentToolCall.status == "running",
-            AgentToolCall.started_at < cutoff,
+            AgentToolCall.lease_expires_at.is_not(None),
+            AgentToolCall.lease_expires_at < now,
         )
         .with_for_update(skip_locked=True)
         .limit(50)
