@@ -1,5 +1,7 @@
-from fastapi import HTTPException
+# isort: off
 import pytest
+from fastapi import HTTPException
+# isort: on
 
 from orgos_sandbox.app import ExecuteRequest, execute
 
