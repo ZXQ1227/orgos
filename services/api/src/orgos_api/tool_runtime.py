@@ -401,7 +401,7 @@ async def execute_tool_call(
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
         actor = verify_worker_delegation(parent)
-    except WorkerDelegationError:
+    except WorkerDelegationError as exc:
         if (
             call.status != "running"
             or call.lease_owner != worker_id
