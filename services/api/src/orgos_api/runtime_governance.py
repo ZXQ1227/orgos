@@ -8,6 +8,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_identity
 from orgos_api.execution_service import ACTIVE_RUNS, add_event, enforce_runtime_policy, month_window
 from orgos_api.models import (
     AgentRun,
@@ -60,8 +61,8 @@ async def update_policy(
     await session.flush()
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="runtime_policy.updated",
         aggregate_type="organization",
         aggregate_id=organization_id,
@@ -154,20 +155,20 @@ async def cancel_run(
     now = datetime.now(UTC)
     if run.status == RunStatus.RUNNING.value:
         run.cancel_requested_at = now
-        run.cancel_requested_by = "human:local-dev"
+        run.cancel_requested_by = current_actor_identity()[1]
         run.cancel_reason = reason
         add_event(session, run, "run.cancel_requested", {"reason": reason})
     else:
         run.status = RunStatus.CANCELLED.value
         run.completed_at = now
         run.cancel_requested_at = now
-        run.cancel_requested_by = "human:local-dev"
+        run.cancel_requested_by = current_actor_identity()[1]
         run.cancel_reason = reason
         add_event(session, run, "run.cancelled", {"reason": reason})
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="execution_run.cancel_requested",
         aggregate_type="task",
         aggregate_id=run.task_id,
@@ -229,8 +230,8 @@ async def retry_run(
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="execution_run.manually_retried",
         aggregate_type="task",
         aggregate_id=task.id,
