@@ -43,6 +43,9 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
     assert permission_for_request(
         "PUT", "/api/v1/organizations/abc/runtime-policy"
     ) == "runtime.policy.manage"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/audit-events"
+    ) == "org.audit.read"
 
 
 def test_api_token_rejects_missing_or_wrong_audience(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,3 +120,21 @@ def test_tenant_scope_and_route_permission_are_enforced(
     finally:
         if previous is not None:
             app.dependency_overrides[authorize_api_request] = previous
+
+
+def test_agent_scope_is_deny_by_default_for_agent_resources() -> None:
+    from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
+
+    token = current_actor_context.set({
+        "sub": "user:alice",
+        "actor_type": "human",
+        "org_ids": [str(uuid4())],
+        "agent_ids": [str(uuid4())],
+        "permissions": ["org.read"],
+    })
+    try:
+        with pytest.raises(HTTPException) as denied:
+            require_current_agent_scope(str(uuid4()))
+        assert denied.value.status_code == 403
+    finally:
+        current_actor_context.reset(token)
