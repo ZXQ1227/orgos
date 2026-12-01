@@ -128,22 +128,34 @@ jobs:
             docker compose logs --tail=200 tool-worker sandbox
             exit 1
           }
-      - name: Kill real Tool Worker during an issued Sandbox invocation and verify recovery
+      - name: Crash real Tool Worker at Sandbox issuance and response commit boundaries
         run: |
-          set -o pipefail
-          docker compose stop worker
-          {
-            call_id=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --seed | python -c "import json,sys; print(json.load(sys.stdin)['call_id'])")
-            invocation_id=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --wait-issued "$call_id" | python -c "import json,sys; print(json.load(sys.stdin)['invocation_id'])")
-            docker compose exec -T sandbox python -c "import sqlite3,sys; db=sqlite3.connect('/var/lib/orgos-sandbox/replay.sqlite3'); assert db.execute('SELECT COUNT(*) FROM consumed_invocations WHERE invocation_id = ?', (sys.argv[1],)).fetchone()[0] == 1" "$invocation_id"
-            docker compose kill -s SIGKILL tool-worker
+          set -euo pipefail
+          docker compose stop worker tool-worker
+          run_crash_probe() {
+            local crash_point="$1"
+            local call_id
+            local recovery_json
+            local invocation_id
+            call_id=$(docker compose run --rm --no-deps tool-worker python -m orgos_api.worker_crash_e2e --seed | python -c "import json,sys; print(json.load(sys.stdin)['call_id'])")
+            set +e
+            timeout 30s docker compose run --rm --no-deps -e APP_ENV=test -e ORGOS_TEST_CRASH_POINT="$crash_point" tool-worker
+            local crash_status=$?
+            set -e
+            test "$crash_status" -eq 91
             sleep 6
             docker compose up -d tool-worker
-            docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --assert-recovered "$call_id"
-          } || {
-            docker compose logs --tail=300 tool-worker sandbox api
-            exit 1
+            recovery_json=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --assert-recovered "$call_id")
+            invocation_id=$(echo "$recovery_json" | python -c "import json,sys; print(json.load(sys.stdin)['invocation_id'])")
+            if [ "$crash_point" = "after_sandbox_response" ]; then
+              docker compose exec -T sandbox python -c "import sqlite3,sys; db=sqlite3.connect('/var/lib/orgos-sandbox/replay.sqlite3'); assert db.execute('SELECT COUNT(*) FROM consumed_invocations WHERE invocation_id = ?', (sys.argv[1],)).fetchone()[0] == 1" "$invocation_id"
+            fi
+            docker compose stop tool-worker
           }
+          run_crash_probe after_sandbox_invocation_issued
+          run_crash_probe after_sandbox_response
+          docker compose up -d tool-worker
+        
       - name: Restart Sandbox process without deleting replay state
         run: |
           docker compose restart sandbox
