@@ -32,24 +32,35 @@ def create_worker_delegation(
 ) -> tuple[dict[str, Any], str]:
     now = int(time.time())
     permissions = actor.get("permissions")
+    org_ids = actor.get("org_ids")
+    agent_ids = actor.get("agent_ids")
+    actor_type = actor.get("actor_type", "human")
     if (
         not isinstance(actor.get("sub"), str)
         or not actor["sub"].strip()
+        or actor_type not in {"human", "service"}
         or not isinstance(permissions, list)
         or not all(isinstance(item, str) and item for item in permissions)
+        or not isinstance(org_ids, list)
+        or ("*" not in org_ids and str(organization_id) not in org_ids)
+        or not isinstance(agent_ids, list)
+        or ("*" not in agent_ids and str(agent_id) not in agent_ids)
     ):
         raise WorkerDelegationError("The initiating principal cannot be delegated.")
     payload = {
         "iss": "orgos",
         "aud": "orgos-worker",
         "sub": actor["sub"],
-        "actor_type": actor.get("actor_type", "human"),
+        "actor_type": actor_type,
         "org_id": str(organization_id),
         "agent_id": str(agent_id),
         "run_id": str(run_id),
         "permissions": sorted(set(permissions)),
         "iat": now,
-        "exp": now + settings.worker_delegation_ttl_seconds,
+        "exp": min(
+            now + settings.worker_delegation_ttl_seconds,
+            actor.get("exp", now + settings.worker_delegation_ttl_seconds),
+        ),
         "jti": str(uuid4()),
     }
     signature = hmac.new(
@@ -115,3 +126,12 @@ def bind_run_worker_identity(run: Any) -> Iterator[dict[str, Any]]:
     actor = verify_worker_delegation(run)
     with bind_worker_identity(actor):
         yield actor
+
+
+def ensure_worker_delegation_active(actor: dict[str, Any]) -> None:
+    delegation = actor.get("delegation")
+    if delegation is None:
+        return
+    expires_at = delegation.get("expires_at") if isinstance(delegation, dict) else None
+    if not isinstance(expires_at, int) or expires_at <= int(time.time()):
+        raise WorkerDelegationError("Worker identity delegation has expired.")
