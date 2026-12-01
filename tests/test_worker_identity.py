@@ -1,7 +1,7 @@
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.config import settings
 from orgos_api.worker_identity import (
     WorkerDelegationError,
