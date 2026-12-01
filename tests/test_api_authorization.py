@@ -46,6 +46,12 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
     assert permission_for_request(
         "GET", "/api/v1/organizations/abc/audit-events"
     ) == "org.audit.read"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/execution-runs/run/tool-calls/call/audit-events"
+    ) == "tool.audit.read"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/goals/goal/plans"
+    ) == "planning.write"
 
 
 def test_api_token_rejects_missing_or_wrong_audience(monkeypatch: pytest.MonkeyPatch) -> None:
