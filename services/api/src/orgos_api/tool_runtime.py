@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context, current_actor_identity
 from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
+from orgos_api.identity_revocation import identifier_digest, lock_identity_subject
 from orgos_api.models import (
     AgentRun,
     AgentRunEvent,
@@ -24,7 +25,6 @@ from orgos_api.models import (
     SandboxInvocation,
     ToolDefinition,
 )
-from orgos_api.identity_revocation import identifier_digest, lock_identity_subject
 from orgos_api.sandbox_identity import (
     create_sandbox_envelope,
     verify_sandbox_response,
