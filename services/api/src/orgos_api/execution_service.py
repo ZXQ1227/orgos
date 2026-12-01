@@ -38,8 +38,8 @@ from orgos_api.worker_identity import (
     WorkerDelegationError,
     WorkerDelegationRevoked,
     bind_worker_identity,
+    assert_worker_identity_active,
     create_worker_delegation,
-    verify_worker_delegation,
 )
 
 ACTIVE_RUNS = [
@@ -447,7 +447,7 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         await _mark_run_cancelled(session, run.id)
         return None
     try:
-        verify_worker_delegation(run)
+        await assert_worker_identity_active(run, session)
     except WorkerDelegationRevoked:
         await _mark_run_cancelled(session, run.id)
         return None
@@ -635,7 +635,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         raise RuntimeError("Worker does not own execution lease")
     try:
-        actor = verify_worker_delegation(run)
+        actor = await assert_worker_identity_active(run, session)
         require_scoped_permission(
             actor, str(run.organization_id), "org.write", str(run.agent_id)
         )
@@ -666,7 +666,7 @@ async def _execute_run_with_delegated_identity(
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
         return await _mark_run_cancelled(session, run_id, worker_id)
     try:
-        actor = verify_worker_delegation(run)
+        actor = await assert_worker_identity_active(run, session)
         require_scoped_permission(
             actor, str(run.organization_id), "org.write", str(run.agent_id)
         )
@@ -753,7 +753,7 @@ async def _execute_run_with_delegated_identity(
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
         return await _mark_run_cancelled(session, run_id, worker_id)
     try:
-        actor = verify_worker_delegation(run)
+        actor = await assert_worker_identity_active(run, session)
         require_scoped_permission(
             actor, str(run.organization_id), "org.write", str(run.agent_id)
         )
