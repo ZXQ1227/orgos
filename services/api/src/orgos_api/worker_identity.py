@@ -7,8 +7,9 @@ from contextlib import contextmanager
 from typing import Any
 from uuid import UUID, uuid4
 
-from orgos_api.api_authorization import current_actor_context
 from fastapi import HTTPException
+
+from orgos_api.api_authorization import current_actor_context
 
 from orgos_api.config import settings
 from orgos_api.identity_revocation import assert_identity_active
@@ -73,6 +74,10 @@ def create_worker_delegation(
         ),
         "jti": str(uuid4()),
     }
+    if not isinstance(payload["source_jti"], str):
+        payload.pop("source_jti")
+    if not isinstance(payload["source_sid"], str):
+        payload.pop("source_sid")
     signature = hmac.new(
         _delegation_secret(), _canonical_payload(payload), hashlib.sha256
     ).hexdigest()
