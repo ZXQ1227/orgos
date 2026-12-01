@@ -12,6 +12,7 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_identity
 from orgos_api.dispatch_schemas import (
     CapabilityUpdate,
     CapabilityVerifyRequest,
@@ -46,7 +47,7 @@ async def create_capability(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="agent.capability_registered",
             aggregate_type="agent_instance",
             aggregate_id=agent_id,
@@ -91,7 +92,7 @@ async def update_capability(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="agent.capability_updated",
             aggregate_type="agent_instance",
             aggregate_id=capability.agent_id,
@@ -134,7 +135,7 @@ async def verify_capability(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="agent.capability_verified" if data.verified else "agent.capability_unverified",
             aggregate_type="agent_instance",
             aggregate_id=capability.agent_id,
@@ -398,13 +399,13 @@ async def confirm_assignment(
     proposal.status = "assigned"
     proposal.selected_agent_id = agent.id
     proposal.decision_reason = data.reason
-    proposal.decided_by = "human:local-dev"
+    proposal.decided_by = current_actor_identity()[1]
     proposal.decided_at = datetime.now(UTC)
     session.add(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="task.assignment_confirmed",
             aggregate_type="task",
             aggregate_id=task.id,
