@@ -406,6 +406,14 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
+    except httpx.TimeoutException as exc:
+        call.status = "unknown_outcome"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "tool_execution_timeout"
+        call.error_message = (
+            "Tool execution timed out. The external side-effect outcome cannot be confirmed; "
+            "automatic replay is disabled."
+        )
     except (
         ValueError,
         ArithmeticError,
