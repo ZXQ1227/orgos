@@ -56,6 +56,11 @@ def create_worker_delegation(
         or ("*" not in agent_ids and str(agent_id) not in agent_ids)
     ):
         raise WorkerDelegationError("The initiating principal cannot be delegated.")
+    effective_permissions = (
+        {"org.read", "org.write", "tool.invoke"}
+        if "*" in permissions or "org.admin" in permissions
+        else set(permissions).intersection({"org.read", "org.write", "tool.invoke"})
+    )
     payload = {
         "iss": "orgos",
         "aud": "orgos-worker",
@@ -66,7 +71,7 @@ def create_worker_delegation(
         "org_id": str(organization_id),
         "agent_id": str(agent_id),
         "run_id": str(run_id),
-        "permissions": sorted(set(permissions)),
+        "permissions": sorted(effective_permissions),
         "iat": now,
         "exp": min(
             now + settings.worker_delegation_ttl_seconds,
