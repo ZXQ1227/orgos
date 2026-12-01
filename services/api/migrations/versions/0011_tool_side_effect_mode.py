@@ -44,6 +44,8 @@ def upgrade() -> None:
             "WHERE tool_definitions.code = agent_tool_calls.tool_code)"
         )
     )
+    op.alter_column("tool_definitions", "side_effect_mode", server_default=None)
+    op.alter_column("agent_tool_calls", "side_effect_mode", server_default=None)
 
 
 def downgrade() -> None:
