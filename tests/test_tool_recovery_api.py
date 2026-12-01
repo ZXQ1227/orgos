@@ -303,7 +303,7 @@ def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> Non
                     ToolRecoveryEvent.event_type == "evidence_added",
                 )
             )
-            event.payload["summary"] = "tampered after insertion"
+            event.payload = {**event.payload, "summary": "tampered after insertion"}
             await session.commit()
 
     asyncio.run(tamper())
