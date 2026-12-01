@@ -111,6 +111,8 @@ services:
     volumes:
       - sandbox_socket:/run/orgos-sandbox
     depends_on:
+      api:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       sandbox:
