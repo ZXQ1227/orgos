@@ -8,7 +8,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_identity
+from orgos_api.api_authorization import current_actor_agent_ids, current_actor_identity, require_current_agent_scope
 from orgos_api.execution_service import ACTIVE_RUNS, add_event, enforce_runtime_policy, month_window
 from orgos_api.models import (
     AgentRun,
@@ -129,12 +129,19 @@ async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
 async def list_organization_runs(
     session: AsyncSession, organization_id: UUID, limit: int = 100
 ) -> list[AgentRun]:
-    rows = await session.scalars(
-        select(AgentRun)
-        .where(AgentRun.organization_id == organization_id)
-        .order_by(AgentRun.created_at.desc())
-        .limit(limit)
-    )
+    query = select(AgentRun).where(AgentRun.organization_id == organization_id)
+    allowed_agents = current_actor_agent_ids()
+    if allowed_agents is not None:
+        scoped_ids = []
+        for value in allowed_agents:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(AgentRun.agent_id.in_(scoped_ids))
+    rows = await session.scalars(query.order_by(AgentRun.created_at.desc()).limit(limit))
     return list(rows.all())
 
 
@@ -148,6 +155,7 @@ async def cancel_run(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status not in ACTIVE_RUNS:
         raise HTTPException(409, "Only active execution runs can be cancelled")
     if run.cancel_requested_at is not None:
@@ -189,6 +197,7 @@ async def retry_run(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status not in {RunStatus.FAILED.value, RunStatus.CANCELLED.value}:
         raise HTTPException(409, "Only failed or cancelled runs can be manually retried")
     await enforce_runtime_policy(session, organization_id)
@@ -252,6 +261,7 @@ async def list_run_events(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     rows = await session.scalars(
         select(AgentRunEvent)
         .where(AgentRunEvent.run_id == run_id, AgentRunEvent.organization_id == organization_id)
@@ -270,6 +280,7 @@ async def list_run_deliverables(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     rows = await session.scalars(
         select(AgentRunDeliverable)
         .where(
