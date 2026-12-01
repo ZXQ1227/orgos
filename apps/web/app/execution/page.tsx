@@ -1,3 +1,4 @@
+import { apiFetch } from "../../lib/api";
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -43,7 +44,7 @@ const labels: Record<string,string> = {
 const riskLabels: Record<string,string> = { low:"低风险", medium:"中风险", high:"高风险", critical:"关键风险" };
 const active = ["awaiting_approval","queued","running","retry_wait"];
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const res = await fetch(`/api/orgos/api/v1${path}`, {
+  const res = await apiFetch(`/api/orgos/api/v1${path}`, {
     ...init, headers:{"Content-Type":"application/json",...(init?.headers||{})}, cache:"no-store",
   });
   const body = await res.json().catch(()=>({}));
