@@ -35,7 +35,6 @@ def test_calculator_rejects_division_by_zero() -> None:
     with pytest.raises(ZeroDivisionError):
         _calculate("1 / 0")
 
-
 @pytest.mark.asyncio
 async def test_resume_parent_appends_provider_tool_result_once() -> None:
     call_id = uuid4()
@@ -89,7 +88,6 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
     }]
     session.commit.assert_awaited_once()
 
-
 @pytest.mark.asyncio
 async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
     call_id = uuid4()
@@ -125,7 +123,6 @@ async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
         for item in session.add.call_args_list
     )
     session.commit.assert_awaited_once()
-
 
 @pytest.mark.asyncio
 async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
@@ -176,7 +173,6 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
     assert result.output_hash is not None
     session.commit.assert_awaited_once()
 
-
 @pytest.mark.asyncio
 async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> None:
     call = SimpleNamespace(
@@ -220,7 +216,6 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
     assert result.error_code == "tool_execution_failed"
     assert "version changed" in result.error_message
     assert result.result_json is None
-
 
 @pytest.mark.asyncio
 async def test_execute_tool_call_rejects_expired_approval() -> None:
@@ -271,7 +266,6 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
     assert "current, recorded human approval" in result.error_message
 
 
-
 @pytest.mark.asyncio
 async def test_execute_tool_call_rejects_wrong_or_expired_worker_lease() -> None:
     call = SimpleNamespace(
@@ -289,7 +283,6 @@ async def test_execute_tool_call_rejects_wrong_or_expired_worker_lease() -> None
         await execute_tool_call(session, call.id, "worker-b")
 
     session.get.assert_not_awaited()
-
 
 @pytest.mark.asyncio
 async def test_execute_tool_call_rejects_expired_lease_even_for_owner() -> None:
