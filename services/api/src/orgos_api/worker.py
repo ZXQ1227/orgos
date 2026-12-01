@@ -8,7 +8,7 @@ from orgos_api.database import get_session_factory
 from orgos_api.execution_service import claim_next_run, execute_run
 from orgos_api.tool_runtime import (
     claim_tool_call,
-    execute_tool_call,
+    execute_tool_call_with_heartbeat,
     resume_parent_after_tool_call,
 )
 
@@ -24,10 +24,9 @@ async def run_worker() -> None:
             async with factory() as session:
                 tool_call = await claim_tool_call(session, worker_id)
             if tool_call is not None:
-                async with factory() as session:
-                    completed_tool_call = await execute_tool_call(
-                        session, tool_call.id, worker_id
-                    )
+                completed_tool_call = await execute_tool_call_with_heartbeat(
+                    factory, tool_call.id, worker_id, tool_call.lease_generation
+                )
                 if completed_tool_call.status in {"completed", "failed", "cancelled"}:
                     async with factory() as session:
                         await resume_parent_after_tool_call(session, completed_tool_call.id)
