@@ -927,6 +927,9 @@ async def test_expired_worker_lease_after_possible_side_effect_is_never_auto_rep
                 ToolRecoveryCase.tool_call_id == call.id,
             )
         )
+        invocation = await session.scalar(
+            select(SandboxInvocation).where(SandboxInvocation.tool_call_id == call.id)
+        )
         assert call.status == "unknown_outcome"
         assert call.lease_owner is None
         assert call.lease_expires_at is None
