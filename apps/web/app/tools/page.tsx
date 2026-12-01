@@ -158,7 +158,7 @@ export default function ToolConsole() {
             placeholder="粘贴由身份服务签发的短时 Bearer Token" />
           <small>令牌仅保存在当前页面内存中。需要 tool.approve；高风险调用还需要 tool.approve.high，并限定组织与 Agent 范围。</small>
         </div>
-        <div className="runtime-banner danger"><strong>安全边界提醒</strong><span>当前没有身份认证和租户权限隔离，只能在本地可信环境运行。Python 沙箱默认关闭，容器隔离不等于能抵御恶意代码的强安全边界。</span></div>
+        <div className="runtime-banner danger"><strong>安全边界提醒</strong><span>审批、Agent 工具授权和注册表写操作已要求短时签名身份令牌及组织/Agent 权限范围；其他 OrgOS API 尚未统一认证与租户隔离，仍只应在本地可信环境运行。Python 沙箱默认关闭，容器隔离不等于能抵御恶意代码的强安全边界。</span></div>
         <section className="panel-card">
           <div className="panel-heading"><div><h2>Agent 工具授权</h2><p>授权是组织级显式 Grant，不因 Agent 角色变化自动继承</p></div></div>
           <div className="tool-selectors">
