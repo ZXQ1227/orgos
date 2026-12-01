@@ -4,12 +4,11 @@ import hmac
 import json
 import time
 
-import pytest
 from fastapi import HTTPException
+import pytest
 
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
-
 
 def _segment(value: dict) -> str:
     raw = json.dumps(value, separators=(",", ":")).encode()
