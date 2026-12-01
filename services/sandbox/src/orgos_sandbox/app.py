@@ -136,6 +136,9 @@ async def prepare_socket() -> None:
     Path(SOCKET_PATH).parent.mkdir(parents=True, exist_ok=True)
     Path(SOCKET_PATH).unlink(missing_ok=True)
     Path("/var/lib/orgos-sandbox").mkdir(parents=True, exist_ok=True)
+    Path("/var/lib/orgos-sandbox").chmod(0o700)
+    if Path(SOCKET_PATH).exists():
+        Path(SOCKET_PATH).chmod(0o600)
 
 
 @app.on_event("shutdown")
