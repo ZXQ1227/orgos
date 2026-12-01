@@ -522,7 +522,7 @@ async def resume_parent_after_tool_call(
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
-    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled", "unknown_outcome"}:
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
         return False
     parent = await session.scalar(
         select(AgentRun).where(
