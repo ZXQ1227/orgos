@@ -74,6 +74,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
         run: docker compose config --quiet
+      - name: Generate ephemeral Sandbox signing keys
+        run: |
+          openssl genpkey -algorithm ED25519 -out /tmp/orgos-sandbox-private.pem
+          private_key=$(openssl pkey -in /tmp/orgos-sandbox-private.pem -outform DER | tail -c 32 | base64 -w0 | tr "+/" "-_" | tr -d "=")
+          public_key=$(openssl pkey -in /tmp/orgos-sandbox-private.pem -pubout -outform DER | tail -c 32 | base64 -w0 | tr "+/" "-_" | tr -d "=")
+          echo "SANDBOX_SIGNING_PRIVATE_KEY=$private_key" >> "$GITHUB_ENV"
+          echo "SANDBOX_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+          echo "SANDBOX_PYTHON_ENABLED=true" >> "$GITHUB_ENV"
       - name: Build and start local stack
         run: docker compose up -d --build postgres redis minio api worker sandbox-socket-init sandbox tool-worker
       - name: Wait for API readiness
@@ -111,6 +119,8 @@ jobs:
           curl --fail --silent --show-error "http://127.0.0.1:8000/api/v1/organizations/$org_id/tool-registry" \
             -H "Authorization: Bearer $token" \
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
+      - name: Execute signed Sandbox Worker E2E and adversarial probes
+        run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e
       - name: Stop local stack
         if: always()
         run: docker compose down -v
