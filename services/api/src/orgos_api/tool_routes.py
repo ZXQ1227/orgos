@@ -86,6 +86,7 @@ async def grant_agent_tool(
     ).with_for_update())
     if existing:
         existing.enabled = data.enabled
+        existing.revision += 1
         existing.reason = data.reason
         existing.granted_by = "human:local-dev"
         item = existing
