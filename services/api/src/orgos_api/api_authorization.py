@@ -6,7 +6,6 @@ from fastapi import HTTPException, Request
 
 from orgos_api.approval_auth import _parse_actor, require_scoped_permission
 
-
 current_actor_context: ContextVar[dict[str, Any] | None] = ContextVar(
     "orgos_current_actor", default=None
 )
