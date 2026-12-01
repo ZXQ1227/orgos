@@ -17,7 +17,6 @@ from orgos_api.runtime_routes import router as runtime_router
 from orgos_api.tool_routes import router as tool_router
 
 
-@asynccontextmanager
 def assert_safe_deployment_mode() -> None:
     if settings.app_env.lower() not in {"local", "test"}:
         raise RuntimeError(
@@ -27,6 +26,7 @@ def assert_safe_deployment_mode() -> None:
         )
 
 
+@asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     assert_safe_deployment_mode()
     yield
