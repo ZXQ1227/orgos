@@ -159,6 +159,7 @@ async def create_tool_call(
         idempotency_key=idempotency_key,
         input_json=input_data,
         input_hash=input_hash,
+        output_schema_snapshot=tool.output_schema,
         status=status,
         risk_level=tool.risk_level,
         requires_approval=tool.requires_approval,
@@ -410,6 +411,10 @@ async def execute_tool_call(
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
+        output_schema = call.output_schema_snapshot
+        if output_schema is None:
+            raise ValueError("Tool call has no immutable output-schema snapshot; recreate the call.")
+        Draft202012Validator(output_schema).check_schema()
         if call.tool_code == "calculator":
             expression = call.input_json.get("expression")
             if not isinstance(expression, str):
@@ -432,6 +437,7 @@ async def execute_tool_call(
             raise ValueError("No executor is registered for this tool.")
         if not isinstance(result, dict):
             raise ValueError("Tool executor must return a JSON object.")
+        Draft202012Validator(output_schema).validate(result)
         output = json.dumps(
             result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()
