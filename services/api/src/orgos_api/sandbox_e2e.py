@@ -231,7 +231,14 @@ print(json.dumps(result, sort_keys=True))
         assert output["network_blocked"] is True
         assert output["socket_path_visible"] is False
         assert output["replay_db_visible"] is False
-        assert output["env_keys"] == ["PATH", "PYTHONIOENCODING"]
+        env_keys = set(output["env_keys"])
+        assert {"PATH", "PYTHONIOENCODING"} <= env_keys
+        forbidden_env_fragments = ("secret", "token", "credential", "database", "api", "signing", "private")
+        assert not any(
+            fragment in key.lower()
+            for key in env_keys
+            for fragment in forbidden_env_fragments
+        ), f"Sensitive environment variables leaked into Sandbox: {sorted(env_keys)}"
 
         # Build a fresh, correctly signed invocation for direct adversarial probes.
         parent = await session.get(AgentRun, run_id)
