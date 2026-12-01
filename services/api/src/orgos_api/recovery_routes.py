@@ -352,12 +352,17 @@ async def resolve_recovery_case(
             Draft202012Validator(call.output_schema_snapshot).validate(data.verified_result)
         except (SchemaError, ValidationError) as exc:
             raise HTTPException(422, "Verified result does not satisfy the ToolCall output schema.") from exc
-        encoded = json.dumps(
-            data.verified_result,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode()
+        try:
+            encoded = json.dumps(
+                data.verified_result,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Verified result must be finite JSON data.") from exc
+        if len(encoded) > 64_000:
+            raise HTTPException(413, "Verified result exceeds the 64 KB tool output limit.")
         verified_result_hash = hashlib.sha256(encoded).hexdigest()
         evidence_binds_result = any(
             event.payload.get("episode") == case.episode
@@ -373,17 +378,6 @@ async def resolve_recovery_case(
                 409,
                 "Signed downstream evidence must bind the exact verified result or its hash.",
             )
-        try:
-            encoded = json.dumps(
-                data.verified_result,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                allow_nan=False,
-            ).encode()
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(422, "Verified result must be finite JSON data.") from exc
-        if len(encoded) > 64_000:
-            raise HTTPException(413, "Verified result exceeds the 64 KB tool output limit.")
         call.result_json = data.verified_result
         call.output_hash = hashlib.sha256(encoded).hexdigest()
         call.status = "completed"
