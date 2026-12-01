@@ -368,3 +368,23 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
     assert "tool.call_requeued" in event_types
     assert "tool.call_unknown_outcome" in event_types
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unknown_outcome_does_not_resume_parent_before_operator_reconciliation() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="unknown_outcome",
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    resumed = await resume_parent_after_tool_call(session, call.id)
+
+    assert resumed is False
+    session.scalar.assert_awaited_once()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
