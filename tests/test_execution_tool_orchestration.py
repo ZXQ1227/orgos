@@ -286,4 +286,4 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     audit_actions = [item["action"] for item in audit_response.json()]
     assert "tool_call.created" in audit_actions
     assert "tool_call.completed" in audit_actions
-        assert len(provider_requests) == 2
+    assert len(provider_requests) == 2
