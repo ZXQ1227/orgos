@@ -61,6 +61,7 @@ def create_sandbox_envelope(
         "iss": SANDBOX_ISSUER,
         "aud": SANDBOX_AUDIENCE,
         "sub": actor["sub"],
+        "principal_issuer": actor.get("iss", "orgos"),
         "actor_type": actor["actor_type"],
         "organization_id": str(call.organization_id),
         "agent_id": str(call.agent_id),
