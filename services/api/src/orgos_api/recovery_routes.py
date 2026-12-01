@@ -338,7 +338,12 @@ async def resolve_recovery_case(
         ))
         if tool is None or not tool.enabled or grant is None:
             raise HTTPException(409, "Tool or Agent grant is no longer enabled; create a new reviewed call.")
-        if tool.version != call.tool_version or tool.side_effect_mode != call.side_effect_mode:
+        if (
+            tool.version != call.tool_version
+            or tool.side_effect_mode != call.side_effect_mode
+            or tool.requires_approval != call.requires_approval
+            or tool.risk_level != call.risk_level
+        ):
             raise HTTPException(409, "Tool definition changed; create a new reviewed call.")
         call.status = "awaiting_approval" if call.requires_approval else "queued"
         call.started_at = None
