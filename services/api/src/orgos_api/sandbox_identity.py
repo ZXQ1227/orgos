@@ -4,7 +4,6 @@ import json
 import time
 from typing import Any
 from uuid import uuid4
-from builtins import min, max
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
