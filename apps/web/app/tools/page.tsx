@@ -277,6 +277,7 @@ export default function ToolConsole() {
                 <code>{event.event_hash}</code>
                 {event.payload.summary&&<p>{String(event.payload.summary)}</p>}
                 {event.payload.reason&&<p>{String(event.payload.reason)}</p>}
+                <pre>{JSON.stringify(event.payload,null,2)}</pre>
               </div>)}</div>
               <div className="recovery-evidence-form">
                 <h3>追加外部证据</h3>
