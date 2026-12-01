@@ -424,6 +424,7 @@ class AgentToolCall(Base):
         UniqueConstraint("organization_id", "idempotency_key"),
         Index("ix_agent_tool_calls_queue", "status", "created_at"),
         Index("ix_agent_tool_calls_run", "run_id", "created_at"),
+        Index("ix_agent_tool_calls_lease", "status", "lease_expires_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
