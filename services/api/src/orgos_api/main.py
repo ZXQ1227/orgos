@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
 from orgos_api.execution_routes import router as execution_router
@@ -17,7 +18,17 @@ from orgos_api.tool_routes import router as tool_router
 
 
 @asynccontextmanager
+def assert_safe_deployment_mode() -> None:
+    if settings.app_env.lower() not in {"local", "test"}:
+        raise RuntimeError(
+            "OrgOS deployment is restricted to APP_ENV=local or test until "
+            "authentication and tenant/resource authorization cover every API route "
+            "and background execution path."
+        )
+
+
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    assert_safe_deployment_mode()
     yield
     await close_database()
 
