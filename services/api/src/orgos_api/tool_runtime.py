@@ -724,7 +724,7 @@ async def resume_parent_after_tool_call(
     if (
         parent is None
         or parent.cancel_requested_at is not None
-        or parent.delegation_revoked_at is not None
+        or getattr(parent, "delegation_revoked_at", None) is not None
     ):
         return False
     linked = await session.scalar(
