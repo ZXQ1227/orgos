@@ -678,6 +678,12 @@ async def _execute_run_with_delegated_identity(
             "The initiating identity delegation is missing, invalid, or expired.", False,
         )
         return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal no longer has permission to execute this Agent Run.", False,
+        )
+        return await session.get(AgentRun, run_id)
     task = await session.get(Task, run.task_id)
     agent = await session.get(AgentInstance, run.agent_id)
     role = await session.get(Role, agent.role_id) if agent else None
