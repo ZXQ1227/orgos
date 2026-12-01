@@ -14,6 +14,11 @@ from orgos_api.models import (
 )
 
 
+def _timestamp_iso(value: datetime) -> str:
+    normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return normalized.isoformat()
+
+
 def _event_hash(
     event_id,
     organization_id,
@@ -31,7 +36,7 @@ def _event_hash(
         "event_type": event_type,
         "actor_id": actor_id,
         "payload": payload,
-        "occurred_at": occurred_at.isoformat(),
+        "occurred_at": _timestamp_iso(occurred_at),
         "previous_event_hash": previous_event_hash,
     }
     encoded = json.dumps(
@@ -60,8 +65,14 @@ async def append_tool_recovery_event(
     )
     event_id = uuid4()
     timestamp = occurred_at or datetime.now(UTC)
-    if previous is not None and timestamp <= previous.occurred_at:
-        timestamp = previous.occurred_at + timedelta(microseconds=1)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    if previous is not None:
+        previous_timestamp = previous.occurred_at
+        if previous_timestamp.tzinfo is None:
+            previous_timestamp = previous_timestamp.replace(tzinfo=UTC)
+        if timestamp <= previous_timestamp:
+            timestamp = previous_timestamp + timedelta(microseconds=1)
     previous_hash = previous.event_hash if previous else None
     digest = _event_hash(
         event_id, case.organization_id, case.id, event_type,
