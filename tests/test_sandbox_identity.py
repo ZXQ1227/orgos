@@ -1,11 +1,13 @@
+# isort: off
 import base64
 import time
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-import pytest
+# isort: on
 
 from orgos_api.config import settings
 from orgos_api.sandbox_identity import (
