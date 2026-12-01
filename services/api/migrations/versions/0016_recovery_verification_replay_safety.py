@@ -30,7 +30,6 @@ def upgrade() -> None:
         sa.Column("replay_policy_snapshot", sa.String(length=32), nullable=False, server_default="manual_only"),
     )
     connection = op.get_bind()
-    connection = op.get_bind()
     tool_definitions = sa.table(
         "tool_definitions",
         sa.column("code", sa.String()),
