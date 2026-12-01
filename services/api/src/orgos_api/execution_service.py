@@ -35,6 +35,7 @@ from orgos_api.tool_discovery import discover_agent_provider_tools
 from orgos_api.tool_runtime import create_tool_call
 from orgos_api.worker_identity import (
     WorkerDelegationError,
+    WorkerDelegationRevoked,
     bind_worker_identity,
     create_worker_delegation,
     verify_worker_delegation,
@@ -319,6 +320,62 @@ async def approve_run(
             payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
         )
     )
+    await session.commit()
+    await session.refresh(run)
+    return run
+
+
+async def revoke_run_delegation(
+    session: AsyncSession, organization_id: UUID, run_id: UUID, reason: str
+) -> AgentRun:
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == run_id,
+            AgentRun.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if run is None:
+        raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
+    if run.delegation_revoked_at is not None:
+        return run
+
+    now = datetime.now(UTC)
+    actor_type, actor_id = current_actor_identity()
+    run.delegation_revoked_at = now
+    run.delegation_revoked_by = actor_id
+    run.delegation_revocation_reason = reason
+    if run.status not in {
+        RunStatus.COMPLETED.value,
+        RunStatus.FAILED.value,
+        RunStatus.CANCELLED.value,
+        RunStatus.REJECTED.value,
+    }:
+        run.cancel_requested_at = run.cancel_requested_at or now
+        run.cancel_requested_by = actor_id
+        run.cancel_reason = reason
+        if run.status != RunStatus.RUNNING.value:
+            run.status = RunStatus.CANCELLED.value
+            run.completed_at = now
+            run.lease_owner = None
+            run.lease_expires_at = None
+        add_event(
+            session, run, "run.cancel_requested",
+            {"reason": "delegation_revoked", "actor_id": actor_id},
+        )
+    add_event(
+        session, run, "run.delegation_revoked",
+        {"actor_id": actor_id, "reason": reason},
+    )
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        action="execution_run.delegation_revoked",
+        aggregate_type="task",
+        aggregate_id=run.task_id,
+        payload={"run_id": str(run.id), "agent_id": str(run.agent_id), "reason": reason},
+    ))
     await session.commit()
     await session.refresh(run)
     return run
