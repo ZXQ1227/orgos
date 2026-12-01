@@ -10,7 +10,7 @@ from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
 from orgos_api.execution_routes import router as execution_router
-from orgos_api.health import router as health_router
+from orgos_api.health import router as health_router\nfrom orgos_api.identity_revocation_routes import router as identity_revocation_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.recovery_routes import router as recovery_router
 from orgos_api.routes import router as api_router
@@ -35,7 +35,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="OrgOS API", version="0.5.0", lifespan=lifespan)
-app.include_router(health_router)
+app.include_router(health_router)\napp.include_router(identity_revocation_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(api_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(planning_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
