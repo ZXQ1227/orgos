@@ -5,9 +5,9 @@ import json
 import time
 from uuid import uuid4
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-import pytest
 
 from orgos_api.api_authorization import permission_for_request
 from orgos_api.approval_auth import _parse_actor
@@ -175,7 +175,6 @@ def test_agent_path_is_limited_to_token_agent_scope(
 
 def test_every_business_api_route_declares_the_central_authorization_dependency() -> None:
     from fastapi.routing import APIRoute
-
     from orgos_api.api_authorization import authorize_api_request
 
     business_routes = [
