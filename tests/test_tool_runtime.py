@@ -366,7 +366,9 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
     assert side_effecting.error_code == "tool_worker_interrupted"
     assert side_effecting.lease_owner is None
     event_types = [
-        item.args[0].event_type for item in session.add.call_args_list
+        item.args[0].event_type
+        for item in session.add.call_args_list
+        if hasattr(item.args[0], "event_type")
     ]
     assert "tool.call_requeued" in event_types
     assert "tool.call_unknown_outcome" in event_types
