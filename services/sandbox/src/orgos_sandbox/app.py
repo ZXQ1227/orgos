@@ -1,7 +1,9 @@
 import asyncio
 import os
+import secrets
 import signal
 import tempfile
+from functools import partial
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +20,8 @@ EXECUTION_TIMEOUT_SECONDS = 5
 MEMORY_LIMIT_BYTES = 128 * 1024 * 1024
 CPU_SECONDS = 3
 PROCESS_LIMIT = 16
+_UID_LOCK = asyncio.Lock()
+_ACTIVE_UIDS: set[int] = set()
 
 app = FastAPI(title="OrgOS Isolated Tool Sandbox", docs_url=None, redoc_url=None)
 
@@ -33,7 +37,23 @@ class OutputLimitExceeded(Exception):
     pass
 
 
-def _limits() -> None:
+async def _allocate_execution_uid() -> int:
+    """Allocate a distinct unprivileged UID for every concurrent invocation."""
+    async with _UID_LOCK:
+        for _ in range(1000):
+            candidate = 100_000 + secrets.randbelow(1_000_000)
+            if candidate not in _ACTIVE_UIDS:
+                _ACTIVE_UIDS.add(candidate)
+                return candidate
+    raise HTTPException(503, "No isolated Sandbox execution identity is available.")
+
+
+async def _release_execution_uid(uid: int) -> None:
+    async with _UID_LOCK:
+        _ACTIVE_UIDS.discard(uid)
+
+
+def _limits(execution_uid: int) -> None:
     import resource
 
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
@@ -43,8 +63,8 @@ def _limits() -> None:
     resource.setrlimit(resource.RLIMIT_NPROC, (PROCESS_LIMIT, PROCESS_LIMIT))
     os.setsid()
     os.setgroups([])
-    os.setgid(65533)
-    os.setuid(65533)
+    os.setgid(execution_uid)
+    os.setuid(execution_uid)
 
 
 async def _read_limited(stream: asyncio.StreamReader, limit: int) -> bytes:
@@ -75,59 +95,65 @@ async def execute(request: ExecuteRequest) -> dict:
         identity = verify_and_consume_invocation(request.envelope, request.code)
     except SandboxIdentityError as exc:
         raise HTTPException(401, str(exc)) from exc
-    with tempfile.TemporaryDirectory(prefix="orgos-tool-", dir="/tmp") as workdir:
-        os.chown(workdir, 65533, 65533)
-        os.chmod(workdir, 0o700)
-        process = await asyncio.create_subprocess_exec(
-            "python",
-            "-I",
-            "-S",
-            "-c",
-            "import sys; exec(compile(sys.stdin.read(), '<agent-tool>', 'exec'))",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=workdir,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"},
-            preexec_fn=_limits,
-        )
-        stdout_task = asyncio.create_task(_read_limited(process.stdout, MAX_OUTPUT_BYTES))
-        stderr_task = asyncio.create_task(_read_limited(process.stderr, MAX_OUTPUT_BYTES))
-        wait_task = asyncio.create_task(process.wait())
-        try:
-            if process.stdin is None:
-                raise RuntimeError("Sandbox stdin is unavailable.")
-            process.stdin.write(request.code.encode())
-            await process.stdin.drain()
-            process.stdin.close()
-            stdout, stderr, exit_code = await asyncio.wait_for(
-                asyncio.gather(stdout_task, stderr_task, wait_task),
-                timeout=EXECUTION_TIMEOUT_SECONDS,
+
+    execution_uid = await _allocate_execution_uid()
+    try:
+        with tempfile.TemporaryDirectory(prefix="orgos-tool-", dir="/tmp") as workdir:
+            os.chown(workdir, execution_uid, execution_uid)
+            os.chmod(workdir, 0o700)
+            process = await asyncio.create_subprocess_exec(
+                "python",
+                "-I",
+                "-S",
+                "-c",
+                "import sys; exec(compile(sys.stdin.read(), '<agent-tool>', 'exec'))",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=workdir,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"},
+                preexec_fn=partial(_limits, execution_uid),
             )
-            return {
-                "invocation_id": identity["invocation_id"],
-                "input_hash": identity["input_hash"],
-                "result": {
-                    "exit_code": exit_code,
-                    "stdout": stdout.decode("utf-8", errors="replace"),
-                    "stderr": stderr.decode("utf-8", errors="replace"),
-                    "timed_out": False,
-                },
-            }
-        except TimeoutError as exc:
-            _kill_process_group(process.pid)
-            await process.wait()
-            raise HTTPException(408, "Sandbox execution timed out after 5 seconds.") from exc
-        except OutputLimitExceeded as exc:
-            _kill_process_group(process.pid)
-            await process.wait()
-            raise HTTPException(413, "Sandbox output exceeds 32 KB per stream.") from exc
-        finally:
-            for task in (stdout_task, stderr_task, wait_task):
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(stdout_task, stderr_task, wait_task, return_exceptions=True)
-            _kill_process_group(process.pid)
+            stdout_task = asyncio.create_task(_read_limited(process.stdout, MAX_OUTPUT_BYTES))
+            stderr_task = asyncio.create_task(_read_limited(process.stderr, MAX_OUTPUT_BYTES))
+            wait_task = asyncio.create_task(process.wait())
+            try:
+                if process.stdin is None:
+                    raise RuntimeError("Sandbox stdin is unavailable.")
+                process.stdin.write(request.code.encode())
+                await process.stdin.drain()
+                process.stdin.close()
+                stdout, stderr, exit_code = await asyncio.wait_for(
+                    asyncio.gather(stdout_task, stderr_task, wait_task),
+                    timeout=EXECUTION_TIMEOUT_SECONDS,
+                )
+                return {
+                    "invocation_id": identity["invocation_id"],
+                    "input_hash": identity["input_hash"],
+                    "result": {
+                        "exit_code": exit_code,
+                        "stdout": stdout.decode("utf-8", errors="replace"),
+                        "stderr": stderr.decode("utf-8", errors="replace"),
+                        "timed_out": False,
+                    },
+                }
+            except TimeoutError as exc:
+                _kill_process_group(process.pid)
+                await process.wait()
+                raise HTTPException(408, "Sandbox execution timed out after 5 seconds.") from exc
+            except OutputLimitExceeded as exc:
+                _kill_process_group(process.pid)
+                await process.wait()
+                raise HTTPException(413, "Sandbox output exceeds 32 KB per stream.") from exc
+            finally:
+                for task in (stdout_task, stderr_task, wait_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(stdout_task, stderr_task, wait_task, return_exceptions=True)
+                _kill_process_group(process.pid)
+                await process.wait()
+    finally:
+        await _release_execution_uid(execution_uid)
 
 
 @app.on_event("startup")
