@@ -126,6 +126,41 @@ async def ensure_tool_recovery_case(
         .with_for_update()
     )
     if case is not None:
+        if case.status == "resolved":
+            now = datetime.now(UTC)
+            case.status = "open"
+            case.episode += 1
+            case.version += 1
+            case.opened_reason = reason
+            case.opened_at = now
+            case.resolved_outcome = None
+            case.resolution_action = None
+            case.resolution_reason = None
+            case.resolved_by = None
+            case.resolved_at = None
+            payload = {
+                "tool_call_id": str(call.id),
+                "tool_code": call.tool_code,
+                "tool_version": call.tool_version,
+                "side_effect_mode": call.side_effect_mode,
+                "input_hash": call.input_hash,
+                "error_code": call.error_code,
+                "lease_generation": call.lease_generation,
+                "reason": reason,
+                "episode": case.episode,
+            }
+            await append_tool_recovery_event(
+                session, case, "case_reopened", "system:tool-runtime", payload, now
+            )
+            session.add(AuditEvent(
+                organization_id=call.organization_id,
+                actor_type="system",
+                actor_id="system:tool-runtime",
+                action="tool_recovery.reopened",
+                aggregate_type="agent_run",
+                aggregate_id=call.run_id,
+                payload={"recovery_case_id": str(case.id), **payload},
+            ))
         return case
     case = ToolRecoveryCase(
         organization_id=call.organization_id,
@@ -145,6 +180,7 @@ async def ensure_tool_recovery_case(
         "error_code": call.error_code,
         "lease_generation": call.lease_generation,
         "reason": reason,
+        "episode": case.episode,
     }
     await append_tool_recovery_event(
         session, case, "case_opened", "system:tool-runtime", payload
