@@ -13,7 +13,7 @@ def identifier_digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-async def assert_identity_active(actor: dict[str, Any], session: AsyncSession) -> None:
+async def assert_identity_active(\n    actor: dict[str, Any], session: AsyncSession, organization_id=None\n) -> None:
     """Reject revoked subjects, service principals, sessions, and token IDs.
 
     Missing jti/sid claims mean token/session-specific revocation is unavailable for
