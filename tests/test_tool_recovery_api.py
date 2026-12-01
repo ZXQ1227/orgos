@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -150,10 +149,6 @@ async def seed_unknown_call() -> tuple[str, str, str]:
         return str(org.id), str(agent.id), str(case.id)
 
 
-def seed(client: TestClient) -> tuple[str, str, str]:
-    return asyncio.run(seed_unknown_call())
-
-
 def add_evidence(client: TestClient, org_id: str, case_id: str) -> dict:
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
@@ -169,10 +164,11 @@ def add_evidence(client: TestClient, org_id: str, case_id: str) -> dict:
     return response.json()
 
 
-def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
+@pytest.mark.asyncio
+async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
     client: TestClient,
 ) -> None:
-    org_id, _, case_id = seed(client)
+    org_id, _, case_id = await seed_unknown_call()
     case = add_evidence(client, org_id, case_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
@@ -205,17 +201,18 @@ def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
             )
             return call.status, call.approved_by, call.approval_scope_hash, parent.status
 
-    status, approved_by, approval_hash, parent_status = asyncio.run(read_call())
+    status, approved_by, approval_hash, parent_status = await read_call()
     assert status == "awaiting_approval"
     assert approved_by is None
     assert approval_hash is None
     assert parent_status == "awaiting_tool_approval"
 
 
-def test_confirmed_success_requires_verified_result_and_records_output_hash(
+@pytest.mark.asyncio
+async def test_confirmed_success_requires_verified_result_and_records_output_hash(
     client: TestClient,
 ) -> None:
-    org_id, _, case_id = seed(client)
+    org_id, _, case_id = await seed_unknown_call()
     case = add_evidence(client, org_id, case_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
@@ -231,10 +228,11 @@ def test_confirmed_success_requires_verified_result_and_records_output_hash(
     assert response.json()["chain_valid"] is True
 
 
-def test_inconclusive_decision_keeps_case_open_for_more_evidence(
+@pytest.mark.asyncio
+async def test_inconclusive_decision_keeps_case_open_for_more_evidence(
     client: TestClient,
 ) -> None:
-    org_id, _, case_id = seed(client)
+    org_id, _, case_id = await seed_unknown_call()
     case = add_evidence(client, org_id, case_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
@@ -251,10 +249,11 @@ def test_inconclusive_decision_keeps_case_open_for_more_evidence(
     assert body["chain_valid"] is True
 
 
-def test_resolution_requires_evidence_and_rejects_stale_case_version(
+@pytest.mark.asyncio
+async def test_resolution_requires_evidence_and_rejects_stale_case_version(
     client: TestClient,
 ) -> None:
-    org_id, _, case_id = seed(client)
+    org_id, _, case_id = await seed_unknown_call()
     missing = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
@@ -276,8 +275,9 @@ def test_resolution_requires_evidence_and_rejects_stale_case_version(
     assert stale.status_code == 409
 
 
-def test_evidence_rejects_secret_fields(client: TestClient) -> None:
-    org_id, _, case_id = seed(client)
+@pytest.mark.asyncio
+async def test_evidence_rejects_secret_fields(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
         json={
@@ -290,8 +290,9 @@ def test_evidence_rejects_secret_fields(client: TestClient) -> None:
     assert response.status_code == 422
 
 
-def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> None:
-    org_id, _, case_id = seed(client)
+@pytest.mark.asyncio
+async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
     add_evidence(client, org_id, case_id)
 
     async def tamper() -> None:
@@ -306,7 +307,7 @@ def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> Non
             event.payload = {**event.payload, "summary": "tampered after insertion"}
             await session.commit()
 
-    asyncio.run(tamper())
+    await tamper()
     response = client.get(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}"
     )
