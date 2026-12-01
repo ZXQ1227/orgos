@@ -27,7 +27,10 @@ def upgrade() -> None:
     )
     op.add_column(
         "agent_tool_calls",
-        sa.Column("replay_policy_snapshot", sa.String(length=32), nullable=False, server_default="manual_only"),
+        sa.Column(
+            "replay_policy_snapshot", sa.String(length=32),
+            nullable=False, server_default="manual_only",
+        ),
     )
     connection = op.get_bind()
     tool_definitions = sa.table(
