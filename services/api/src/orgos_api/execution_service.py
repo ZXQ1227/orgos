@@ -522,7 +522,10 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
                 "Agent exceeded the 12 provider-turn limit for this execution attempt.",
             )
         add_event(session, run, "provider.started", {
-            "provider": agent.provider, "model": agent.model, "attempt": run.attempt_count, "turn": turn_count + 1,
+            "provider": agent.provider,
+            "model": agent.model,
+            "attempt": run.attempt_count,
+            "turn": turn_count + 1,
         })
         await session.commit()
         provider_result = await provider.generate_turn(agent_data, messages, tools)
