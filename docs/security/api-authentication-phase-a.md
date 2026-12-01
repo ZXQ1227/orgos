@@ -36,7 +36,7 @@ Authorization is deny-by-default at the API router boundary:
 
 Baseline permissions:
 - `org.list`, `org.create`
-- `org.read`, `org.write`, `org.audit.read`
+- `org.read`, `org.write`, `org.audit.read`, `tool.audit.read`
 - `task.transition`
 - `planning.write`, `planning.approve`, `planning.apply`
 - `dispatch.recommend`, `dispatch.approve`
