@@ -466,3 +466,51 @@ class AgentToolCall(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class ToolRecoveryCase(TimestampMixin, Base):
+    __tablename__ = "tool_recovery_cases"
+    __table_args__ = (
+        UniqueConstraint("tool_call_id"),
+        Index("ix_tool_recovery_cases_org_status", "organization_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tool_call_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_tool_calls.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
+    opened_reason: Mapped[str] = mapped_column(String(100), nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    resolved_outcome: Mapped[str | None] = mapped_column(String(32))
+    resolution_action: Mapped[str | None] = mapped_column(String(32))
+    resolution_reason: Mapped[str | None] = mapped_column(Text)
+    resolved_by: Mapped[str | None] = mapped_column(String(160))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+
+class ToolRecoveryEvent(Base):
+    __tablename__ = "tool_recovery_events"
+    __table_args__ = (
+        Index("ix_tool_recovery_events_case_time", "case_id", "occurred_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tool_recovery_cases.id", ondelete="CASCADE"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
