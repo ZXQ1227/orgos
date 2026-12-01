@@ -45,7 +45,9 @@ async def run_tool_worker() -> None:
                         AgentRun.status.in_({
                             "running", "awaiting_tool_approval", "awaiting_tool_result", "queued"
                         }),
-                        AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled", "unknown_outcome"}),
+                        AgentToolCall.status.in_({
+                            "completed", "failed", "rejected", "cancelled", "unknown_outcome"
+                        }),
                         linked_call,
                         ~delivered_result,
                     ).order_by(AgentToolCall.created_at).limit(50)
