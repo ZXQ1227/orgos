@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_identity
 from orgos_api.models import (
     Approval,
     AuditEvent,
@@ -167,7 +168,7 @@ async def revise_plan_proposal(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="plan.revised",
             aggregate_type="plan_proposal",
             aggregate_id=proposal.id,
@@ -209,7 +210,7 @@ async def decide_plan(
             proposal_id=proposal.id,
             decision=decision,
             action_hash=proposal.content_hash,
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             comment=comment,
         )
     )
@@ -218,7 +219,7 @@ async def decide_plan(
         AuditEvent(
             organization_id=organization_id,
             actor_type="human",
-            actor_id="human:local-dev",
+            actor_id=current_actor_identity()[1],
             action="plan.approved" if decision == "approve" else "plan.rejected",
             aggregate_type="plan_proposal",
             aggregate_id=proposal.id,
