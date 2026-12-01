@@ -119,6 +119,8 @@ class ToolRecoveryEventRead(BaseModel):
     actor_id: str
     payload: dict[str, Any]
     occurred_at: datetime
+    previous_event_hash: str | None
+    event_hash: str
 
 
 class ToolRecoveryCaseRead(BaseModel):
@@ -135,4 +137,5 @@ class ToolRecoveryCaseRead(BaseModel):
     resolved_by: str | None
     resolved_at: datetime | None
     version: int
+    chain_valid: bool = True
     events: list[ToolRecoveryEventRead] = Field(default_factory=list)
