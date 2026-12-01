@@ -392,8 +392,12 @@ async def resolve_recovery_case(
         if parent.cancel_requested_at is None:
             parent.status = "awaiting_tool_result"
     elif data.outcome == "confirmed_not_executed":
-        if parent.cancel_requested_at is not None:
-            raise HTTPException(409, "Parent Agent run is cancelled; the tool call cannot be requeued.")
+        if parent.cancel_requested_at is not None or parent.delegation_revoked_at is not None:
+            raise HTTPException(
+                409,
+                "Parent Agent run is cancelled or its delegation was revoked; "
+                "the tool call cannot be requeued.",
+            )
         tool = await session.get(ToolDefinition, call.tool_code)
         grant = await session.scalar(select(AgentToolGrant).where(
             AgentToolGrant.organization_id == organization_id,

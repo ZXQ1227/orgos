@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from orgos_api.config import settings
 from orgos_api.tool_runtime import (
     _calculate,
     _json_hash,
@@ -12,6 +13,40 @@ from orgos_api.tool_runtime import (
     renew_tool_call_lease,
     resume_parent_after_tool_call,
 )
+from orgos_api.worker_identity import create_worker_delegation
+
+
+@pytest.fixture(autouse=True)
+def worker_delegation_signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        settings, "api_access_token_secret",
+        "tool-runtime-test-delegation-secret-at-least-32-bytes",
+    )
+
+
+def _delegated_parent(call: SimpleNamespace) -> SimpleNamespace:
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:tool-runtime-test",
+            "actor_type": "human",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["tool.invoke"],
+        },
+        call.run_id,
+        call.organization_id,
+        call.agent_id,
+    )
+    return SimpleNamespace(
+        id=call.run_id,
+        organization_id=call.organization_id,
+        agent_id=call.agent_id,
+        status="awaiting_tool_result",
+        cancel_requested_at=None,
+        delegation_payload=payload,
+        delegation_signature=signature,
+        delegation_revoked_at=None,
+    )
 
 
 def test_calculator_supports_bounded_arithmetic() -> None:
@@ -153,7 +188,7 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
@@ -196,7 +231,7 @@ async def test_execute_tool_call_rejects_output_outside_call_schema_snapshot() -
         approval_expires_at=None, result_json=None, output_hash=None,
         completed_at=None, error_code=None, error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True, version="1.0.0", side_effect_mode="pure",
         requires_approval=False,
@@ -241,7 +276,7 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True,
         version="2.0.0",
@@ -286,7 +321,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",

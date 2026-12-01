@@ -36,7 +36,9 @@ def permission_for_request(method: str, path: str) -> str:
     if "/execution-runs/" in normalized and normalized.endswith("/approval"):
         return "execution.approve"
     if "/execution-runs/" in normalized and (
-        normalized.endswith("/cancel") or normalized.endswith("/retry")
+        normalized.endswith("/cancel")
+        or normalized.endswith("/retry")
+        or normalized.endswith("/delegation/revoke")
     ):
         return "execution.manage"
     if normalized.endswith("/runtime-policy") and verb in {"PUT", "PATCH"}:

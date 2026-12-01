@@ -17,7 +17,7 @@ When an authenticated principal creates an executable run, the API persists a si
 - run ID, issue time, expiry, and unique delegation ID (`jti`)
 - HMAC-SHA256 signature using `API_ACCESS_TOKEN_SECRET`, with `APPROVAL_TOKEN_SECRET` retained as a compatibility fallback
 
-The payload is immutable for the lifetime of the run. The signature is checked against the run's actual ID, organization ID, and Agent ID before the execution worker claims a run, before execution begins, before the Tool Worker claims a Tool Call, and again immediately before Tool execution.
+The payload is immutable for the lifetime of the run. The signature is checked against the run's actual ID, organization ID, and Agent ID before the execution worker claims a run, before execution begins, before the Tool Worker claims a Tool Call, and again immediately before Tool execution. A separate persisted revocation state can invalidate the delegation without modifying its signed payload.
 
 The default delegation lifetime is 3600 seconds and is configurable through `WORKER_DELEGATION_TTL_SECONDS`. Delegations are not refreshed or silently extended. Expired, missing, malformed, tampered, or out-of-scope delegations fail closed.
 
@@ -27,9 +27,19 @@ Delegation narrows organization and Agent scope to the run even when the initiat
 
 The worker binds the verified principal to the request actor context while executing the run or Tool Call. Tool execution audit records therefore identify the delegated human/service principal rather than a generic Tool Worker label.
 
-## Cancellation and recovery
+## Cancellation and revocation
 
-A cancelled run cannot be claimed or invoke new Tools. Tool execution checks the parent run state and current Tool Grant again before performing work. Recovery workers do not receive a new identity or replay permission; replay remains governed by the existing recovery controls and the parent run's delegation.
+An authorized principal with `execution.manage` can revoke a run delegation through:
+
+`POST /api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/delegation/revoke`
+
+The request carries a required reason. Revocation is persisted separately from the signed envelope, attributed to the acting principal, and recorded in the Agent Run event stream and audit log. Repeating the operation is idempotent.
+
+For queued, retry-waiting, and approval-waiting runs, revocation transitions the run to `cancelled` immediately. For a running Agent provider turn, revocation sets the cancellation request and the worker discards the provider response when it returns; it cannot retract a request already accepted by the external provider. Tool execution locks the parent run row across its authorization check and side-effect operation. This serializes revocation against the Tool side-effect boundary: if the Tool acquired the lock first, the operation may finish before revocation commits; if revocation commits first, the Tool is denied.
+
+Tool claim and execution re-check the parent delegation. Parent resumption and confirmed-not-executed recovery replay are blocked after revocation. A completed Tool's external side effect cannot be undone by revocation.
+
+This is per-run delegation revocation, not global user/session revocation. The current self-contained API bearer-token verifier still has no live identity-provider introspection or subject-wide revocation list.
 
 ## Legacy records
 
@@ -39,4 +49,9 @@ The new delegation columns are nullable to permit a safe schema migration. Exist
 
 This is a signed, database-persisted, run-scoped delegation for the current trusted API/worker deployment. It is not a general-purpose OAuth token exchange, does not provide live identity-provider revocation/introspection, and does not make the current Sandbox a hostile multi-tenant isolation boundary.
 
-Phase A.2 must add explicit execution-time authorization/revocation policy, delegated identity handling for all recovery operator/replay paths, and end-to-end negative tests for cancellation races, expired delegation during long-running work, and cross-tenant/resource attempts. Production deployment remains blocked by the existing non-local deployment guard.
+Phase A.2 now enforces per-run revocation at Agent and Tool execution boundaries and blocks the current recovery replay path after revocation. Global subject/session revocation, provider-request interruption, and Sandbox identity isolation remain open. Production deployment remains blocked by the existing non-local deployment guard.
+
+
+## Phase A.2 boundary
+
+Phase A.2 enforces per-run revocation and execution-time checks for the Agent Worker, Tool Worker, and the current recovery replay path. It does not stop an already accepted external provider request, undo a completed side effect, or implement global identity-provider revocation. Sandbox isolation remains experimental and production deployment remains blocked.

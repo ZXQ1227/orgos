@@ -15,6 +15,10 @@ class WorkerDelegationError(ValueError):
     """Raised when a persisted worker delegation is missing, invalid, or expired."""
 
 
+class WorkerDelegationRevoked(WorkerDelegationError):
+    """Raised when an operator or authorized principal revoked a run delegation."""
+
+
 def _delegation_secret() -> bytes:
     secret = settings.api_access_token_secret or settings.approval_token_secret
     if not secret or len(secret) < 32:
@@ -71,6 +75,8 @@ def create_worker_delegation(
 
 
 def verify_worker_delegation(run: Any) -> dict[str, Any]:
+    if getattr(run, "delegation_revoked_at", None) is not None:
+        raise WorkerDelegationRevoked("Worker identity delegation has been revoked.")
     payload = getattr(run, "delegation_payload", None)
     signature = getattr(run, "delegation_signature", None)
     if not isinstance(payload, dict) or not isinstance(signature, str):

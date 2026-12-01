@@ -40,6 +40,10 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "POST", "/api/v1/organizations/abc/execution-runs/run/approval"
     ) == "execution.approve"
     assert permission_for_request(
+        "POST",
+        "/api/v1/organizations/abc/tasks/task/execution-runs/run/delegation/revoke",
+    ) == "execution.manage"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/resolve"
     ) == "tool.recovery.manage"
     assert permission_for_request(
@@ -123,6 +127,19 @@ def test_tenant_scope_and_route_permission_are_enforced(
                 f"/api/v1/organizations/{organization_id}/tasks",
                 headers={"Authorization": f"Bearer {missing_permission}"},
                 json={"title": "not allowed", "description": "test"},
+            )
+            assert response.status_code == 403
+
+            missing_execution_manage = _token(secret, {
+                "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+                "exp": int(time.time()) + 300, "org_ids": [organization_id],
+                "agent_ids": ["*"], "permissions": ["execution.approve"],
+            })
+            response = client.post(
+                f"/api/v1/organizations/{organization_id}/tasks/{uuid4()}/"
+                f"execution-runs/{uuid4()}/delegation/revoke",
+                headers={"Authorization": f"Bearer {missing_execution_manage}"},
+                json={"reason": "Not authorized to revoke"},
             )
             assert response.status_code == 403
     finally:

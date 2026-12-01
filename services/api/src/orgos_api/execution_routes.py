@@ -9,11 +9,17 @@ from orgos_api.dependencies import get_session
 from orgos_api.execution_schemas import (
     DeliverableRead,
     ExecutionApprovalRequest,
+    ExecutionCancelRequest,
     ExecutionEventRead,
     ExecutionRunCreate,
     ExecutionRunRead,
 )
-from orgos_api.execution_service import approve_run, create_run, list_runs
+from orgos_api.execution_service import (
+    approve_run,
+    create_run,
+    list_runs,
+    revoke_run_delegation,
+)
 from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 from orgos_api.services import require_organization
 
@@ -49,6 +55,28 @@ async def post_approval(
     if exists is None:
         raise HTTPException(404, "Execution run not found")
     return await approve_run(session, organization_id, run_id, data.approved, data.reason)
+
+
+@router.post(
+    "/{task_id}/execution-runs/{run_id}/delegation/revoke",
+    response_model=ExecutionRunRead,
+)
+async def post_delegation_revocation(
+    organization_id: UUID,
+    task_id: UUID,
+    run_id: UUID,
+    data: ExecutionCancelRequest,
+    session: AsyncSession = Depends(get_session),
+) -> AgentRun:
+    await require_organization(session, organization_id)
+    exists = await session.scalar(select(AgentRun).where(
+        AgentRun.id == run_id,
+        AgentRun.task_id == task_id,
+        AgentRun.organization_id == organization_id,
+    ))
+    if exists is None:
+        raise HTTPException(404, "Execution run not found")
+    return await revoke_run_delegation(session, organization_id, run_id, data.reason)
 
 
 @router.get("/{task_id}/execution-runs/{run_id}/events", response_model=list[ExecutionEventRead])
