@@ -389,6 +389,7 @@ class ToolDefinition(Base):
     risk_level: Mapped[str] = mapped_column(String(24), nullable=False)
     requires_approval: Mapped[bool] = mapped_column(default=False, nullable=False)
     execution_mode: Mapped[str] = mapped_column(String(40), nullable=False)
+    side_effect_mode: Mapped[str] = mapped_column(String(24), default="non_idempotent", nullable=False)
     input_schema: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
@@ -439,6 +440,7 @@ class AgentToolCall(Base):
         String(100), ForeignKey("tool_definitions.code", ondelete="RESTRICT"), nullable=False
     )
     tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    side_effect_mode: Mapped[str] = mapped_column(String(24), default="non_idempotent", nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     input_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
