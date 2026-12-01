@@ -120,7 +120,9 @@ def upgrade() -> None:
     for row in legacy_openings:
         payload = dict(row["payload"] or {})
         payload.setdefault("idempotency_key", row["idempotency_key"])
-        payload.setdefault("episode", row["episode"])
+        payload.setdefault(
+            "episode", 1 if row["event_type"] == "case_opened" else row["episode"]
+        )
         connection.execute(
             recovery_events.update().where(recovery_events.c.id == row["id"]).values(
                 payload=payload
