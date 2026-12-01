@@ -442,7 +442,7 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
-    except httpx.TimeoutException as exc:
+    except httpx.TimeoutException:
         call.status = "unknown_outcome"
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_timeout"
