@@ -26,6 +26,7 @@ from orgos_api.models import (
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.worker_identity import (
     WorkerDelegationError,
+    WorkerDelegationRevoked,
     bind_worker_identity,
     ensure_worker_delegation_active,
     verify_worker_delegation,
@@ -119,8 +120,12 @@ async def create_tool_call(
         raise HTTPException(401, "A verified principal is required to invoke a Tool.")
     ensure_worker_delegation_active(actor)
     require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
-    if run.status != "running" or run.cancel_requested_at is not None:
-        raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
+    if (
+        run.status != "running"
+        or run.cancel_requested_at is not None
+        or run.delegation_revoked_at is not None
+    ):
+        raise HTTPException(409, "Tools can only be invoked by an active, authorized Agent run.")
     try:
         encoded = json.dumps(
             input_data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -321,13 +326,20 @@ async def claim_tool_call(
         select(AgentRun).where(
             AgentRun.id == call.run_id,
             AgentRun.organization_id == call.organization_id,
-        )
+        ).with_for_update()
     )
     try:
         if run is not None:
             verify_worker_delegation(run)
         else:
             raise WorkerDelegationError("Parent execution run is missing.")
+    except WorkerDelegationRevoked:
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+        await session.commit()
+        return None
     except WorkerDelegationError:
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
@@ -339,6 +351,7 @@ async def claim_tool_call(
         run is None
         or run.status not in {"running", "awaiting_tool_result"}
         or run.cancel_requested_at is not None
+        or run.delegation_revoked_at is not None
     ):
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
@@ -407,11 +420,27 @@ async def execute_tool_call(
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
-    ))
+    ).with_for_update())
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
         actor = verify_worker_delegation(parent)
+    except WorkerDelegationRevoked as exc:
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or (lease_generation is not None and call.lease_generation != lease_generation)
+        ):
+            raise RuntimeError(
+                "Worker does not own the active tool-call lease."
+            ) from exc
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+        await session.commit()
+        await session.refresh(call)
+        return call
     except WorkerDelegationError as exc:
         if (
             call.status != "running"
@@ -463,7 +492,7 @@ async def _execute_tool_call(
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
-    ))
+    ).with_for_update())
     grant = await session.scalar(select(AgentToolGrant).where(
         AgentToolGrant.organization_id == call.organization_id,
         AgentToolGrant.agent_id == call.agent_id,
@@ -471,9 +500,11 @@ async def _execute_tool_call(
         AgentToolGrant.enabled.is_(True),
     ))
     try:
+        if parent is None:
+            raise WorkerDelegationError("Parent execution run is missing.")
+        verify_worker_delegation(parent)
         if (
-            parent is None
-            or parent.status not in {"running", "awaiting_tool_result"}
+            parent.status not in {"running", "awaiting_tool_result"}
             or parent.cancel_requested_at is not None
         ):
             raise ValueError("Parent Agent run is no longer active.")
@@ -538,6 +569,16 @@ async def _execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
+    except WorkerDelegationRevoked:
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+    except WorkerDelegationError:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is invalid or expired."
     except (
         httpx.TimeoutException,
         httpx.ReadError,
@@ -650,7 +691,11 @@ async def resume_parent_after_tool_call(
             AgentRun.organization_id == call.organization_id,
         ).with_for_update()
     )
-    if parent is None or parent.cancel_requested_at is not None:
+    if (
+        parent is None
+        or parent.cancel_requested_at is not None
+        or parent.delegation_revoked_at is not None
+    ):
         return False
     linked = await session.scalar(
         select(AgentRunEvent).where(
