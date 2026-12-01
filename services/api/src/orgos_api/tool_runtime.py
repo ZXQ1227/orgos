@@ -281,19 +281,48 @@ async def claim_tool_call(
         return None
     now = datetime.now(UTC)
     call.status = "running"
-    call.started_at = now
+    call.started_at = call.started_at or now
     call.lease_owner = worker_id
-    call.lease_expires_at = now + timedelta(seconds=180)
+    call.lease_generation += 1
+    call.lease_heartbeat_at = now
+    call.lease_expires_at = now + timedelta(seconds=settings.tool_lease_seconds)
     await session.commit()
     await session.refresh(call)
     return call
 
 
+async def renew_tool_call_lease(
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str,
+    lease_generation: int,
+) -> bool:
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call_id,
+            AgentToolCall.status == "running",
+            AgentToolCall.lease_owner == worker_id,
+            AgentToolCall.lease_generation == lease_generation,
+            AgentToolCall.lease_expires_at > datetime.now(UTC),
+        ).with_for_update()
+    )
+    if call is None:
+        return False
+    now = datetime.now(UTC)
+    call.lease_heartbeat_at = now
+    call.lease_expires_at = now + timedelta(seconds=settings.tool_lease_seconds)
+    await session.commit()
+    return True
+
+
 async def execute_tool_call(
-    session: AsyncSession, call_id: UUID, worker_id: str | None = None
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str | None = None,
+    lease_generation: int | None = None,
 ) -> AgentToolCall:
     call = await session.scalar(
-        select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
+        select(AgentToolCall).where(AgentToolCall.id == call_id)
     )
     if call is None or call.status != "running":
         raise RuntimeError("Tool call is not claimed.")
@@ -301,6 +330,10 @@ async def execute_tool_call(
         call.lease_owner != worker_id
         or call.lease_expires_at is None
         or call.lease_expires_at <= datetime.now(UTC)
+        or (
+            lease_generation is not None
+            and call.lease_generation != lease_generation
+        )
     ):
         raise RuntimeError("Worker does not own the active tool-call lease.")
     tool = await session.get(ToolDefinition, call.tool_code)
@@ -387,6 +420,20 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
         call.error_message = str(exc)[:2000]
+    if worker_id is not None:
+        await session.refresh(
+            call,
+            attribute_names=["status", "lease_owner", "lease_generation", "lease_expires_at"],
+        )
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or call.lease_generation != lease_generation
+            or call.lease_expires_at is None
+            or call.lease_expires_at <= datetime.now(UTC)
+        ):
+            raise RuntimeError("Tool execution lease was lost before result commit.")
+
     session.add(AgentRunEvent(
         organization_id=call.organization_id,
         run_id=call.run_id,
