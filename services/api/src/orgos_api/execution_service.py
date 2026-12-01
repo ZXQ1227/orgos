@@ -213,6 +213,8 @@ async def create_run(
     ).with_for_update())
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     idempotency_key = key or str(uuid4())
     existing = await session.scalar(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.idempotency_key == idempotency_key
@@ -223,7 +225,6 @@ async def create_run(
         return existing
     if task.status != "ready" or task.owner_agent_id is None:
         raise HTTPException(409, "Task must be assigned and ready")
-    require_current_agent_scope(str(task.owner_agent_id))
     await enforce_runtime_policy(session, organization_id)
     active = await session.scalar(select(AgentRun.id).where(
         AgentRun.task_id == task_id, AgentRun.status.in_(ACTIVE_RUNS)
