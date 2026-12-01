@@ -83,7 +83,7 @@ async def revoke_identity(
     issuer: str,
     subject_id: str,
     identifier: str | None,
-    organization_id: UUID,
+    organization_id: UUID | None,
     request_key: str,
     actor_type: str,
     actor_id: str,
