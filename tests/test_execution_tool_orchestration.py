@@ -1,11 +1,13 @@
 from collections.abc import Iterator
+import json
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
-from orgos_api.execution_provider import ProviderToolCall, ProviderTurnResult
+from orgos_api.execution_provider import OpenAICompatibleProvider
 from orgos_api.execution_service import claim_next_run, execute_run
 from orgos_api.main import app
 from orgos_api.models import (
@@ -42,61 +44,6 @@ def clean_database() -> Iterator[None]:
 def client() -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
-
-
-class CalculatorLoopProvider:
-    def __init__(self) -> None:
-        self.turns = 0
-
-    async def generate_turn(self, agent, messages, tools=()):
-        self.turns += 1
-        if self.turns == 1:
-            assert any(tool.name == "calculator" for tool in tools)
-            assistant_message = {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call_calculator_001",
-                        "type": "function",
-                        "function": {
-                            "name": "calculator",
-                            "arguments": '{"expression":"6 * 7"}',
-                        },
-                    }
-                ],
-            }
-            return ProviderTurnResult(
-                content=None,
-                tool_calls=(
-                    ProviderToolCall(
-                        id="call_calculator_001",
-                        name="calculator",
-                        arguments={"expression": "6 * 7"},
-                        raw_arguments='{"expression":"6 * 7"}',
-                    ),
-                ),
-                finish_reason="tool_calls",
-                input_tokens=20,
-                output_tokens=8,
-                assistant_message=assistant_message,
-            )
-
-        assert self.turns == 2
-        assert messages[-1]["role"] == "tool"
-        assert messages[-1]["tool_call_id"] == "call_calculator_001"
-        assert messages[-1]["content"] == '{"value":42}'
-        return ProviderTurnResult(
-            content="The calculation result is 42.",
-            tool_calls=(),
-            finish_reason="stop",
-            input_tokens=30,
-            output_tokens=10,
-            assistant_message={
-                "role": "assistant",
-                "content": "The calculation result is 42.",
-            },
-        )
 
 
 @pytest.mark.asyncio
@@ -216,7 +163,54 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
 
-    provider = CalculatorLoopProvider()
+    provider_requests: list[dict] = []
+
+    def provider_handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path.endswith("/chat/completions")
+        assert request.headers["authorization"] == "Bearer integration-test-key"
+        payload = json.loads(request.content)
+        provider_requests.append(payload)
+        if len(provider_requests) == 1:
+            assert any(item["function"]["name"] == "calculator" for item in payload["tools"])
+            response = {
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_calculator_001",
+                            "type": "function",
+                            "function": {
+                                "name": "calculator",
+                                "arguments": '{"expression":"6 * 7"}',
+                            },
+                        }],
+                    },
+                    "finish_reason": "tool_calls",
+                }],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 8},
+            }
+        else:
+            assert len(provider_requests) == 2
+            assert payload["messages"][-1]["role"] == "tool"
+            assert payload["messages"][-1]["tool_call_id"] == "call_calculator_001"
+            assert payload["messages"][-1]["content"] == '{"value":42}'
+            response = {
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "The calculation result is 42.",
+                    },
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 10},
+            }
+        return httpx.Response(200, json=response)
+
+    monkeypatch.setattr(settings, "agent_runtime_api_key", "integration-test-key")
+    monkeypatch.setattr(settings, "agent_runtime_api_base_url", "https://provider.test/v1")
+    provider = OpenAICompatibleProvider(transport=httpx.MockTransport(provider_handler))
     monkeypatch.setattr("orgos_api.execution_service.provider_for", lambda _: provider)
 
     async with factory() as session:
@@ -263,4 +257,33 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
             select(AgentToolCall).where(AgentToolCall.run_id == run_id)
         )
         assert len(calls.all()) == 1
-        assert provider.turns == 2
+        tool_call = calls.all()[0]
+        assert tool_call.input_hash
+        assert tool_call.output_hash
+
+    timeline = client.get(
+        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/events"
+    )
+    assert timeline.status_code == 200, timeline.text
+    event_types = [item["event_type"] for item in timeline.json()]
+    assert event_types.count("provider.turn") == 2
+    assert "tool.call_created" in event_types
+
+    tool_calls_response = client.get(
+        f"/api/v1/organizations/{organization_id}/execution-runs/{run_id}/tool-calls"
+    )
+    assert tool_calls_response.status_code == 200, tool_calls_response.text
+    tool_call_payload = tool_calls_response.json()[0]
+    assert tool_call_payload["input_json"] == {"expression": "6 * 7"}
+    assert tool_call_payload["input_hash"]
+    assert tool_call_payload["output_hash"]
+
+    audit_response = client.get(
+        f"/api/v1/organizations/{organization_id}/execution-runs/{run_id}/tool-calls/"
+        f"{tool_call_payload['id']}/audit-events"
+    )
+    assert audit_response.status_code == 200, audit_response.text
+    audit_actions = [item["action"] for item in audit_response.json()]
+    assert "tool_call.created" in audit_actions
+    assert "tool_call.completed" in audit_actions
+        assert len(provider_requests) == 2
