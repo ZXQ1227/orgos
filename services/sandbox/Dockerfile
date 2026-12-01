@@ -8,5 +8,6 @@ RUN pip install --no-cache-dir fastapi==0.115.12 uvicorn==0.34.0 pydantic==2.11.
     && chmod 0555 ./entrypoint.sh \
     && chown -R 65532:65532 /app
 ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-USER 65532:65532
+# The trusted supervisor retains only SETUID/SETGID capabilities; executed code is
+# irreversibly dropped to UID/GID 65533 in app.py before user code is evaluated.
 ENTRYPOINT ["./entrypoint.sh"]
