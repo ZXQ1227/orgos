@@ -606,7 +606,9 @@ class SandboxInvocation(Base):
     tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     revocation_generation: Mapped[int] = mapped_column(Integer, nullable=False)
-    status: Mapped[str] = mapped_column(String(24), default="issued", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="issued", server_default="issued", nullable=False
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     output_hash: Mapped[str | None] = mapped_column(String(64))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
