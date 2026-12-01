@@ -268,6 +268,15 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
     assert approval_hash is None
     assert parent_status == "awaiting_tool_approval"
     assert replay_key.startswith("call-")
+    duplicate = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "Duplicate submission must not enqueue a second recovery action.",
+        },
+    )
+    assert duplicate.status_code == 409
 
 
 @pytest.mark.asyncio
@@ -562,6 +571,49 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
         [*initial_messages, first_turn.assistant_message, tool_message],
     )
     assert final_turn.content and final_turn.content.strip()
+
+
+@pytest.mark.asyncio
+async def test_recovery_case_and_initial_event_roll_back_atomically(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_id))
+        )
+        await session.delete(case)
+        await session.commit()
+
+    async with factory() as session:
+        call = await session.scalar(
+            select(AgentToolCall).where(
+                AgentToolCall.organization_id == UUID(org_id),
+                AgentToolCall.status == "unknown_outcome",
+            )
+        )
+        await ensure_tool_recovery_case(session, call, "simulated_precommit_crash")
+        await session.rollback()
+
+    async with factory() as session:
+        missing_case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.tool_call_id == call.id)
+        )
+        assert missing_case is None
+        call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.organization_id == UUID(org_id))
+        )
+        await ensure_tool_recovery_case(session, call, "post_crash_recovery")
+        await session.commit()
+
+    authorize_org(org_id)
+    response = client.get(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases?status=all"
+    )
+    assert response.status_code == 200, response.text
+    cases = response.json()
+    assert len(cases) == 1
+    assert cases[0]["chain_valid"] is True
+    assert [event["event_type"] for event in cases[0]["events"]] == ["case_opened"]
 
 
 @pytest.mark.asyncio
