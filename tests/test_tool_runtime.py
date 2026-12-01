@@ -182,6 +182,44 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
     session.commit.assert_awaited_once()
 
 @pytest.mark.asyncio
+async def test_execute_tool_call_rejects_output_outside_call_schema_snapshot() -> None:
+    call = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), run_id=uuid4(), agent_id=uuid4(),
+        tool_code="calculator", tool_version="1.0.0", side_effect_mode="pure",
+        status="running", input_json={"expression": "6 * 7"},
+        input_hash=_json_hash({"expression": "6 * 7"}),
+        output_schema_snapshot={
+            "type": "object", "required": ["answer"],
+            "properties": {"answer": {"type": "number"}}, "additionalProperties": False,
+        },
+        requires_approval=False, approved_at=None, approved_by=None,
+        approval_expires_at=None, result_json=None, output_hash=None,
+        completed_at=None, error_code=None, error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True, version="1.0.0", side_effect_mode="pure",
+        requires_approval=False,
+        input_schema={
+            "type": "object", "required": ["expression"],
+            "properties": {"expression": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool), add=Mock(), commit=AsyncMock(), refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "failed"
+    assert result.error_code == "tool_execution_failed"
+    assert result.result_json is None
+    assert "answer" in result.error_message
+
+
+@pytest.mark.asyncio
 async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> None:
     call = SimpleNamespace(
         id=uuid4(),
