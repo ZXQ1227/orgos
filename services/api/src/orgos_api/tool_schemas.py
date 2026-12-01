@@ -32,6 +32,7 @@ class AgentToolGrantRead(BaseModel):
     tool_code: str
     enabled: bool
     granted_by: str
+    revision: int
     reason: str
     created_at: datetime
 
