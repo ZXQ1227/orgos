@@ -409,7 +409,7 @@ async def execute_tool_call(
         ):
             raise RuntimeError(
                 "Worker does not own the active tool-call lease."
-            )
+            ) from exc
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
