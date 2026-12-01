@@ -268,6 +268,10 @@ export default function ExecutionConsole() {
                   <h3>Provider Turn 时间线</h3>
                   {events.filter(event=>event.event_type==="provider.turn").map((event,index)=>{
                     const turn=event.payload;
+                    const providerStarted=events.filter(item=>item.event_type==="provider.started")[index];
+                    const providerDuration=providerStarted
+                      ? Math.max(0,new Date(event.occurred_at).getTime()-new Date(providerStarted.occurred_at).getTime())
+                      : null;
                     const linkedTool=turn.tool_call_count?toolCalls.filter(call=>call.created_at>=event.occurred_at).sort((a,b)=>a.created_at.localeCompare(b.created_at))[0]:undefined;
                     const duration=linkedTool?.started_at&&linkedTool?.completed_at
                       ? Math.max(0,new Date(linkedTool.completed_at).getTime()-new Date(linkedTool.started_at).getTime())
@@ -282,6 +286,7 @@ export default function ExecutionConsole() {
                         <span>输入 {String(turn.input_tokens??"未知")} tokens</span>
                         <span>输出 {String(turn.output_tokens??"未知")} tokens</span>
                         <span>成本 {turn.cost_micros===null||turn.cost_micros===undefined?"未计价":money(Number(turn.cost_micros))}</span>
+                        <span>模型耗时 {providerDuration===null?"未知":providerDuration<1000?`${providerDuration} ms`:`${(providerDuration/1000).toFixed(2)} s`}</span>
                       </div>
                       {linkedTool&&<div className="provider-tool-card">
                         <div className="provider-turn-head">
