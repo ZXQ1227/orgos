@@ -15,11 +15,11 @@ Status vocabulary: see [Engineering Standards v1](engineering-standards-v1.md).
 | Python sandbox | Experimental | Container hardening controls exist; not a hostile-code or production multi-tenant boundary |
 | Idempotency and recovery | Implemented | ToolCall idempotency, lease/fencing and evidence-based recovery; downstream guarantees remain adapter-specific |
 | Database migrations | Implemented | Alembic migrations and CI upgrade/check; historical populated-database upgrade coverage remains open |
-| Worker identity propagation | Enforced (run-scoped) | Signed, run-bound delegation is persisted on Agent Runs and verified at Agent/Tool Worker claim and execution. Live identity-provider revocation, complete recovery/sandbox authorization and long-running delegation renewal remain open |
+| Worker identity propagation | Enforced (run-scoped) | Signed, run-bound delegation is verified at Agent/Tool Worker claim and execution; per-run revocation is persisted, audited, and blocks queued execution and recovery replay. Global identity-provider revocation, interruption of in-flight provider requests, and Sandbox identity isolation remain open |
 | Reproducible builds | Partial | Dependency ranges and floating image/action tags remain |
 | CI quality gates | Partial | Ruff, migration checks, pytest, web build and Compose smoke; type/security/lockfile gates remain |
 | Observability / operations | Partial | Health/readiness exists; end-to-end correlation, SLOs, alerting and restore drills remain |
 
 ## Deployment boundary
 
-HTTP API authentication and tenant authorization are enforced. Until execution-time authorization, revocation and recovery/sandbox identity handling cover every background path, deploy only in a trusted local development environment. Do not expose the API or sandbox to untrusted networks or users.
+HTTP API authentication and tenant authorization are enforced. Per-run execution delegation revocation is enforced for Agent and Tool execution and the current recovery replay path. Global identity-provider revocation and Sandbox identity isolation remain incomplete; deploy only in a trusted local development environment. Do not expose the API or sandbox to untrusted networks or users.
