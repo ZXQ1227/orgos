@@ -28,7 +28,7 @@ include = ["orgos_api*", "orgos_domain*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["services/api/src", "packages/domain/src"]
+pythonpath = ["services/api/src", "packages/domain/src", "services/sandbox/src"]
 addopts = "-ra"
 asyncio_mode = "auto"
 
