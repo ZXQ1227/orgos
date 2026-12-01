@@ -8,6 +8,7 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 
 - [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
+- [Phase A API authentication and tenant authorization](docs/security/api-authentication-phase-a.md)
 
 ## What exists
 
@@ -29,9 +30,13 @@ API: http://localhost:8000
 OpenAPI: http://localhost:8000/docs  
 Web console: cd apps/web && npm install && npm run dev
 
+## API authentication
+
+All business API requests under `/api/v1` require a signed Bearer token from a trusted identity issuer. Configure `API_ACCESS_TOKEN_SECRET` in `.env`, then paste the short-lived token into the shared API identity control at the top of the web console. The identity service must issue `org_ids` and route permissions; OrgOS does not mint access tokens. See [the Phase A token contract](docs/security/api-authentication-phase-a.md).
+
 ## Useful API sequence
 
-1. POST /api/v1/organizations
+1. POST /api/v1/organizations (requires `org.create`)
 2. POST /api/v1/organizations/{id}/departments
 3. POST /api/v1/organizations/{id}/roles
 4. POST /api/v1/organizations/{id}/agents
@@ -49,7 +54,7 @@ Web console: cd apps/web && npm install && npm run dev
 
 ## Security boundary
 
-General API authentication and tenant authorization are not yet complete. The API startup guard therefore permits only APP_ENV=local or test; non-local startup fails closed until every route and background execution path is protected. Keep it on localhost and do not expose it to an untrusted network. AgentInstance records are metadata only; no model or tool execution is connected. Read docs/architecture/phase-1-implementation.md and AGENTS.md before extending the system.
+All business HTTP routes under `/api/v1` now enforce signed-token authentication, organization scope and route-level permissions. Background Agent/Tool workers do not yet receive a verified delegated principal or re-check end-user authorization at execution time, so the API startup guard still permits only `APP_ENV=local` or `test`. Keep the service on a trusted local network and do not expose it to untrusted users. The Python sandbox remains experimental. See [Current system status](docs/engineering/current-system-status.md) and [Phase A security contract](docs/security/api-authentication-phase-a.md).
 
 
 ## Phase 2.3: Agent Execution Runtime
