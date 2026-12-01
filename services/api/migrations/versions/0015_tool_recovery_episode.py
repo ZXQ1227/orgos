@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0015_tool_recovery_episode"
-down_revision = "0014_tool_recovery_event_hash_chain"
+down_revision = "0014_tool_recovery_hash"
 branch_labels = None
 depends_on = None
 
