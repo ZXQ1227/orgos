@@ -126,8 +126,18 @@ async def post_tool_call(
     run_id: UUID,
     data: ToolCallCreate,
     session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
 ) -> AgentToolCall:
     await require_organization(session, organization_id)
+    run = await session.scalar(select(AgentRun).where(
+        AgentRun.id == run_id,
+        AgentRun.organization_id == organization_id,
+    ))
+    if run is None:
+        raise HTTPException(404, "Execution run not found.")
+    require_scoped_permission(
+        actor, str(organization_id), "tool.invoke", str(run.agent_id)
+    )
     return await create_tool_call(
         session, organization_id, run_id, data.tool_code, data.input, data.idempotency_key
     )
