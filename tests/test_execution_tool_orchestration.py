@@ -17,8 +17,8 @@ from orgos_api.models import (
     AgentToolCall,
     AuditEvent,
     Base,
-    ToolDefinition,
     Task,
+    ToolDefinition,
 )
 from orgos_api.tool_runtime import (
     claim_tool_call,
