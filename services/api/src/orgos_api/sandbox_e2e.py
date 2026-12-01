@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -149,8 +150,8 @@ print(json.dumps(result, sort_keys=True))
             ).hexdigest(),
             output_schema_snapshot=OUTPUT_SCHEMA, replay_policy_snapshot="manual_only",
             status="queued", risk_level="high", requires_approval=True,
-            approved_by="ci:independent-reviewer", approved_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
-            approval_expires_at=__import__("datetime").datetime.now(__import__("datetime").UTC) + __import__("datetime").timedelta(minutes=10),
+            approved_by="ci:independent-reviewer", approved_at=datetime.now(UTC),
+            approval_expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
         call.approval_scope_hash = _approval_scope_hash(call, grant)
         session.add_all([run, grant, call])
