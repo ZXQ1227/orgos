@@ -54,7 +54,13 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         "sub": "user:recovery-operator",
         "org_ids": [],
         "agent_ids": ["*"],
-        "permissions": ["tool.recovery.manage"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
     }
     monkeypatch.setitem(app.dependency_overrides, get_approval_actor, lambda: actor)
     with TestClient(app) as test_client:
