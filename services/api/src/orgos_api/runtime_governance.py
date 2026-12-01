@@ -255,7 +255,7 @@ async def list_run_events(
     session: AsyncSession, organization_id: UUID, run_id: UUID
 ) -> list[AgentRunEvent]:
     run = await session.scalar(
-        select(AgentRun.id).where(
+        select(AgentRun).where(
             AgentRun.id == run_id, AgentRun.organization_id == organization_id
         )
     )
