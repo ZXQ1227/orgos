@@ -238,7 +238,7 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         assert first.attempt_count == 1
 
     async with factory() as session:
-        tool_call = await claim_tool_call(session)
+        tool_call = await claim_tool_call(session, "orchestration-test-tool-worker")
         assert tool_call is not None
         assert tool_call.tool_code == "calculator"
         completed = await execute_tool_call(
