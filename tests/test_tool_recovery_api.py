@@ -322,6 +322,35 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
 
 
 @pytest.mark.asyncio
+async def test_duplicate_signed_receipt_is_idempotent(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    observed_at = datetime.now(UTC)
+    first = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    event_count = len(first["events"])
+    second = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    assert second["version"] == first["version"]
+    assert len(second["events"]) == event_count
+    assert second["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_not_executed_receipt_cannot_confirm_success(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_succeeded",
+            "reason": "A non-execution receipt must not confirm success.",
+            "verified_result": {"receipt_id": "receipt-42", "status": "issued"},
+        },
+    )
+    assert response.status_code == 409
+    assert "succeeded receipt" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_unsigned_or_tampered_receipt_cannot_authorize_resolution(
     client: TestClient,
 ) -> None:
