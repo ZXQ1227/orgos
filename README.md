@@ -15,14 +15,27 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 - PostgreSQL, Redis and MinIO local infrastructure
 - CI for lint, migrations, API integration tests, web build and Compose smoke test
 
-## Quick start
+## Install OrgOS on macOS
+
+Download the latest **OrgOS.dmg** from [GitHub Releases](https://github.com/ZXQ1227/orgos/releases), open it, and drag **OrgOS.app** into Applications.
+
+1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/) if it is not already installed.
+2. Open OrgOS.app. The launcher checks Docker and guides you through optional AI provider settings.
+3. Select **Start OrgOS**. The first launch builds the local services and can take several minutes.
+4. The launcher opens the workbench at http://127.0.0.1:3000.
+
+The macOS app bundles the matching OrgOS runtime source, so users do not need Git, Python, Node.js or a terminal. Docker Desktop is currently required to run the local database, API, worker and sandbox containers.
+
+## Developer quick start
 
     cp .env.example .env
     docker compose up -d --build
 
-API: http://localhost:8000  
-OpenAPI: http://localhost:8000/docs  
-Web console: cd apps/web && npm install && npm run dev
+Workbench: http://127.0.0.1:3000  
+API: http://127.0.0.1:8000  
+OpenAPI: http://127.0.0.1:8000/docs
+
+The web console now runs as part of Docker Compose. You no longer need to start Next.js separately.
 
 ## Useful API sequence
 
