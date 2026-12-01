@@ -14,6 +14,18 @@ type Run = {
 };
 type Event = { id: string; event_type: string; payload: Record<string, unknown>; occurred_at: string };
 type Deliverable = { id: string; kind: string; title: string; content: string; content_hash: string; created_at: string };
+type ToolCall = {
+  id: string; tool_code: string; tool_version: string; status: string; risk_level: string;
+  requires_approval: boolean; input_json: Record<string, unknown>; input_hash: string;
+  result_json: Record<string, unknown> | null; output_hash: string | null;
+  error_code: string | null; error_message: string | null; approved_by: string | null;
+  approved_at: string | null; approval_expires_at: string | null; approval_reason: string | null;
+  created_at: string; started_at: string | null; completed_at: string | null;
+};
+type ToolAuditEvent = {
+  id: string; actor_type: string; actor_id: string; action: string;
+  payload: Record<string, unknown>; occurred_at: string;
+};
 type Policy = {
   organization_id: string; monthly_budget_micros: number | null; max_run_cost_micros: number | null;
   max_active_runs: number; paused: boolean; pause_reason: string | null;
@@ -59,6 +71,8 @@ export default function ExecutionConsole() {
   const [selected,setSelected] = useState("");
   const [events,setEvents] = useState<Event[]>([]);
   const [deliverables,setDeliverables] = useState<Deliverable[]>([]);
+  const [toolCalls,setToolCalls] = useState<ToolCall[]>([]);
+  const [toolAudits,setToolAudits] = useState<Record<string,ToolAuditEvent[]>>({});
   const [tab,setTab] = useState<Tab>("overview");
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
@@ -101,13 +115,21 @@ export default function ExecutionConsole() {
     return ()=>{live=false;window.clearInterval(timer)};
   },[orgId,refresh]);
   useEffect(()=>{
-    if(!orgId||!selected){setEvents([]);setDeliverables([]);return}
+    if(!orgId||!selected){setEvents([]);setDeliverables([]);setToolCalls([]);setToolAudits({});return}
     let live=true;
     Promise.all([
       api<Event[]>(`/organizations/${orgId}/execution-runs/${selected}/events`),
       api<Deliverable[]>(`/organizations/${orgId}/execution-runs/${selected}/deliverables`),
-    ]).then(([e,d])=>{if(live){setEvents(e);setDeliverables(d)}})
-      .catch(e=>{if(live)setError(e.message)});
+      api<ToolCall[]>(`/organizations/${orgId}/execution-runs/${selected}/tool-calls`),
+    ]).then(async ([e,d,calls])=>{
+      if(!live)return;
+      setEvents(e);setDeliverables(d);setToolCalls(calls);
+      const auditRows=await Promise.all(calls.map(async call=>[
+        call.id,
+        await api<ToolAuditEvent[]>(`/organizations/${orgId}/execution-runs/${selected}/tool-calls/${call.id}/audit-events`),
+      ] as const));
+      if(live)setToolAudits(Object.fromEntries(auditRows));
+    }).catch(e=>{if(live)setError(e.message)});
     return ()=>{live=false};
   },[orgId,selected,runs]);
 
@@ -241,6 +263,69 @@ export default function ExecutionConsole() {
                   {active.includes(selectedRun.status)&&!selectedRun.cancel_requested_at&&<button className="subtle-danger" disabled={busy} onClick={()=>cancel(selectedRun)}>请求取消</button>}
                   {selectedRun.cancel_requested_at&&<span className="pill neutral">已请求取消</span>}
                   {["failed","cancelled"].includes(selectedRun.status)&&<button className="primary-button compact" disabled={busy||policy?.paused} onClick={()=>retry(selectedRun)}>人工重试</button>}
+                </div>
+                <div className="runtime-section provider-timeline">
+                  <h3>Provider Turn 时间线</h3>
+                  {events.filter(event=>event.event_type==="provider.turn").map((event,index)=>{
+                    const turn=event.payload;
+                    const attemptTurnIndex=events.filter(item=>
+                      item.event_type==="provider.turn"&&item.payload.attempt===turn.attempt
+                    ).findIndex(item=>item.id===event.id)+1;
+                    const providerStarted=events.find(item=>
+                      item.event_type==="provider.started"&&
+                      item.payload.attempt===turn.attempt&&
+                      item.payload.turn===attemptTurnIndex
+                    );
+                    const providerDuration=providerStarted
+                      ? Math.max(0,new Date(event.occurred_at).getTime()-new Date(providerStarted.occurred_at).getTime())
+                      : null;
+                    const linkedTool=turn.tool_call_count?toolCalls.filter(call=>call.created_at>=event.occurred_at).sort((a,b)=>a.created_at.localeCompare(b.created_at))[0]:undefined;
+                    const duration=linkedTool?.started_at&&linkedTool?.completed_at
+                      ? Math.max(0,new Date(linkedTool.completed_at).getTime()-new Date(linkedTool.started_at).getTime())
+                      : null;
+                    return <article className="provider-turn-card" key={event.id}>
+                      <div className="provider-turn-head">
+                        <strong>Turn {index+1}</strong>
+                        <span className="pill neutral">{String(turn.finish_reason||"unknown")}</span>
+                        <small>{date(event.occurred_at)}</small>
+                      </div>
+                      <div className="provider-turn-metrics">
+                        <span>输入 {String(turn.input_tokens??"未知")} tokens</span>
+                        <span>输出 {String(turn.output_tokens??"未知")} tokens</span>
+                        <span>成本 {turn.cost_micros===null||turn.cost_micros===undefined?"未计价":money(Number(turn.cost_micros))}</span>
+                        <span>模型耗时 {providerDuration===null?"未知":providerDuration<1000?`${providerDuration} ms`:`${(providerDuration/1000).toFixed(2)} s`}</span>
+                      </div>
+                      {linkedTool&&<div className="provider-tool-card">
+                        <div className="provider-turn-head">
+                          <strong>模型调用 · {linkedTool.tool_code}</strong>
+                          <span className={`pill ${linkedTool.status}`}>{labels[linkedTool.status]||linkedTool.status}</span>
+                        </div>
+                        <div className="provider-tool-grid">
+                          <div><small>参数</small><pre>{JSON.stringify(linkedTool.input_json,null,2)}</pre></div>
+                          <div><small>审批</small><p>{linkedTool.requires_approval
+                            ? `${linkedTool.approved_by||"待审批"} · ${linkedTool.approval_reason||"暂无审批理由"}`
+                            : "无需人工审批"}</p>
+                            {linkedTool.approved_at&&<small>审批时间：{date(linkedTool.approved_at)}</small>}
+                          </div>
+                          <div><small>执行结果</small><pre>{JSON.stringify(linkedTool.result_json??{error:linkedTool.error_code,message:linkedTool.error_message},null,2)}</pre></div>
+                          <div><small>执行耗时</small><strong>{duration===null?"尚未完成":duration<1000?`${duration} ms`:`${(duration/1000).toFixed(2)} s`}</strong></div>
+                        </div>
+                        <div className="provider-hashes">
+                          <span>Input SHA256 <code>{linkedTool.input_hash}</code></span>
+                          <span>Output SHA256 <code>{linkedTool.output_hash||"尚无输出"}</code></span>
+                        </div>
+                        <details className="provider-audit">
+                          <summary>审计事件（{(toolAudits[linkedTool.id]||[]).length}）</summary>
+                          {(toolAudits[linkedTool.id]||[]).map(audit=><div className="provider-audit-row" key={audit.id}>
+                            <strong>{audit.action}</strong><small>{audit.actor_type} · {audit.actor_id} · {date(audit.occurred_at)}</small>
+                            <pre>{JSON.stringify(audit.payload,null,2)}</pre>
+                          </div>)}
+                          {!(toolAudits[linkedTool.id]||[]).length&&<p>暂无审计事件</p>}
+                        </details>
+                      </div>}
+                    </article>;
+                  })}
+                  {!events.some(event=>event.event_type==="provider.turn")&&<div className="empty-state">尚无 Provider Turn。</div>}
                 </div>
                 <div className="runtime-section"><h3>执行事件</h3>{events.map(event=><div className="timeline-row" key={event.id}><span className="timeline-dot"/><div><strong>{event.event_type}</strong><small>{date(event.occurred_at)}</small>{Object.keys(event.payload).length>0&&<pre>{JSON.stringify(event.payload,null,2)}</pre>}</div></div>)}{!events.length&&<div className="empty-state">暂无事件。</div>}</div>
                 <div className="runtime-section"><h3>交付物</h3>{deliverables.map(item=><article className="deliverable" key={item.id}><div className="deliverable-head"><strong>{item.title}</strong><small>SHA256 · {item.content_hash.slice(0,16)}…</small></div><pre>{item.content}</pre></article>)}{!deliverables.length&&<div className="empty-state">Agent 尚未提交交付物。</div>}</div>

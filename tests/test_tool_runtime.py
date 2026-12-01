@@ -1,5 +1,15 @@
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
 import pytest
-from orgos_api.tool_runtime import _calculate
+from orgos_api.tool_runtime import (
+    _calculate,
+    _json_hash,
+    execute_tool_call,
+    resume_parent_after_tool_call,
+)
 
 
 def test_calculator_supports_bounded_arithmetic() -> None:
@@ -24,3 +34,270 @@ def test_calculator_rejects_non_arithmetic_or_excessive_expressions(expression: 
 def test_calculator_rejects_division_by_zero() -> None:
     with pytest.raises(ZeroDivisionError):
         _calculate("1 / 0")
+
+@pytest.mark.asyncio
+async def test_resume_parent_appends_provider_tool_result_once() -> None:
+    call_id = uuid4()
+    run_id = uuid4()
+    organization_id = uuid4()
+    provider_call_id = "call_provider_123"
+    call = SimpleNamespace(
+        id=call_id,
+        run_id=run_id,
+        organization_id=organization_id,
+        status="completed",
+        result_json={"value": 42},
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(
+        id=run_id,
+        status="awaiting_tool_result",
+        cancel_requested_at=None,
+        attempt_count=1,
+        next_attempt_at=None,
+        lease_owner="worker",
+        lease_expires_at="lease",
+    )
+    linked = SimpleNamespace(payload={
+        "tool_call_id": str(call_id),
+        "provider_call_id": provider_call_id,
+    })
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, linked, None]),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    resumed = await resume_parent_after_tool_call(session, call_id)
+
+    assert resumed is True
+    assert parent.status == "queued"
+    assert parent.next_attempt_at is None
+    assert parent.lease_owner is None
+    assert parent.lease_expires_at is None
+    messages = [
+        item.args[0].payload["message"]
+        for item in session.add.call_args_list
+        if getattr(item.args[0], "event_type", None) == "provider.message"
+    ]
+    assert messages == [{
+        "role": "tool",
+        "tool_call_id": provider_call_id,
+        "content": '{"value":42}',
+    }]
+    session.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
+    call_id = uuid4()
+    call = SimpleNamespace(
+        id=call_id,
+        run_id=uuid4(),
+        organization_id=uuid4(),
+        status="completed",
+    )
+    parent = SimpleNamespace(
+        status="awaiting_tool_result",
+        cancel_requested_at=None,
+        next_attempt_at=None,
+        lease_owner=None,
+        lease_expires_at=None,
+    )
+    linked = SimpleNamespace(payload={
+        "tool_call_id": str(call_id),
+        "provider_call_id": "call_provider_123",
+    })
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, linked, uuid4()]),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    resumed = await resume_parent_after_tool_call(session, call_id)
+
+    assert resumed is True
+    assert parent.status == "queued"
+    assert not any(
+        getattr(item.args[0], "event_type", None) == "provider.message"
+        for item in session.add.call_args_list
+    )
+    session.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="calculator",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"expression": "6 * 7"},
+        input_hash=_json_hash({"expression": "6 * 7"}),
+        requires_approval=False,
+        approved_at=None,
+        approved_by=None,
+        approval_expires_at=None,
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="1.0.0",
+        requires_approval=False,
+        input_schema={
+            "type": "object",
+            "required": ["expression"],
+            "properties": {"expression": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "completed"
+    assert result.result_json == {"value": 42}
+    assert result.output_hash is not None
+    session.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="calculator",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"expression": "1 + 1"},
+        input_hash=_json_hash({"expression": "1 + 1"}),
+        requires_approval=False,
+        approved_at=None,
+        approved_by=None,
+        approval_expires_at=None,
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="2.0.0",
+        requires_approval=False,
+        input_schema={"type": "object"},
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "failed"
+    assert result.error_code == "tool_execution_failed"
+    assert "version changed" in result.error_message
+    assert result.result_json is None
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_expired_approval() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        run_id=uuid4(),
+        agent_id=uuid4(),
+        tool_code="python_sandbox",
+        tool_version="1.0.0",
+        status="running",
+        input_json={"code": "print('safe')"},
+        input_hash=_json_hash({"code": "print('safe')"}),
+        requires_approval=True,
+        approved_at=datetime.now(UTC) - timedelta(minutes=20),
+        approved_by="human:local-dev",
+        approval_expires_at=datetime.now(UTC) - timedelta(minutes=5),
+        result_json=None,
+        output_hash=None,
+        completed_at=None,
+        error_code=None,
+        error_message=None,
+    )
+    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    tool = SimpleNamespace(
+        enabled=True,
+        version="1.0.0",
+        requires_approval=True,
+        input_schema={
+            "type": "object",
+            "required": ["code"],
+            "properties": {"code": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        get=AsyncMock(return_value=tool),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+
+    result = await execute_tool_call(session, call.id)
+
+    assert result.status == "failed"
+    assert result.error_code == "tool_execution_failed"
+    assert "current, recorded human approval" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_wrong_or_expired_worker_lease() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="running",
+        lease_owner="worker-a",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        get=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="active tool-call lease"):
+        await execute_tool_call(session, call.id, "worker-b")
+
+    session.get.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_execute_tool_call_rejects_expired_lease_even_for_owner() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="running",
+        lease_owner="worker-a",
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        get=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="active tool-call lease"):
+        await execute_tool_call(session, call.id, "worker-a")
+
+    session.get.assert_not_awaited()

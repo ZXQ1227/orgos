@@ -4,8 +4,16 @@ import os
 import socket
 from uuid import uuid4
 
+from sqlalchemy import String, cast, exists, select
+
 from orgos_api.database import get_session_factory
-from orgos_api.tool_runtime import claim_tool_call, execute_tool_call
+from orgos_api.models import AgentRun, AgentRunEvent, AgentToolCall
+from orgos_api.tool_runtime import (
+    claim_tool_call,
+    execute_tool_call,
+    recover_interrupted_tool_calls,
+    resume_parent_after_tool_call,
+)
 
 logger = logging.getLogger("orgos.tool-worker")
 
@@ -17,12 +25,42 @@ async def run_tool_worker() -> None:
     while True:
         try:
             async with factory() as session:
-                call = await claim_tool_call(session)
+                await recover_interrupted_tool_calls(session)
+                linked_call = exists(select(AgentRunEvent.id).where(
+                    AgentRunEvent.run_id == AgentToolCall.run_id,
+                    AgentRunEvent.event_type == "tool.call_linked",
+                    AgentRunEvent.payload["tool_call_id"].as_string()
+                    == cast(AgentToolCall.id, String),
+                ))
+                delivered_result = exists(select(AgentRunEvent.id).where(
+                    AgentRunEvent.run_id == AgentToolCall.run_id,
+                    AgentRunEvent.event_type == "provider.tool_result",
+                    AgentRunEvent.payload["tool_call_id"].as_string()
+                    == cast(AgentToolCall.id, String),
+                ))
+                terminal = await session.scalars(
+                    select(AgentToolCall)
+                    .join(AgentRun, AgentRun.id == AgentToolCall.run_id)
+                    .where(
+                        AgentRun.status.in_({
+                            "running", "awaiting_tool_approval", "awaiting_tool_result", "queued"
+                        }),
+                        AgentToolCall.status.in_({"completed", "failed", "rejected", "cancelled"}),
+                        linked_call,
+                        ~delivered_result,
+                    ).order_by(AgentToolCall.created_at).limit(50)
+                )
+                for pending in terminal.all():
+                    await resume_parent_after_tool_call(session, pending.id)
+                call = await claim_tool_call(session, worker_id)
             if call is None:
                 await asyncio.sleep(0.5)
                 continue
             async with factory() as session:
-                await execute_tool_call(session, call.id)
+                completed = await execute_tool_call(session, call.id, worker_id)
+            if completed.status in {"completed", "failed", "cancelled"}:
+                async with factory() as session:
+                    await resume_parent_after_tool_call(session, completed.id)
         except asyncio.CancelledError:
             raise
         except Exception:

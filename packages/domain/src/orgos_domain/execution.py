@@ -5,6 +5,8 @@ class RunStatus(StrEnum):
     AWAITING_APPROVAL = "awaiting_approval"
     QUEUED = "queued"
     RUNNING = "running"
+    AWAITING_TOOL_APPROVAL = "awaiting_tool_approval"
+    AWAITING_TOOL_RESULT = "awaiting_tool_result"
     RETRY_WAIT = "retry_wait"
     COMPLETED = "completed"
     FAILED = "failed"

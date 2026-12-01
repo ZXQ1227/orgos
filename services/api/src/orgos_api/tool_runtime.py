@@ -2,12 +2,12 @@ import ast
 import hashlib
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +26,9 @@ MAX_TOOL_OUTPUT_BYTES = 64_000
 
 
 def _json_hash(value: dict) -> str:
-    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    raw = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -75,6 +77,8 @@ async def create_tool_call(
     tool_code: str,
     input_data: dict,
     idempotency_key: str,
+    *,
+    commit: bool = True,
 ) -> AgentToolCall:
     run = await session.scalar(
         select(AgentRun).where(
@@ -85,6 +89,15 @@ async def create_tool_call(
         raise HTTPException(404, "Execution run not found.")
     if run.status != "running" or run.cancel_requested_at is not None:
         raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
+    try:
+        encoded = json.dumps(
+            input_data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+        input_hash = _json_hash(input_data)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Tool input must be finite JSON data.") from exc
+    if len(encoded) > MAX_TOOL_INPUT_BYTES:
+        raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
     existing = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.organization_id == organization_id,
@@ -95,7 +108,7 @@ async def create_tool_call(
         if (
             existing.run_id != run_id
             or existing.tool_code != tool_code
-            or existing.input_hash != _json_hash(input_data)
+            or existing.input_hash != input_hash
         ):
             raise HTTPException(409, "Idempotency key was reused with a different tool request.")
         return existing
@@ -114,20 +127,18 @@ async def create_tool_call(
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
     try:
         Draft202012Validator(tool.input_schema).validate(input_data)
-    except ValidationError as exc:
-        raise HTTPException(422, f"Tool input does not match its schema: {exc.message}") from exc
-    encoded = json.dumps(input_data, ensure_ascii=False, separators=(",", ":")).encode()
-    if len(encoded) > MAX_TOOL_INPUT_BYTES:
-        raise HTTPException(413, "Tool input exceeds the 32 KB limit.")
+    except (SchemaError, ValidationError) as exc:
+        raise HTTPException(422, "Tool input schema validation failed.") from exc
     status = "awaiting_approval" if tool.requires_approval else "queued"
     call = AgentToolCall(
         organization_id=organization_id,
         run_id=run.id,
         agent_id=run.agent_id,
         tool_code=tool_code,
+        tool_version=tool.version,
         idempotency_key=idempotency_key,
         input_json=input_data,
-        input_hash=_json_hash(input_data),
+        input_hash=input_hash,
         status=status,
         risk_level=tool.risk_level,
         requires_approval=tool.requires_approval,
@@ -138,7 +149,12 @@ async def create_tool_call(
         organization_id=organization_id,
         run_id=run.id,
         event_type="tool.call_created",
-        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": tool_code,
+            "tool_version": tool.version, "input_hash": call.input_hash,
+            "risk_level": call.risk_level, "requires_approval": call.requires_approval,
+            "status": status,
+        },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
@@ -147,10 +163,18 @@ async def create_tool_call(
         action="tool_call.created",
         aggregate_type="agent_run",
         aggregate_id=run.id,
-        payload={"tool_call_id": str(call.id), "tool_code": tool_code, "status": status},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": tool_code,
+            "tool_version": tool.version, "input_hash": call.input_hash,
+            "risk_level": call.risk_level, "requires_approval": call.requires_approval,
+            "status": status,
+        },
     ))
-    await session.commit()
-    await session.refresh(call)
+    if commit:
+        await session.commit()
+        await session.refresh(call)
+    else:
+        await session.flush()
     return call
 
 
@@ -174,18 +198,36 @@ async def approve_tool_call(
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == organization_id,
-    ))
-    if parent is None or parent.status != "running" or parent.cancel_requested_at is not None:
+    ).with_for_update())
+    if (
+        parent is None
+        or parent.status not in {"running", "awaiting_tool_approval"}
+        or parent.cancel_requested_at is not None
+    ):
         raise HTTPException(409, "Parent Agent run is no longer active.")
+    linked = await session.scalar(select(AgentRunEvent.id).where(
+        AgentRunEvent.run_id == call.run_id,
+        AgentRunEvent.event_type == "tool.call_linked",
+        AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+    ))
     call.approved_by = "human:local-dev"
     call.approved_at = datetime.now(UTC)
+    call.approval_expires_at = call.approved_at + timedelta(minutes=15)
     call.approval_reason = reason
     call.status = "queued" if approved else "rejected"
+    call.error_code = None if approved else "approval_rejected"
+    call.error_message = None if approved else reason[:2000]
+    if linked is not None:
+        parent.status = "awaiting_tool_result"
     session.add(AgentRunEvent(
         organization_id=organization_id,
         run_id=call.run_id,
         event_type="tool.call_approved" if approved else "tool.call_rejected",
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
+        },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
@@ -194,14 +236,23 @@ async def approve_tool_call(
         action="tool_call.approved" if approved else "tool_call.rejected",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code, "reason": reason},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
+        },
     ))
-    await session.commit()
+    if not approved:
+        await resume_parent_after_tool_call(session, call.id)
+    else:
+        await session.commit()
     await session.refresh(call)
     return call
 
 
-async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
+async def claim_tool_call(
+    session: AsyncSession, worker_id: str = "orgos:tool-worker"
+) -> AgentToolCall | None:
     call = await session.scalar(
         select(AgentToolCall)
         .where(AgentToolCall.status == "queued")
@@ -217,26 +268,41 @@ async def claim_tool_call(session: AsyncSession) -> AgentToolCall | None:
             AgentRun.organization_id == call.organization_id,
         )
     )
-    if run is None or run.status != "running" or run.cancel_requested_at is not None:
+    if (
+        run is None
+        or run.status not in {"running", "awaiting_tool_result"}
+        or run.cancel_requested_at is not None
+    ):
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
         call.error_code = "parent_run_not_running"
         call.error_message = "Parent Agent run is no longer active."
         await session.commit()
         return None
+    now = datetime.now(UTC)
     call.status = "running"
-    call.started_at = datetime.now(UTC)
+    call.started_at = now
+    call.lease_owner = worker_id
+    call.lease_expires_at = now + timedelta(seconds=180)
     await session.commit()
     await session.refresh(call)
     return call
 
 
-async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCall:
+async def execute_tool_call(
+    session: AsyncSession, call_id: UUID, worker_id: str | None = None
+) -> AgentToolCall:
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
     if call is None or call.status != "running":
         raise RuntimeError("Tool call is not claimed.")
+    if worker_id is not None and (
+        call.lease_owner != worker_id
+        or call.lease_expires_at is None
+        or call.lease_expires_at <= datetime.now(UTC)
+    ):
+        raise RuntimeError("Worker does not own the active tool-call lease.")
     tool = await session.get(ToolDefinition, call.tool_code)
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
@@ -249,12 +315,27 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         AgentToolGrant.enabled.is_(True),
     ))
     try:
-        if parent is None or parent.status != "running" or parent.cancel_requested_at is not None:
+        if (
+            parent is None
+            or parent.status not in {"running", "awaiting_tool_result"}
+            or parent.cancel_requested_at is not None
+        ):
             raise ValueError("Parent Agent run is no longer active.")
         if grant is None:
             raise ValueError("Agent tool grant was revoked before execution.")
+        if call.requires_approval and (
+            call.approved_at is None
+            or not call.approved_by
+            or call.approval_expires_at is None
+            or call.approval_expires_at <= datetime.now(UTC)
+        ):
+            raise ValueError("Tool call requires a current, recorded human approval.")
         if tool is None or not tool.enabled:
             raise ValueError("Tool is no longer enabled.")
+        if tool.version != call.tool_version:
+            raise ValueError("Tool version changed after the call was created.")
+        if tool.requires_approval and not call.requires_approval:
+            raise ValueError("Tool now requires approval; the call must be recreated.")
         if _json_hash(call.input_json) != call.input_hash:
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
@@ -278,7 +359,11 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
                 result = response.json()
         else:
             raise ValueError("No executor is registered for this tool.")
-        output = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+        if not isinstance(result, dict):
+            raise ValueError("Tool executor must return a JSON object.")
+        output = json.dumps(
+            result, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
         if len(output) > MAX_TOOL_OUTPUT_BYTES:
             raise ValueError("Tool output exceeds the 64 KB limit.")
         call.result_json = result
@@ -293,7 +378,9 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         SyntaxError,
         RecursionError,
         MemoryError,
+        SchemaError,
         ValidationError,
+        TypeError,
         httpx.HTTPError,
     ) as exc:
         call.status = "failed"
@@ -318,8 +405,144 @@ async def execute_tool_call(session: AsyncSession, call_id: UUID) -> AgentToolCa
         action=f"tool_call.{call.status}",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
-        payload={"tool_call_id": str(call.id), "tool_code": call.tool_code},
+        payload={
+            "tool_call_id": str(call.id), "tool_code": call.tool_code,
+            "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "output_hash": call.output_hash,
+        },
     ))
+    call.lease_owner = None
+    call.lease_expires_at = None
     await session.commit()
     await session.refresh(call)
     return call
+
+
+async def resume_parent_after_tool_call(
+    session: AsyncSession, call_id: UUID
+) -> bool:
+    """Append one provider tool result and requeue its parent run exactly once."""
+    call = await session.scalar(
+        select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
+    )
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
+        return False
+    parent = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == call.run_id,
+            AgentRun.organization_id == call.organization_id,
+        ).with_for_update()
+    )
+    if parent is None or parent.cancel_requested_at is not None:
+        return False
+    linked = await session.scalar(
+        select(AgentRunEvent).where(
+            AgentRunEvent.run_id == call.run_id,
+            AgentRunEvent.event_type == "tool.call_linked",
+            AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+        ).order_by(AgentRunEvent.occurred_at.desc())
+    )
+    if linked is None:
+        return False
+    provider_call_id = linked.payload.get("provider_call_id")
+    if not isinstance(provider_call_id, str) or not provider_call_id:
+        return False
+    already_recorded = await session.scalar(
+        select(AgentRunEvent.id).where(
+            AgentRunEvent.run_id == call.run_id,
+            AgentRunEvent.event_type == "provider.tool_result",
+            AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
+        )
+    )
+    if already_recorded is not None:
+        if parent.status in {"awaiting_tool_result", "awaiting_tool_approval"}:
+            parent.status = "queued"
+            parent.next_attempt_at = None
+            parent.lease_owner = None
+            parent.lease_expires_at = None
+            await session.commit()
+        return True
+    if call.status == "completed":
+        result_payload = call.result_json or {}
+    else:
+        result_payload = {
+            "error": call.error_code or call.status,
+            "message": call.error_message or f"Tool call {call.status}.",
+        }
+    message = {
+        "role": "tool",
+        "tool_call_id": provider_call_id,
+        "content": json.dumps(result_payload, ensure_ascii=False, separators=(",", ":")),
+    }
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="provider.message",
+        payload={"message": message, "attempt": parent.attempt_count},
+        occurred_at=datetime.now(UTC),
+    ))
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="provider.tool_result",
+        payload={
+            "tool_call_id": str(call.id),
+            "provider_call_id": provider_call_id,
+            "status": call.status,
+        },
+        occurred_at=datetime.now(UTC),
+    ))
+    if parent.status in {"awaiting_tool_result", "awaiting_tool_approval", "running"}:
+        parent.status = "queued"
+        parent.next_attempt_at = None
+        parent.lease_owner = None
+        parent.lease_expires_at = None
+    session.add(AgentRunEvent(
+        organization_id=call.organization_id,
+        run_id=call.run_id,
+        event_type="run.resumed_after_tool",
+        payload={"tool_call_id": str(call.id), "tool_status": call.status},
+        occurred_at=datetime.now(UTC),
+    ))
+    await session.commit()
+    return True
+
+
+async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
+    """Fail stale running calls as unknown-outcome; never replay a possibly side-effecting tool."""
+    now = datetime.now(UTC)
+    rows = await session.scalars(
+        select(AgentToolCall)
+        .where(
+            AgentToolCall.status == "running",
+            AgentToolCall.lease_expires_at.is_not(None),
+            AgentToolCall.lease_expires_at < now,
+        )
+        .with_for_update(skip_locked=True)
+        .limit(50)
+    )
+    recovered = list(rows.all())
+    for call in recovered:
+        call.status = "failed"
+        call.completed_at = now
+        call.lease_owner = None
+        call.lease_expires_at = None
+        call.error_code = "tool_worker_interrupted"
+        call.error_message = (
+            "Worker stopped after claiming this call. Execution outcome is unknown; "
+            "the call was not replayed to avoid duplicate side effects."
+        )
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_failed",
+            payload={
+                "tool_call_id": str(call.id),
+                "tool_code": call.tool_code,
+                "error_code": call.error_code,
+            },
+            occurred_at=datetime.now(UTC),
+        ))
+    if recovered:
+        await session.commit()
+    return len(recovered)

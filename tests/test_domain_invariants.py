@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from orgos_domain.execution import RunStatus
 from orgos_domain.policy import ApprovalGrant, Decision, RiskLevel, authorize
 from orgos_domain.tasks import Task, TaskStatus, transition
 
@@ -75,3 +76,9 @@ def test_revoked_consumed_or_expired_approval_is_denied(
 def test_low_and_medium_risk_do_not_require_approval() -> None:
     assert authorize(RiskLevel.LOW, action_hash="x", scope="internal") is Decision.ALLOW
     assert authorize(RiskLevel.MEDIUM, action_hash="x", scope="internal") is Decision.ALLOW
+
+
+
+def test_agent_run_has_explicit_tool_wait_states() -> None:
+    assert RunStatus.AWAITING_TOOL_APPROVAL.value == "awaiting_tool_approval"
+    assert RunStatus.AWAITING_TOOL_RESULT.value == "awaiting_tool_result"
