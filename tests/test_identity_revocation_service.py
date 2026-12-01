@@ -11,7 +11,7 @@ from orgos_api.identity_revocation import (
     lock_identity_subject,
     revoke_identity,
 )
-from orgos_api.models import IdentitySubjectLock
+from orgos_api.models import IdentitySubjectLock, Organization
 from sqlalchemy import create_engine
 
 
@@ -138,6 +138,7 @@ async def test_postgres_revocation_serializes_with_inflight_authorization(
     test_database_url: str,
 ) -> None:
     engine = create_engine(test_database_url)
+    Organization.__table__.create(engine, checkfirst=True)
     IdentitySubjectLock.__table__.create(engine, checkfirst=True)
     from orgos_api.models import IdentityRevocation
 
