@@ -201,7 +201,7 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
     tool = SimpleNamespace(
         enabled=True,
         version="2.0.0",
-        side_effect_mode="pure",
+        side_effect_mode="non_idempotent",
         requires_approval=False,
         input_schema={"type": "object"},
     )
