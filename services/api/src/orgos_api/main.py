@@ -12,8 +12,8 @@ from orgos_api.health import router as health_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.routes import router as api_router
 from orgos_api.runtime_routes import router as runtime_router
-from orgos_api.tool_routes import router as tool_router
 from orgos_api.recovery_routes import router as recovery_router
+from orgos_api.tool_routes import router as tool_router
 
 
 @asynccontextmanager
