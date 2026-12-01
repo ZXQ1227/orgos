@@ -14,8 +14,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import httpx
 from sqlalchemy import select
 
 from orgos_api.config import settings
@@ -60,7 +61,13 @@ def _private_key() -> Ed25519PrivateKey:
 def _signed(envelope: dict) -> dict:
     payload = envelope["payload"]
     signature = _private_key().sign(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+        json.dumps(
+            payload,
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
     )
     return {
         "payload": payload,
