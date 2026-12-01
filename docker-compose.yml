@@ -72,7 +72,6 @@ services:
       AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS: ${AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS:-}
       SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
       SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
-      SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
     volumes:
       - sandbox_socket:/run/orgos-sandbox
     depends_on:
