@@ -12,6 +12,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.api_authorization import (
     current_actor_context,
     current_actor_identity,
@@ -635,6 +636,9 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
         raise RuntimeError("Worker does not own execution lease")
     try:
         actor = verify_worker_delegation(run)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
     except WorkerDelegationRevoked:
         return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
@@ -656,7 +660,10 @@ async def _execute_run_with_delegated_identity(
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
         return await _mark_run_cancelled(session, run_id, worker_id)
     try:
-        verify_worker_delegation(run)
+        actor = verify_worker_delegation(run)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
     except WorkerDelegationRevoked:
         return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
@@ -734,7 +741,10 @@ async def _execute_run_with_delegated_identity(
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
         return await _mark_run_cancelled(session, run_id, worker_id)
     try:
-        verify_worker_delegation(run)
+        actor = verify_worker_delegation(run)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
     except WorkerDelegationRevoked:
         return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
