@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.config import settings
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.models import (
     AgentRun,
     AgentRunEvent,
@@ -450,6 +451,7 @@ async def execute_tool_call(
             "Tool execution timed out. The external side-effect outcome cannot be confirmed; "
             "automatic replay is disabled."
         )
+        await ensure_tool_recovery_case(session, call, "tool_execution_timeout")
     except (
         ValueError,
         ArithmeticError,
@@ -643,6 +645,9 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
             call.error_message = (
                 "Worker stopped after claiming this call. Execution outcome is unknown; "
                 "automatic replay is disabled for this side-effect mode."
+            )
+            await ensure_tool_recovery_case(
+                session, call, "tool_worker_interrupted"
             )
             session.add(AgentRunEvent(
                 organization_id=call.organization_id,
