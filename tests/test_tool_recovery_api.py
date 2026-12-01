@@ -113,7 +113,10 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             output_schema={
                 "type": "object",
                 "required": ["receipt_id", "status"],
-                "properties": {"receipt_id": {"type": "string"}, "status": {"type": "string", "enum": ["issued"]}},
+                "properties": {
+                    "receipt_id": {"type": "string"},
+                    "status": {"type": "string", "enum": ["issued"]},
+                },
                 "additionalProperties": False,
             },
             timeout_seconds=10,
@@ -251,7 +254,10 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
             parent = await session.scalar(
                 select(AgentRun).where(AgentRun.id == call.run_id)
             )
-            return call.status, call.approved_by, call.approval_scope_hash, parent.status, call.idempotency_key
+            return (
+                call.status, call.approved_by, call.approval_scope_hash,
+                parent.status, call.idempotency_key,
+            )
 
     status, approved_by, approval_hash, parent_status, replay_key = await read_call()
     assert status == "awaiting_approval"
@@ -394,7 +400,10 @@ async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) 
 @pytest.mark.asyncio
 @pytest.mark.skipif(
     not settings.agent_runtime_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
-    reason="Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL for the live Provider -> Tool -> Recovery E2E.",
+    reason=(
+        "Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL "
+        "for the live Provider -> Tool -> Recovery E2E."
+    ),
 )
 async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> None:
     org_id, agent_id, _ = await seed_unknown_call()
