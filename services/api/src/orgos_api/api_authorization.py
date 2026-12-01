@@ -20,6 +20,8 @@ def permission_for_request(method: str, path: str) -> str:
     verb = method.upper()
     if normalized == "/api/v1/organizations":
         return "org.create" if verb == "POST" else "org.list"
+    if normalized.endswith("/audit-events") and "/tool-calls/" not in normalized:
+        return "org.audit.read"
     if "/tool-recovery/" in f"{normalized}/":
         return "tool.recovery.manage"
     if "/tool-registry/" in normalized and verb in {"PUT", "PATCH", "POST", "DELETE"}:
