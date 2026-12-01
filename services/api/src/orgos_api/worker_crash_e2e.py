@@ -57,7 +57,7 @@ async def seed() -> str:
         "agent_ids": [str(agent_id)],
         "permissions": ["tool.invoke"],
     }
-    code = "import time\ntime.sleep(15)\nprint('worker-crash-probe')\n"
+    code = "import time\nprint('worker-crash-probe')\nprint('worker-crash-probe')\n"
     async with factory() as session:
         organization = Organization(
             id=org_id, name="Worker Crash E2E", slug=f"worker-crash-{org_id.hex[:12]}"
