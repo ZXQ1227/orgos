@@ -171,3 +171,20 @@ def test_agent_path_is_limited_to_token_agent_scope(
     finally:
         if previous is not None:
             app.dependency_overrides[authorize_api_request] = previous
+
+
+def test_every_business_api_route_declares_the_central_authorization_dependency() -> None:
+    from fastapi.routing import APIRoute
+
+    from orgos_api.api_authorization import authorize_api_request
+
+    business_routes = [
+        route for route in app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
+    ]
+    assert business_routes
+    for route in business_routes:
+        assert any(
+            dependency.call is authorize_api_request
+            for dependency in route.dependant.dependencies
+        ), f"{route.methods} {route.path} is missing central authorization"
