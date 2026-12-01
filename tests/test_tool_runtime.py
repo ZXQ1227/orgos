@@ -231,7 +231,7 @@ async def test_execute_tool_call_rejects_output_outside_call_schema_snapshot() -
         approval_expires_at=None, result_json=None, output_hash=None,
         completed_at=None, error_code=None, error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True, version="1.0.0", side_effect_mode="pure",
         requires_approval=False,
@@ -276,7 +276,7 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True,
         version="2.0.0",
@@ -321,7 +321,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(status="awaiting_tool_result", cancel_requested_at=None)
+    parent = _delegated_parent(call)
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
