@@ -1,5 +1,5 @@
-import re
 from contextvars import ContextVar
+import re
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -70,7 +70,11 @@ async def authorize_api_request(request: Request) -> dict[str, Any]:
         require_scoped_permission(actor, organization_id, permission, agent_id)
     elif path == "/api/v1/organizations":
         permission = permission_for_request(request.method, path)
-        if permission not in actor["permissions"] and "org.admin" not in actor["permissions"] and "*" not in actor["permissions"]:
+        if (
+            permission not in actor["permissions"]
+            and "org.admin" not in actor["permissions"]
+            and "*" not in actor["permissions"]
+        ):
             raise HTTPException(403, f"Actor lacks {permission} permission.")
     return actor
 
