@@ -70,6 +70,8 @@ jobs:
     timeout-minutes: 20
     env:
       API_ACCESS_TOKEN_SECRET: ci-api-access-token-secret-at-least-32-characters
+      TOOL_LEASE_SECONDS: 5
+      TOOL_LEASE_HEARTBEAT_SECONDS: 1
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
