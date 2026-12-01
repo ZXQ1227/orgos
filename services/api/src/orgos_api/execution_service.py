@@ -12,12 +12,12 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.api_authorization import (
     current_actor_context,
     current_actor_identity,
     require_current_agent_scope,
 )
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
