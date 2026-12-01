@@ -49,7 +49,7 @@ The new delegation columns are nullable to permit a safe schema migration. Exist
 
 This is a signed, database-persisted, run-scoped delegation for the current trusted API/worker deployment. It is not a general-purpose OAuth token exchange, does not provide live identity-provider revocation/introspection, and does not make the current Sandbox a hostile multi-tenant isolation boundary.
 
-Phase A.2 must add explicit execution-time authorization/revocation policy, delegated identity handling for all recovery operator/replay paths, and end-to-end negative tests for cancellation races, expired delegation during long-running work, and cross-tenant/resource attempts. Production deployment remains blocked by the existing non-local deployment guard.
+Phase A.2 now enforces per-run revocation at Agent and Tool execution boundaries and blocks the current recovery replay path after revocation. Global subject/session revocation, provider-request interruption, and Sandbox identity isolation remain open. Production deployment remains blocked by the existing non-local deployment guard.
 
 
 ## Phase A.2 boundary
