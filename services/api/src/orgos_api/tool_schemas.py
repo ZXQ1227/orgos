@@ -75,3 +75,16 @@ class ToolCallRead(BaseModel):
 class ToolEnableUpdate(BaseModel):
     enabled: bool
     reason: str = Field(min_length=3, max_length=2000)
+
+
+
+class ToolAuditEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    actor_type: str
+    actor_id: str
+    action: str
+    aggregate_type: str
+    aggregate_id: UUID
+    payload: dict[str, Any]
+    occurred_at: datetime
