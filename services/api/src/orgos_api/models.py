@@ -573,7 +573,7 @@ class IdentitySubjectLock(Base):
 
     issuer: Mapped[str] = mapped_column(String(160), primary_key=True)
     subject_id: Mapped[str] = mapped_column(String(200), primary_key=True)
-    generation: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
