@@ -166,14 +166,7 @@ async def seed_unknown_call() -> tuple[str, str, str]:
         )
         session.add_all([grant, call])
         await session.flush()
-        case = ToolRecoveryCase(
-            organization_id=org.id,
-            tool_call_id=call.id,
-            status="open",
-            opened_reason="tool_execution_timeout",
-            version=1,
-        )
-        session.add(case)
+        case = await ensure_tool_recovery_case(session, call, "tool_execution_timeout")
         await session.commit()
         return str(org.id), str(agent.id), str(case.id)
 
@@ -242,6 +235,7 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
     assert body["resolution_action"] == "requeue_confirmed_not_executed"
     assert body["chain_valid"] is True
     assert [event["event_type"] for event in body["events"]] == [
+        "case_opened",
         "evidence_added",
         "decision_recorded",
     ]
