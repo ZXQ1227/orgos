@@ -19,10 +19,10 @@ from orgos_api.tool_runtime import approve_tool_call, create_tool_call
 from orgos_api.tool_schemas import (
     AgentToolGrantCreate,
     AgentToolGrantRead,
+    ToolAuditEventRead,
     ToolCallApproval,
     ToolCallCreate,
     ToolCallRead,
-    ToolAuditEventRead,
     ToolDefinitionRead,
     ToolEnableUpdate,
 )
