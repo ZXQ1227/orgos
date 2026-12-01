@@ -19,6 +19,7 @@ from orgos_api.models import (
     ToolRecoveryEvent,
 )
 from orgos_api.services import require_organization
+from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
 from orgos_api.tool_schemas import (
     ToolRecoveryCaseRead,
     ToolRecoveryEvidenceCreate,
@@ -78,6 +79,7 @@ async def _case_read(session: AsyncSession, case: ToolRecoveryCase) -> dict:
         "resolved_by": case.resolved_by,
         "resolved_at": case.resolved_at,
         "version": case.version,
+        "chain_valid": verify_tool_recovery_event_chain(list(events.all())),
         "events": list(events.all()),
     }
 
@@ -178,12 +180,12 @@ async def add_recovery_evidence(
     if len(encoded) > 16_000:
         raise HTTPException(413, "Evidence details exceed the 16 KB limit.")
     case.version += 1
-    session.add(ToolRecoveryEvent(
-        organization_id=organization_id,
-        case_id=case.id,
-        event_type="evidence_added",
-        actor_id=actor["sub"],
-        payload={
+    await append_tool_recovery_event(
+        session,
+        case,
+        "evidence_added",
+        actor["sub"],
+        {
             "evidence_type": data.evidence_type,
             "source": data.source,
             "reference": data.reference,
@@ -192,7 +194,7 @@ async def add_recovery_evidence(
             "details": details,
             "details_hash": hashlib.sha256(encoded).hexdigest(),
         },
-    ))
+    )
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
@@ -318,12 +320,12 @@ async def resolve_recovery_case(
     case.resolution_reason = data.reason
     case.resolved_by = actor["sub"]
     case.version += 1
-    session.add(ToolRecoveryEvent(
-        organization_id=organization_id,
-        case_id=case.id,
-        event_type="decision_recorded",
-        actor_id=actor["sub"],
-        payload={
+    await append_tool_recovery_event(
+        session,
+        case,
+        "decision_recorded",
+        actor["sub"],
+        {
             "outcome": data.outcome,
             "action": case.resolution_action,
             "reason": data.reason,
@@ -333,7 +335,7 @@ async def resolve_recovery_case(
             "version": case.version,
         },
         occurred_at=now,
-    ))
+    )
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
