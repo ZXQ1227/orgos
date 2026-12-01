@@ -301,12 +301,12 @@ async def resolve_recovery_case(
     evidence_rows = await session.scalars(
         select(ToolRecoveryEvent).where(
             ToolRecoveryEvent.case_id == case.id,
-            ToolRecoveryEvent.event_type == "evidence_added",
         )
     )
     evidence_records = list(evidence_rows.all())
     has_external_evidence = any(
-        event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
+        event.event_type == "evidence_added"
+        and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
         and event.payload.get("verification", {}).get("verified") is True
         for event in evidence_records
