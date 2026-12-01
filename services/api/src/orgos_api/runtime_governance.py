@@ -74,6 +74,8 @@ async def update_policy(
 
 
 async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
+    if current_actor_agent_ids() is not None:
+        raise HTTPException(403, "Organization-wide usage requires access to all Agents.")
     start, end = month_window()
     records = await session.execute(
         select(
