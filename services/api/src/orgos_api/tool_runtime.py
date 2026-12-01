@@ -160,6 +160,7 @@ async def create_tool_call(
         input_json=input_data,
         input_hash=input_hash,
         output_schema_snapshot=tool.output_schema,
+        replay_policy_snapshot=tool.replay_policy,
         status=status,
         risk_level=tool.risk_level,
         requires_approval=tool.requires_approval,
