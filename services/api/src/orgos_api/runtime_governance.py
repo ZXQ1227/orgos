@@ -206,6 +206,11 @@ async def retry_run(
     require_current_agent_scope(str(run.agent_id))
     if run.status not in {RunStatus.FAILED.value, RunStatus.CANCELLED.value}:
         raise HTTPException(409, "Only failed or cancelled runs can be manually retried")
+    if run.delegation_revoked_at is not None:
+        raise HTTPException(
+            409,
+            "A revoked execution cannot be retried; create a new run under a current principal.",
+        )
     await enforce_runtime_policy(session, organization_id)
     task = await session.scalar(
         select(Task).where(Task.id == run.task_id, Task.organization_id == organization_id)
