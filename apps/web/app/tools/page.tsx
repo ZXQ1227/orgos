@@ -15,6 +15,15 @@ type Call = {
   input_json: Record<string, unknown>; result_json?: Record<string, unknown> | null;
   error_message?: string | null; approval_reason?: string | null; created_at: string;
 };
+type RecoveryEvent = {
+  id: string; event_type: string; actor_id: string; payload: Record<string, unknown>;
+  event_hash: string; previous_event_hash?: string | null; occurred_at: string;
+};
+type RecoveryCase = {
+  id: string; tool_call_id: string; status: string; opened_reason: string; version: number;
+  resolved_outcome?: string | null; resolution_action?: string | null;
+  chain_valid: boolean; events: RecoveryEvent[];
+};
 const statusLabel: Record<string,string> = {
   awaiting_approval:"待审批", queued:"排队中", running:"执行中", completed:"已完成",
   failed:"失败", unknown_outcome:"结果待核实", rejected:"已拒绝", cancelled:"已取消",
@@ -43,6 +52,12 @@ export default function ToolConsole() {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [approvalToken,setApprovalToken]=useState("");
+  const [recoveryCases,setRecoveryCases]=useState<RecoveryCase[]>([]);
+  const [selectedRecoveryId,setSelectedRecoveryId]=useState("");
+  const [evidenceSource,setEvidenceSource]=useState("");
+  const [evidenceSummary,setEvidenceSummary]=useState("");
+  const [evidenceReference,setEvidenceReference]=useState("");
+  const [evidenceDetails,setEvidenceDetails]=useState("{}");
 
   const refresh=useCallback(async(id:string)=>{
     if(!id)return;
@@ -85,6 +100,17 @@ export default function ToolConsole() {
     void load();const timer=window.setInterval(load,3000);
     return()=>{live=false;window.clearInterval(timer)};
   },[orgId,runId]);
+
+  useEffect(()=>{
+    if(!orgId||!approvalToken){setRecoveryCases([]);setSelectedRecoveryId("");return}
+    let live=true;
+    const load=()=>api<RecoveryCase[]>(`/organizations/${orgId}/tool-recovery/cases?status=open`,{
+      headers:{"Authorization":"Bearer " + approvalToken},
+    }).then(rows=>{if(live){setRecoveryCases(rows);if(!selectedRecoveryId&&rows[0])setSelectedRecoveryId(rows[0].id)}})
+      .catch(e=>{if(live)setError(e.message)});
+    void load();const timer=window.setInterval(load,10000);
+    return()=>{live=false;window.clearInterval(timer)};
+  },[orgId,approvalToken,selectedRecoveryId]);
 
   const grantMap=useMemo(()=>new Map(grants.map(g=>[g.tool_code,g])),[grants]);
   async function act(fn:()=>Promise<void>,message:string){
@@ -133,6 +159,54 @@ export default function ToolConsole() {
       method:"POST",body:JSON.stringify({approved,reason}),
       headers:{"Authorization":"Bearer " + approvalToken},
     })},approved?"工具调用已批准":"工具调用已拒绝");
+  }
+
+  async function addRecoveryEvidence(){
+    const selected=recoveryCases.find(item=>item.id===selectedRecoveryId);
+    if(!selected)return;
+    let details:Record<string,unknown>;
+    try{details=JSON.parse(evidenceDetails)}catch{setError("证据详情必须是有效 JSON");return}
+    await act(async()=>{
+      await api(`/organizations/${orgId}/tool-recovery/cases/${selected.id}/evidence`,{
+        method:"POST",
+        headers:{"Authorization":"Bearer " + approvalToken},
+        body:JSON.stringify({
+          evidence_type:"downstream_lookup",source:evidenceSource,
+          reference:evidenceReference||null,summary:evidenceSummary,details,
+        }),
+      });
+      const rows=await api<RecoveryCase[]>(`/organizations/${orgId}/tool-recovery/cases?status=open`,{
+        headers:{"Authorization":"Bearer " + approvalToken},
+      });
+      setRecoveryCases(rows);
+    },"外部证据已追加");
+  }
+
+  async function decideRecovery(outcome:"confirmed_succeeded"|"confirmed_not_executed"|"inconclusive"){
+    const selected=recoveryCases.find(item=>item.id===selectedRecoveryId);
+    if(!selected)return;
+    const reason=window.prompt("填写核实依据与决策理由");
+    if(!reason||reason.trim().length<3)return;
+    let verifiedResult:Record<string,unknown>|undefined;
+    if(outcome==="confirmed_succeeded"){
+      const raw=window.prompt("粘贴从下游系统核实的结果 JSON");
+      if(!raw)return;
+      try{verifiedResult=JSON.parse(raw)}catch{setError("核实结果必须是有效 JSON");return}
+    }
+    await act(async()=>{
+      await api(`/organizations/${orgId}/tool-recovery/cases/${selected.id}/resolve`,{
+        method:"POST",
+        headers:{"Authorization":"Bearer " + approvalToken},
+        body:JSON.stringify({
+          expected_version:selected.version,outcome,reason,verified_result:verifiedResult||null,
+        }),
+      });
+      const rows=await api<RecoveryCase[]>(`/organizations/${orgId}/tool-recovery/cases?status=open`,{
+        headers:{"Authorization":"Bearer " + approvalToken},
+      });
+      setRecoveryCases(rows);
+      if(!rows.some(item=>item.id===selectedRecoveryId))setSelectedRecoveryId(rows[0]?.id||"");
+    },outcome==="inconclusive"?"已记录暂缓决定":"恢复决策已提交");
   }
 
   if(loading)return <main className="loading">正在加载工具控制台…</main>;
@@ -184,6 +258,43 @@ export default function ToolConsole() {
               </div>
             </article>
           })}</div>
+        </section>
+        <section className="panel-card">
+          <div className="panel-heading"><div><h2>Unknown Outcome 恢复中心</h2><p>{recoveryCases.length} 个待核实案例 · 先收集下游证据，再做恢复决策</p></div></div>
+          {!approvalToken?<div className="empty-state">输入有 tool.recovery.manage 权限的身份令牌以查看恢复案例。</div>:
+          recoveryCases.length===0?<div className="empty-state">当前没有待核实案例。</div>:<div className="recovery-layout">
+            <div className="recovery-case-list">{recoveryCases.map(item=><button key={item.id}
+              className={selectedRecoveryId===item.id?"recovery-case selected":"recovery-case"}
+              onClick={()=>setSelectedRecoveryId(item.id)}>
+              <strong>{item.opened_reason}</strong><small>{item.tool_call_id.slice(0,8)} · v{item.version}</small>
+            </button>)}</div>
+            {(()=>{const selected=recoveryCases.find(item=>item.id===selectedRecoveryId);if(!selected)return null;return <div className="recovery-detail">
+              <div className="tool-card-top"><strong>核实案例 {selected.id.slice(0,8)}</strong><span className={selected.chain_valid?"pill completed":"pill failed"}>{selected.chain_valid?"审计链有效":"审计链异常"}</span></div>
+              <p>Tool Call：{selected.tool_call_id}</p>
+              <p>事件记录：{selected.events.length} 条</p>
+              <div className="recovery-events">{selected.events.map(event=><div key={event.id} className="recovery-event">
+                <strong>{event.event_type}</strong><small>{event.actor_id} · {new Date(event.occurred_at).toLocaleString()}</small>
+                <code>{event.event_hash}</code>
+                {event.payload.summary&&<p>{String(event.payload.summary)}</p>}
+                {event.payload.reason&&<p>{String(event.payload.reason)}</p>}
+              </div>)}</div>
+              <div className="recovery-evidence-form">
+                <h3>追加外部证据</h3>
+                <input value={evidenceSource} onChange={e=>setEvidenceSource(e.target.value)} placeholder="证据来源，例如 billing-api"/>
+                <input value={evidenceReference} onChange={e=>setEvidenceReference(e.target.value)} placeholder="外部请求 ID / 交易流水号（可选）"/>
+                <textarea value={evidenceSummary} onChange={e=>setEvidenceSummary(e.target.value)} placeholder="描述你在下游系统看到的事实"/>
+                <textarea value={evidenceDetails} onChange={e=>setEvidenceDetails(e.target.value)} rows={3} />
+                <button disabled={busy||!evidenceSource.trim()||evidenceSummary.trim().length<3} onClick={addRecoveryEvidence}>追加证据</button>
+              </div>
+              <div className="recovery-decisions">
+                <h3>核实结果与恢复决策</h3>
+                <p>确认成功需要提供已核实的结果 JSON；确认未执行会重新排队，并清除旧审批；结果仍不明确则保持案例打开。</p>
+                <button className="primary-button compact" disabled={busy} onClick={()=>decideRecovery("confirmed_succeeded")}>确认已成功</button>
+                <button disabled={busy} onClick={()=>decideRecovery("confirmed_not_executed")}>确认未执行，重新排队</button>
+                <button className="subtle-danger" disabled={busy} onClick={()=>decideRecovery("inconclusive")}>仍不确定，继续调查</button>
+              </div>
+            </div>})()}
+          </div>}
         </section>
         <section className="panel-card">
           <div className="panel-heading"><div><h2>工具调用记录</h2><p>{selectedRun?selectedRun.id:"尚未选择执行 Run"} · 每次调用均保留输入摘要、结果摘要和审计状态</p></div></div>
