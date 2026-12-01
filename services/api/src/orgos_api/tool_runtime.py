@@ -968,6 +968,18 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
             await ensure_tool_recovery_case(
                 session, call, "tool_worker_interrupted"
             )
+            # A committed invocation record proves issuance, not receipt of its
+            # result. If the Worker lease expires, the Sandbox may have run even
+            # when the Worker never committed the response. Preserve that ambiguity.
+            invocations = await session.scalars(
+                select(SandboxInvocation).where(
+                    SandboxInvocation.tool_call_id == call.id,
+                    SandboxInvocation.status == "issued",
+                ).with_for_update()
+            )
+            for invocation in invocations.all():
+                invocation.status = "unknown_outcome"
+                invocation.completed_at = now
             session.add(AgentRunEvent(
                 organization_id=call.organization_id,
                 run_id=call.run_id,
