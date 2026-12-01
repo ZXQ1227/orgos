@@ -43,7 +43,7 @@ def verify_signed_evidence(
     """Verify an adapter receipt signed with the source-specific HMAC key.
 
     Keys are supplied as a JSON object in ORGOS_RECOVERY_EVIDENCE_HMAC_KEYS,
-    mapping exact source identifiers to high-entropy shared secrets.
+    mapping "<organization-uuid>:<source-id>" to high-entropy shared secrets.
     """
     if not signature:
         return {"verified": False, "method": "unsigned_operator_assertion", "key_id": None}
