@@ -57,7 +57,7 @@ async def seed() -> str:
         "agent_ids": [str(agent_id)],
         "permissions": ["tool.invoke"],
     }
-    code = "import time\\ntime.sleep(3)\\nprint('worker-crash-probe')\\n"
+    code = "import time\\ntime.sleep(4)\\nprint('worker-crash-probe')\\n"
     async with factory() as session:
         organization = Organization(
             id=org_id, name="Worker Crash E2E", slug=f"worker-crash-{org_id.hex[:12]}"
@@ -153,9 +153,11 @@ async def wait_for_issued_invocation(call_id: str) -> None:
             call = await session.scalar(
                 select(AgentToolCall).where(AgentToolCall.id == call_id)
             )
-            if call is not None and call.status in {"failed", "cancelled", "unknown_outcome"}:
+            if call is not None and call.status in {
+                "completed", "failed", "cancelled", "unknown_outcome"
+            }:
                 raise AssertionError(
-                    "ToolCall terminated before Sandbox dispatch: "
+                    "ToolCall left the crash window before Worker termination: "
                     f"status={call.status}, error_code={call.error_code}, "
                     f"error_message={call.error_message}"
                 )
