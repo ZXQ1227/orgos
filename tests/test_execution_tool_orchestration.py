@@ -18,6 +18,7 @@ from orgos_api.models import (
     Base,
     ToolDefinition,
 )
+from orgos_api.worker_identity import verify_worker_delegation
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
@@ -177,6 +178,13 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
+    async with get_session_factory()() as session:
+        persisted_run = await session.get(AgentRun, run_id)
+        assert persisted_run is not None
+        delegated_actor = verify_worker_delegation(persisted_run)
+        assert delegated_actor["sub"] == "user:test-suite"
+        assert delegated_actor["org_ids"] == [organization_id]
+        assert delegated_actor["agent_ids"] == [agent_id]
 
     provider_requests: list[dict] = []
 
