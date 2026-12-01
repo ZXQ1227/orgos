@@ -88,6 +88,13 @@ async def authorize_api_request(
         agent_match = re.search(r"/agents/([^/]+)(?:/|$)", path)
         agent_id = agent_match.group(1) if agent_match else None
         require_scoped_permission(actor, organization_id, permission, agent_id)
+    elif path == "/api/v1/identity-revocations":
+        if (
+            "identity.revoke.global" not in actor["permissions"]
+            and "org.admin" not in actor["permissions"]
+            and "*" not in actor["permissions"]
+        ):
+            raise HTTPException(403, "Actor lacks identity.revoke.global permission.")
     elif path == "/api/v1/organizations":
         permission = permission_for_request(request.method, path)
         if (
