@@ -2,10 +2,9 @@ import base64
 import hashlib
 import json
 import time
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from typing import Any
 from uuid import uuid4
-
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from orgos_api.config import settings
 
