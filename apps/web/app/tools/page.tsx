@@ -54,7 +54,12 @@ export default function ToolConsole() {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [approvalToken,setApprovalToken]=useState("");
-  useEffect(()=>{setApprovalToken(window.sessionStorage.getItem("orgos_access_token")||"")},[]);
+  useEffect(()=>{
+    const syncToken=()=>setApprovalToken(window.sessionStorage.getItem("orgos_access_token")||"");
+    syncToken();
+    window.addEventListener("orgos-auth-token-change",syncToken);
+    return ()=>window.removeEventListener("orgos-auth-token-change",syncToken);
+  },[]);
   const [recoveryCases,setRecoveryCases]=useState<RecoveryCase[]>([]);
   const [selectedRecoveryId,setSelectedRecoveryId]=useState("");
   const [evidenceSource,setEvidenceSource]=useState("");
@@ -232,7 +237,7 @@ export default function ToolConsole() {
         <div className="panel" style={{marginBottom:16}}>
           <label htmlFor="approval-token">API / 审批身份令牌</label>
           <input id="approval-token" type="password" autoComplete="off" value={approvalToken}
-            onChange={event=>{const value=event.target.value;setApprovalToken(value);if(value.trim())window.sessionStorage.setItem("orgos_access_token",value.trim());else window.sessionStorage.removeItem("orgos_access_token")}}
+            onChange={event=>{const value=event.target.value;setApprovalToken(value);if(value.trim())window.sessionStorage.setItem("orgos_access_token",value.trim());else window.sessionStorage.removeItem("orgos_access_token");window.dispatchEvent(new Event("orgos-auth-token-change"))}}
             placeholder="粘贴由身份服务签发的短时 Bearer Token" />
           <small>令牌仅保存在当前页面内存中。按操作需要 tool.invoke、tool.grant、tool.registry.manage、tool.approve 或 tool.recovery.manage；高风险审批还需要 tool.approve.high，并限定组织与 Agent 范围。</small>
         </div>
