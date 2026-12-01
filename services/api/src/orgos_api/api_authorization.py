@@ -20,7 +20,9 @@ def permission_for_request(method: str, path: str) -> str:
     verb = method.upper()
     if normalized == "/api/v1/organizations":
         return "org.create" if verb == "POST" else "org.list"
-    if normalized.endswith("/audit-events") and "/tool-calls/" not in normalized:
+    if "/tool-calls/" in normalized and normalized.endswith("/audit-events"):
+        return "tool.audit.read"
+    if normalized.endswith("/audit-events"):
         return "org.audit.read"
     if "/tool-recovery/" in f"{normalized}/":
         return "tool.recovery.manage"
@@ -44,6 +46,8 @@ def permission_for_request(method: str, path: str) -> str:
         return "dispatch.approve"
     if normalized.endswith("/dispatch/recommendations") and verb == "POST":
         return "dispatch.recommend"
+    if normalized.endswith("/plans") and verb == "POST":
+        return "planning.write"
     if "/plans/" in normalized and normalized.endswith("/decision"):
         return "planning.approve"
     if "/plans/" in normalized and normalized.endswith("/apply"):
