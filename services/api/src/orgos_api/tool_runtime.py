@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context, current_actor_identity
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.models import (
     AgentRun,
@@ -27,6 +28,7 @@ from orgos_api.worker_identity import (
     WorkerDelegationError,
     bind_worker_identity,
     verify_worker_delegation,
+    ensure_worker_delegation_active,
 )
 
 MAX_TOOL_INPUT_BYTES = 32_000
@@ -114,8 +116,7 @@ async def create_tool_call(
         raise HTTPException(404, "Execution run not found.")
     actor = current_actor_context.get()
     if actor is not None:
-        from orgos_api.approval_auth import require_scoped_permission
-
+        ensure_worker_delegation_active(actor)
         require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
     if run.status != "running" or run.cancel_requested_at is not None:
         raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
