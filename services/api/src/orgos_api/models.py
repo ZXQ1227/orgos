@@ -389,6 +389,7 @@ class ToolDefinition(Base):
     risk_level: Mapped[str] = mapped_column(String(24), nullable=False)
     requires_approval: Mapped[bool] = mapped_column(default=False, nullable=False)
     execution_mode: Mapped[str] = mapped_column(String(40), nullable=False)
+    side_effect_mode: Mapped[str] = mapped_column(String(24), default="non_idempotent", nullable=False)
     input_schema: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
@@ -410,6 +411,7 @@ class AgentToolGrant(Base):
     )
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     granted_by: Mapped[str] = mapped_column(String(160), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -439,6 +441,7 @@ class AgentToolCall(Base):
         String(100), ForeignKey("tool_definitions.code", ondelete="RESTRICT"), nullable=False
     )
     tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    side_effect_mode: Mapped[str] = mapped_column(String(24), default="non_idempotent", nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     input_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -452,9 +455,12 @@ class AgentToolCall(Base):
     approved_by: Mapped[str | None] = mapped_column(String(160))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_scope_hash: Mapped[str | None] = mapped_column(String(64))
     approval_reason: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_owner: Mapped[str | None] = mapped_column(String(200))
+    lease_generation: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lease_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

@@ -38,7 +38,7 @@ type Usage = {
 type Tab = "overview" | "runs" | "governance";
 const labels: Record<string,string> = {
   awaiting_approval:"待审批", queued:"排队中", running:"执行中", retry_wait:"等待重试",
-  completed:"已完成", failed:"失败", cancelled:"已取消", rejected:"已拒绝",
+  completed:"已完成", failed:"失败", unknown_outcome:"结果待核实", cancelled:"已取消", rejected:"已拒绝",
 };
 const riskLabels: Record<string,string> = { low:"低风险", medium:"中风险", high:"高风险", critical:"关键风险" };
 const active = ["awaiting_approval","queued","running","retry_wait"];

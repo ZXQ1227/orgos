@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import hashlib
 import json
 import math
@@ -23,6 +24,23 @@ from orgos_api.models import (
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
+
+
+def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
+    return _json_hash({
+        "organization_id": str(call.organization_id),
+        "run_id": str(call.run_id),
+        "agent_id": str(call.agent_id),
+        "tool_code": call.tool_code,
+        "tool_version": call.tool_version,
+        "input_hash": call.input_hash,
+        "risk_level": call.risk_level,
+        "requires_approval": call.requires_approval,
+        "side_effect_mode": call.side_effect_mode,
+        "grant_id": str(grant.id),
+        "grant_revision": grant.revision,
+        "grant_enabled": grant.enabled,
+    })
 
 
 def _json_hash(value: dict) -> str:
@@ -136,6 +154,7 @@ async def create_tool_call(
         agent_id=run.agent_id,
         tool_code=tool_code,
         tool_version=tool.version,
+        side_effect_mode=tool.side_effect_mode,
         idempotency_key=idempotency_key,
         input_json=input_data,
         input_hash=input_hash,
@@ -184,6 +203,7 @@ async def approve_tool_call(
     call_id: UUID,
     approved: bool,
     reason: str,
+    actor_id: str,
 ) -> AgentToolCall:
     call = await session.scalar(
         select(AgentToolCall).where(
@@ -205,12 +225,22 @@ async def approve_tool_call(
         or parent.cancel_requested_at is not None
     ):
         raise HTTPException(409, "Parent Agent run is no longer active.")
+    grant = await session.scalar(select(AgentToolGrant).where(
+        AgentToolGrant.organization_id == organization_id,
+        AgentToolGrant.agent_id == call.agent_id,
+        AgentToolGrant.tool_code == call.tool_code,
+        AgentToolGrant.enabled.is_(True),
+    ))
+    if grant is None:
+        raise HTTPException(409, "Agent tool grant was revoked; approval is unavailable.")
+    scope_hash = _approval_scope_hash(call, grant)
     linked = await session.scalar(select(AgentRunEvent.id).where(
         AgentRunEvent.run_id == call.run_id,
         AgentRunEvent.event_type == "tool.call_linked",
         AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
     ))
-    call.approved_by = "human:local-dev"
+    call.approved_by = actor_id
+    call.approval_scope_hash = scope_hash
     call.approved_at = datetime.now(UTC)
     call.approval_expires_at = call.approved_at + timedelta(minutes=15)
     call.approval_reason = reason
@@ -226,19 +256,21 @@ async def approve_tool_call(
         payload={
             "tool_call_id": str(call.id), "tool_code": call.tool_code,
             "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_scope_hash": scope_hash,
             "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
         },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id="human:local-dev",
+        actor_id=actor_id,
         action="tool_call.approved" if approved else "tool_call.rejected",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
         payload={
             "tool_call_id": str(call.id), "tool_code": call.tool_code,
             "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_scope_hash": scope_hash,
             "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
         },
     ))
@@ -281,19 +313,48 @@ async def claim_tool_call(
         return None
     now = datetime.now(UTC)
     call.status = "running"
-    call.started_at = now
+    call.started_at = call.started_at or now
     call.lease_owner = worker_id
-    call.lease_expires_at = now + timedelta(seconds=180)
+    call.lease_generation += 1
+    call.lease_heartbeat_at = now
+    call.lease_expires_at = now + timedelta(seconds=settings.tool_lease_seconds)
     await session.commit()
     await session.refresh(call)
     return call
 
 
+async def renew_tool_call_lease(
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str,
+    lease_generation: int,
+) -> bool:
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call_id,
+            AgentToolCall.status == "running",
+            AgentToolCall.lease_owner == worker_id,
+            AgentToolCall.lease_generation == lease_generation,
+            AgentToolCall.lease_expires_at > datetime.now(UTC),
+        ).with_for_update()
+    )
+    if call is None:
+        return False
+    now = datetime.now(UTC)
+    call.lease_heartbeat_at = now
+    call.lease_expires_at = now + timedelta(seconds=settings.tool_lease_seconds)
+    await session.commit()
+    return True
+
+
 async def execute_tool_call(
-    session: AsyncSession, call_id: UUID, worker_id: str | None = None
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str | None = None,
+    lease_generation: int | None = None,
 ) -> AgentToolCall:
     call = await session.scalar(
-        select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
+        select(AgentToolCall).where(AgentToolCall.id == call_id)
     )
     if call is None or call.status != "running":
         raise RuntimeError("Tool call is not claimed.")
@@ -301,6 +362,10 @@ async def execute_tool_call(
         call.lease_owner != worker_id
         or call.lease_expires_at is None
         or call.lease_expires_at <= datetime.now(UTC)
+        or (
+            lease_generation is not None
+            and call.lease_generation != lease_generation
+        )
     ):
         raise RuntimeError("Worker does not own the active tool-call lease.")
     tool = await session.get(ToolDefinition, call.tool_code)
@@ -328,12 +393,17 @@ async def execute_tool_call(
             or not call.approved_by
             or call.approval_expires_at is None
             or call.approval_expires_at <= datetime.now(UTC)
+            or grant is None
+            or not call.approval_scope_hash
+            or call.approval_scope_hash != _approval_scope_hash(call, grant)
         ):
-            raise ValueError("Tool call requires a current, recorded human approval.")
+            raise ValueError("Tool call requires a current approval bound to its exact execution scope.")
         if tool is None or not tool.enabled:
             raise ValueError("Tool is no longer enabled.")
         if tool.version != call.tool_version:
             raise ValueError("Tool version changed after the call was created.")
+        if tool.side_effect_mode != call.side_effect_mode:
+            raise ValueError("Tool side-effect policy changed after the call was created.")
         if tool.requires_approval and not call.requires_approval:
             raise ValueError("Tool now requires approval; the call must be recreated.")
         if _json_hash(call.input_json) != call.input_hash:
@@ -372,6 +442,14 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
+    except httpx.TimeoutException:
+        call.status = "unknown_outcome"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "tool_execution_timeout"
+        call.error_message = (
+            "Tool execution timed out. The external side-effect outcome cannot be confirmed; "
+            "automatic replay is disabled."
+        )
     except (
         ValueError,
         ArithmeticError,
@@ -387,6 +465,23 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
         call.error_message = str(exc)[:2000]
+    if worker_id is not None:
+        execution_status = call.status
+        with session.no_autoflush:
+            await session.refresh(
+                call,
+                attribute_names=["status", "lease_owner", "lease_generation", "lease_expires_at"],
+            )
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or call.lease_generation != lease_generation
+            or call.lease_expires_at is None
+            or call.lease_expires_at <= datetime.now(UTC)
+        ):
+            raise RuntimeError("Tool execution lease was lost before result commit.")
+        call.status = execution_status
+
     session.add(AgentRunEvent(
         organization_id=call.organization_id,
         run_id=call.run_id,
@@ -425,7 +520,7 @@ async def resume_parent_after_tool_call(
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
-    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled", "unknown_outcome"}:
         return False
     parent = await session.scalar(
         select(AgentRun).where(
@@ -523,26 +618,79 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     )
     recovered = list(rows.all())
     for call in recovered:
-        call.status = "failed"
-        call.completed_at = now
         call.lease_owner = None
         call.lease_expires_at = None
-        call.error_code = "tool_worker_interrupted"
-        call.error_message = (
-            "Worker stopped after claiming this call. Execution outcome is unknown; "
-            "the call was not replayed to avoid duplicate side effects."
-        )
-        session.add(AgentRunEvent(
-            organization_id=call.organization_id,
-            run_id=call.run_id,
-            event_type="tool.call_failed",
-            payload={
-                "tool_call_id": str(call.id),
-                "tool_code": call.tool_code,
-                "error_code": call.error_code,
-            },
-            occurred_at=datetime.now(UTC),
-        ))
+        if call.side_effect_mode == "pure":
+            call.status = "queued"
+            call.error_code = None
+            call.error_message = None
+            session.add(AgentRunEvent(
+                organization_id=call.organization_id,
+                run_id=call.run_id,
+                event_type="tool.call_requeued",
+                payload={
+                    "tool_call_id": str(call.id),
+                    "tool_code": call.tool_code,
+                    "lease_generation": call.lease_generation,
+                    "reason": "expired_pure_execution_lease",
+                },
+                occurred_at=now,
+            ))
+        else:
+            call.status = "unknown_outcome"
+            call.completed_at = now
+            call.error_code = "tool_worker_interrupted"
+            call.error_message = (
+                "Worker stopped after claiming this call. Execution outcome is unknown; "
+                "automatic replay is disabled for this side-effect mode."
+            )
+            session.add(AgentRunEvent(
+                organization_id=call.organization_id,
+                run_id=call.run_id,
+                event_type="tool.call_unknown_outcome",
+                payload={
+                    "tool_call_id": str(call.id),
+                    "tool_code": call.tool_code,
+                    "error_code": call.error_code,
+                    "side_effect_mode": call.side_effect_mode,
+                    "lease_generation": call.lease_generation,
+                },
+                occurred_at=now,
+            ))
     if recovered:
         await session.commit()
     return len(recovered)
+
+
+async def execute_tool_call_with_heartbeat(
+    session_factory,
+    call_id: UUID,
+    worker_id: str,
+    lease_generation: int,
+) -> AgentToolCall:
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(
+                    stop.wait(), timeout=settings.tool_lease_heartbeat_seconds
+                )
+                return
+            except TimeoutError:
+                async with session_factory() as heartbeat_session:
+                    renewed = await renew_tool_call_lease(
+                        heartbeat_session, call_id, worker_id, lease_generation
+                    )
+                if not renewed:
+                    return
+
+    heartbeat_task = asyncio.create_task(heartbeat())
+    try:
+        async with session_factory() as execution_session:
+            return await execute_tool_call(
+                execution_session, call_id, worker_id, lease_generation
+            )
+    finally:
+        stop.set()
+        await heartbeat_task

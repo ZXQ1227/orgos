@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     agent_runtime_output_price_per_1m_micros: int | None = None
     sandbox_socket_path: str = "/run/orgos-sandbox/sandbox.sock"
     sandbox_python_enabled: bool = False
+    tool_lease_seconds: int = 180
+    tool_lease_heartbeat_seconds: int = 30
+    approval_token_secret: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 

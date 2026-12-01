@@ -8,6 +8,8 @@ from orgos_api.tool_runtime import (
     _calculate,
     _json_hash,
     execute_tool_call,
+    recover_interrupted_tool_calls,
+    renew_tool_call_lease,
     resume_parent_after_tool_call,
 )
 
@@ -133,6 +135,7 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
         agent_id=uuid4(),
         tool_code="calculator",
         tool_version="1.0.0",
+        side_effect_mode="pure",
         status="running",
         input_json={"expression": "6 * 7"},
         input_hash=_json_hash({"expression": "6 * 7"}),
@@ -150,6 +153,7 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
+        side_effect_mode="pure",
         requires_approval=False,
         input_schema={
             "type": "object",
@@ -199,6 +203,7 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
     tool = SimpleNamespace(
         enabled=True,
         version="2.0.0",
+        side_effect_mode="non_idempotent",
         requires_approval=False,
         input_schema={"type": "object"},
     )
@@ -243,6 +248,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
+        side_effect_mode="non_idempotent",
         requires_approval=True,
         input_schema={
             "type": "object",
@@ -263,7 +269,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
 
     assert result.status == "failed"
     assert result.error_code == "tool_execution_failed"
-    assert "current, recorded human approval" in result.error_message
+    assert "current approval bound to its exact execution scope" in result.error_message
 
 
 @pytest.mark.asyncio
@@ -301,3 +307,64 @@ async def test_execute_tool_call_rejects_expired_lease_even_for_owner() -> None:
         await execute_tool_call(session, call.id, "worker-a")
 
     session.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_renew_tool_call_lease_requires_current_owner_and_generation() -> None:
+    call = SimpleNamespace(
+        lease_heartbeat_at=None,
+        lease_expires_at=None,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        commit=AsyncMock(),
+    )
+
+    renewed = await renew_tool_call_lease(
+        session, uuid4(), "worker-a", 4
+    )
+
+    assert renewed is True
+    assert call.lease_heartbeat_at is not None
+    assert call.lease_expires_at > call.lease_heartbeat_at
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None:
+    pure = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), run_id=uuid4(),
+        side_effect_mode="pure", lease_owner="dead-worker",
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        lease_generation=2, status="running", error_code="old",
+        error_message="old", completed_at=None, tool_code="calculator",
+    )
+    side_effecting = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), run_id=uuid4(),
+        side_effect_mode="non_idempotent", lease_owner="dead-worker",
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        lease_generation=7, status="running", error_code=None,
+        error_message=None, completed_at=None, tool_code="external_action",
+    )
+    result = SimpleNamespace(all=lambda: [pure, side_effecting])
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=result),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    recovered = await recover_interrupted_tool_calls(session)
+
+    assert recovered == 2
+    assert pure.status == "queued"
+    assert pure.lease_owner is None
+    assert pure.error_code is None
+    assert side_effecting.status == "unknown_outcome"
+    assert side_effecting.error_code == "tool_worker_interrupted"
+    assert side_effecting.lease_owner is None
+    event_types = [
+        item.args[0].event_type for item in session.add.call_args_list
+    ]
+    assert "tool.call_requeued" in event_types
+    assert "tool.call_unknown_outcome" in event_types
+    session.commit.assert_awaited_once()
