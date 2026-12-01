@@ -78,3 +78,16 @@ def current_actor_identity() -> tuple[str, str]:
     if actor is None:
         return "system", "system:unknown"
     return actor.get("actor_type", "human"), actor["sub"]
+
+
+def current_actor_agent_ids() -> list[str] | None:
+    actor = current_actor_context.get()
+    if actor is None or "*" in actor["agent_ids"]:
+        return None
+    return actor["agent_ids"]
+
+
+def require_current_agent_scope(agent_id: str) -> None:
+    allowed = current_actor_agent_ids()
+    if allowed is not None and agent_id not in allowed:
+        raise HTTPException(403, "Actor is outside this Agent scope.")
