@@ -53,7 +53,7 @@ final class LauncherModel: ObservableObject {
             "SANDBOX_PYTHON_ENABLED": "false",
             "TOOL_LEASE_SECONDS": "180",
             "TOOL_LEASE_HEARTBEAT_SECONDS": "30",
-            "ORGOS_RECOVERY_EVIDENCE_HMAC_KEYS": "{}",
+            "RECOVERY_EVIDENCE_HMAC_KEYS": "{}",
             "APPROVAL_TOKEN_SECRET": Self.secret()
         ]
         try write(values)
