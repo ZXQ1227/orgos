@@ -1,6 +1,6 @@
 """Add tamper-evident hash chaining to recovery events.
 
-Revision ID: 0014_tool_recovery_event_hash_chain
+Revision ID: 0014_tool_recovery_hash
 Revises: 0013_tool_recovery_cases
 """
 import hashlib
@@ -10,7 +10,7 @@ from datetime import UTC
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0014_tool_recovery_event_hash_chain"
+revision = "0014_tool_recovery_hash"
 down_revision = "0013_tool_recovery_cases"
 branch_labels = None
 depends_on = None
