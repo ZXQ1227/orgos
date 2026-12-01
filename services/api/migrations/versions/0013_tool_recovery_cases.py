@@ -85,7 +85,8 @@ def upgrade() -> None:
         connection.execute(
             sa.text(
                 "INSERT INTO tool_recovery_cases "
-                "(id, organization_id, tool_call_id, status, opened_reason, opened_at, version, created_at, updated_at) "
+                "(id, organization_id, tool_call_id, status, opened_reason, opened_at, version, "
+                "created_at, updated_at) "
                 "VALUES (:id, :organization_id, :tool_call_id, 'open', :reason, :now, 1, :now, :now)"
             ),
             {
