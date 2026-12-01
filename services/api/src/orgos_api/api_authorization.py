@@ -1,15 +1,18 @@
 import re
 from contextvars import ContextVar
 from typing import Any
+from uuid import UUID
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.approval_auth import _parse_actor, require_scoped_permission
+from orgos_api.dependencies import get_session
+from orgos_api.identity_revocation import assert_identity_active
 
 current_actor_context: ContextVar[dict[str, Any] | None] = ContextVar(
     "orgos_current_actor", default=None
 )
-
 
 _ORGANIZATION_PATH = re.compile(r"^/api/v1/organizations/([^/]+)(?:/|$)")
 
@@ -23,6 +26,8 @@ def permission_for_request(method: str, path: str) -> str:
         return "tool.audit.read"
     if normalized.endswith("/audit-events"):
         return "org.audit.read"
+    if "/identity-revocations" in normalized and verb == "POST":
+        return "identity.revoke"
     if "/tool-recovery/" in f"{normalized}/":
         return "tool.recovery.manage"
     if "/tool-registry/" in normalized and verb in {"PUT", "PATCH", "POST", "DELETE"}:
@@ -62,13 +67,23 @@ def permission_for_request(method: str, path: str) -> str:
     return "org.read" if verb in {"GET", "HEAD", "OPTIONS"} else "org.write"
 
 
-async def authorize_api_request(request: Request) -> dict[str, Any]:
+async def authorize_api_request(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
     actor = _parse_actor(request.headers.get("authorization"))
-    current_actor_context.set(actor)
     path = request.url.path
     match = _ORGANIZATION_PATH.match(path)
+    organization_id = match.group(1) if match else None
+    try:
+        scoped_organization_id = UUID(organization_id) if organization_id else None
+    except ValueError as exc:
+        raise HTTPException(404, "Organization not found.") from exc
+
+    # Database failure propagates and fails closed. Revocation is checked before route permissions.
+    await assert_identity_active(actor, session, scoped_organization_id)
+    current_actor_context.set(actor)
+
     if match:
-        organization_id = match.group(1)
         permission = permission_for_request(request.method, path)
         agent_match = re.search(r"/agents/([^/]+)(?:/|$)", path)
         agent_id = agent_match.group(1) if agent_match else None
