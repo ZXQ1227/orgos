@@ -53,6 +53,12 @@ async def append_tool_recovery_event(
     payload: dict,
     occurred_at: datetime | None = None,
 ) -> ToolRecoveryEvent:
+    await session.scalar(
+        select(ToolRecoveryCase).where(
+            ToolRecoveryCase.id == case.id,
+            ToolRecoveryCase.organization_id == case.organization_id,
+        ).with_for_update()
+    )
     previous = await session.scalar(
         select(ToolRecoveryEvent)
         .where(
@@ -117,6 +123,12 @@ async def ensure_tool_recovery_case(
     call: AgentToolCall,
     reason: str,
 ) -> ToolRecoveryCase:
+    await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call.id,
+            AgentToolCall.organization_id == call.organization_id,
+        ).with_for_update()
+    )
     case = await session.scalar(
         select(ToolRecoveryCase)
         .where(
