@@ -1,10 +1,13 @@
 import re
-from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 
 from fastapi import HTTPException, Request
 
 from orgos_api.approval_auth import _parse_actor, require_scoped_permission
+
+
+current_actor_context: ContextVar[dict[str, Any] | None] = ContextVar("orgos_current_actor", default=None)
 
 
 _ORGANIZATION_PATH = re.compile(r"^/api/v1/organizations/([^/]+)(?:/|$)")
@@ -52,6 +55,7 @@ def permission_for_request(method: str, path: str) -> str:
 
 async def authorize_api_request(request: Request) -> dict[str, Any]:
     actor = _parse_actor(request.headers.get("authorization"))
+    current_actor_context.set(actor)
     path = request.url.path
     match = _ORGANIZATION_PATH.match(path)
     if match:
