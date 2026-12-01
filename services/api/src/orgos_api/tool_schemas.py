@@ -15,6 +15,7 @@ class ToolDefinitionRead(BaseModel):
     execution_mode: str
     side_effect_mode: str
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
     enabled: bool
 
 
