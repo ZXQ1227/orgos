@@ -329,7 +329,10 @@ async def resolve_recovery_case(
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
         if not isinstance(call.output_schema_snapshot, dict) or not call.output_schema_snapshot:
-            raise HTTPException(409, "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.")
+            raise HTTPException(
+                409,
+                "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.",
+            )
         try:
             Draft202012Validator.check_schema(call.output_schema_snapshot)
             Draft202012Validator(call.output_schema_snapshot).validate(data.verified_result)
@@ -352,7 +355,10 @@ async def resolve_recovery_case(
             for event in evidence_records
         )
         if not evidence_binds_result:
-            raise HTTPException(409, "Signed downstream evidence must bind the exact verified result or its hash.")
+            raise HTTPException(
+                409,
+                "Signed downstream evidence must bind the exact verified result or its hash.",
+            )
         try:
             encoded = json.dumps(
                 data.verified_result,
