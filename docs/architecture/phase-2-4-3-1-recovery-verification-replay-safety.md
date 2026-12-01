@@ -25,9 +25,9 @@ orgos_api.recovery_evidence defines canonical JSON serialization and HMAC-SHA256
 3. Signs the canonical payload with the source-specific secret.
 4. Submits the receipt signature as sha256=<hex> with the evidence API.
 
-Configure ORGOS_RECOVERY_EVIDENCE_HMAC_KEYS as a JSON object mapping exact source identifiers to high-entropy shared secrets (at least 32 characters). Example shape (use a secret manager in production):
+Configure ORGOS_RECOVERY_EVIDENCE_HMAC_KEYS as a JSON object mapping organization-and-source identifiers (organization UUID + colon + exact source ID) to high-entropy shared secrets (at least 32 characters). Keys are tenant-scoped so one tenant adapter cannot sign receipts for another. Example shape (use a secret manager in production):
 
-{"billing-api":"replace-with-a-random-secret-of-at-least-32-characters"}
+{"<organization-uuid>:billing-api":"replace-with-a-random-secret-of-at-least-32-characters"}
 
 Signatures are bound to organization, case and episode, so a receipt cannot be copied to another tenant or a later episode. Receipts older than 15 minutes or with invalid/unknown signatures remain visible as unverified assertions and cannot authorize resolution. Operator notes remain useful context but never count as trusted external evidence.
 
