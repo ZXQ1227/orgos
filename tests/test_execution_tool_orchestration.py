@@ -253,11 +253,13 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         )
         assert deliverable is not None
         assert deliverable.content == "The calculation result is 42."
-        calls = await session.scalars(
-            select(AgentToolCall).where(AgentToolCall.run_id == run_id)
-        )
-        assert len(calls.all()) == 1
-        tool_call = calls.all()[0]
+        calls = (
+            await session.scalars(
+                select(AgentToolCall).where(AgentToolCall.run_id == run_id)
+            )
+        ).all()
+        assert len(calls) == 1
+        tool_call = calls[0]
         assert tool_call.input_hash
         assert tool_call.output_hash
 
