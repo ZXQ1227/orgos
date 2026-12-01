@@ -29,7 +29,11 @@ def permission_for_request(method: str, path: str) -> str:
     if "/identity-revocations" in normalized and verb == "POST":
         return "identity.revoke"
     if "/tool-recovery/" in f"{normalized}/":
-        return "tool.recovery.manage"
+        if normalized.endswith("/evidence") and verb == "POST":
+            return "tool.recovery.evidence"
+        if normalized.endswith("/resolve") and verb == "POST":
+            return "tool.recovery.resolve"
+        return "tool.recovery.read"
     if "/tool-registry/" in normalized and verb in {"PUT", "PATCH", "POST", "DELETE"}:
         return "tool.registry.manage"
     if "/tool-grants" in normalized and verb in {"POST", "PUT", "PATCH", "DELETE"}:
