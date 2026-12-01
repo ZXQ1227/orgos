@@ -29,7 +29,7 @@ class IdentityRevocationCreate(BaseModel):
 
 class IdentityRevocationRead(BaseModel):
     id: UUID
-    organization_id: UUID
+    organization_id: UUID | None
     revocation_type: str
     subject_id: str
     revoked_by: str
@@ -87,6 +87,61 @@ async def create_identity_revocation(
     return {
         "id": record.id,
         "organization_id": organization_id,
+        "revocation_type": record.revocation_type,
+        "subject_id": record.subject_id,
+        "revoked_by": record.revoked_by,
+        "revoked_by_type": record.revoked_by_type,
+        "revoked_at": record.revoked_at.isoformat(),
+    }
+
+
+global_router = APIRouter(
+    prefix="/api/v1/identity-revocations",
+    tags=["identity-security"],
+)
+
+
+@global_router.post("", response_model=IdentityRevocationRead, status_code=201)
+async def create_global_identity_revocation(
+    data: IdentityRevocationCreate,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(401, "Verified actor context is required.")
+    permissions = actor.get("permissions", [])
+    if (
+        "identity.revoke.global" not in permissions
+        and "org.admin" not in permissions
+        and "*" not in permissions
+    ):
+        raise HTTPException(403, "Actor lacks identity.revoke.global permission.")
+
+    if data.revocation_type in {"session", "token"} and not data.identifier:
+        raise HTTPException(422, "Session and token revocation require a stable sid or jti identifier.")
+    if data.revocation_type in {"subject", "service_principal"} and data.identifier is not None:
+        raise HTTPException(422, "Subject and service-principal revocation must not include an identifier.")
+
+    actor_type, actor_id = current_actor_identity()
+    record = await revoke_identity(
+        session,
+        revocation_type=data.revocation_type,
+        issuer=data.issuer,
+        subject_id=data.subject_id,
+        identifier=data.identifier,
+        organization_id=None,
+        request_key=data.request_key,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        reason=data.reason,
+    )
+    # The revocation row itself is the durable global audit record because
+    # AuditEvent is intentionally tenant-owned and requires an organization.
+    await session.commit()
+    await session.refresh(record)
+    return {
+        "id": record.id,
+        "organization_id": None,
         "revocation_type": record.revocation_type,
         "subject_id": record.subject_id,
         "revoked_by": record.revoked_by,
