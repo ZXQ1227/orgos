@@ -411,6 +411,7 @@ class AgentToolGrant(Base):
     )
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     granted_by: Mapped[str] = mapped_column(String(160), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
