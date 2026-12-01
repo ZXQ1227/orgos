@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -5,6 +6,7 @@ import pytest
 from orgos_api.config import settings
 from orgos_api.worker_identity import (
     WorkerDelegationError,
+    WorkerDelegationRevoked,
     create_worker_delegation,
     verify_worker_delegation,
 )
@@ -171,3 +173,32 @@ def test_delegation_does_not_outlive_source_access_token(
     )
     assert payload["exp"] == now + 120
     assert signature
+
+
+
+def test_delegation_rejects_a_revoked_run_before_signature_use(
+    delegation_secret: str,
+) -> None:
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:alice",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["tool.invoke"],
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    run = SimpleNamespace(
+        id=run_id,
+        organization_id=organization_id,
+        agent_id=agent_id,
+        delegation_payload=payload,
+        delegation_signature=signature,
+        delegation_revoked_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(WorkerDelegationRevoked, match="revoked"):
+        verify_worker_delegation(run)
