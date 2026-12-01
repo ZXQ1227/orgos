@@ -1,0 +1,81 @@
+import base64
+import hashlib
+import hmac
+import json
+import time
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from orgos_api.api_authorization import permission_for_request
+from orgos_api.approval_auth import _parse_actor
+from orgos_api.config import settings
+from orgos_api.main import app
+
+
+def _segment(value: dict) -> str:
+    raw = json.dumps(value, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _token(secret: str, claims: dict) -> str:
+    header = _segment({"alg": "HS256", "typ": "JWT"})
+    payload = _segment(claims)
+    signed = f"{header}.{payload}".encode()
+    signature = hmac.new(secret.encode(), signed, hashlib.sha256).digest()
+    return f"{header}.{payload}." + base64.urlsafe_b64encode(signature).decode().rstrip("=")
+
+
+def test_route_permission_mapping_is_sensitive_by_operation() -> None:
+    assert permission_for_request("GET", "/api/v1/organizations/abc/tasks") == "org.read"
+    assert permission_for_request("POST", "/api/v1/organizations/abc/tasks") == "org.write"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/execution-runs/run/tool-calls"
+    ) == "tool.invoke"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/execution-runs/run/approval"
+    ) == "execution.approve"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/resolve"
+    ) == "tool.recovery.manage"
+    assert permission_for_request(
+        "PUT", "/api/v1/organizations/abc/runtime-policy"
+    ) == "runtime.policy.manage"
+
+
+def test_api_token_rejects_missing_or_wrong_audience(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "test-api-access-token-secret-at-least-32-characters"
+    monkeypatch.setattr(settings, "api_access_token_secret", secret)
+    with pytest.raises(HTTPException) as missing:
+        _parse_actor(None)
+    assert missing.value.status_code == 401
+
+    token = _token(secret, {
+        "iss": "orgos", "aud": "another-api", "sub": "user:alice",
+        "exp": int(time.time()) + 300, "org_ids": [str(uuid4())],
+        "agent_ids": ["*"], "permissions": ["*"],
+    })
+    with pytest.raises(HTTPException) as wrong_audience:
+        _parse_actor(f"Bearer {token}")
+    assert wrong_audience.value.status_code == 401
+
+
+def test_business_api_requires_authentication_and_health_remains_public(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api.api_authorization import authorize_api_request
+
+    monkeypatch.setattr(
+        settings, "api_access_token_secret",
+        "test-api-access-token-secret-at-least-32-characters",
+    )
+    previous = app.dependency_overrides.pop(authorize_api_request, None)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/health/live").status_code == 200
+            assert client.get("/api/v1/organizations").status_code == 401
+    finally:
+        if previous is not None:
+            app.dependency_overrides[authorize_api_request] = previous
