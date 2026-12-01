@@ -647,6 +647,12 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
             "The initiating identity delegation is missing, invalid, or expired.", False,
         )
         return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal no longer has permission to execute this Agent Run.", False,
+        )
+        return await session.get(AgentRun, run_id)
     with bind_worker_identity(actor):
         return await _execute_run_with_delegated_identity(session, run_id, worker_id)
 
@@ -751,6 +757,12 @@ async def _execute_run_with_delegated_identity(
         await record_failure(
             session, run_id, worker_id, "worker_delegation_invalid",
             "The initiating identity delegation expired during provider execution.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal is not authorized to continue this Agent Run.", False,
         )
         return await session.get(AgentRun, run_id)
 
