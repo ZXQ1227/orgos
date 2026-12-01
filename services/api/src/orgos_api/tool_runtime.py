@@ -344,9 +344,6 @@ async def claim_tool_call(
         else:
             raise WorkerDelegationError("Parent execution run is missing.")
     except WorkerDelegationRevoked:
-        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
-            sandbox_invocation.status = "rejected"
-            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_revoked"
@@ -369,9 +366,6 @@ async def claim_tool_call(
         await session.commit()
         return None
     except WorkerDelegationError:
-        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
-            sandbox_invocation.status = "rejected"
-            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
