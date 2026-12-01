@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**"]
+    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-3-desktop-onboarding"]
   pull_request:
   workflow_dispatch:
 
@@ -72,7 +72,7 @@ jobs:
       - name: Validate Compose configuration
         run: docker compose config --quiet
       - name: Build and start local stack
-        run: docker compose up -d --build postgres redis minio api worker sandbox-socket-init sandbox tool-worker
+        run: docker compose up -d --build postgres redis minio api web worker sandbox-socket-init sandbox tool-worker
       - name: Wait for API readiness
         run: |
           for attempt in $(seq 1 30); do
@@ -91,6 +91,17 @@ jobs:
             -d '{"name":"CI Tool Runtime","slug":"ci-tool-runtime"}' | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
           curl --fail --silent --show-error "http://127.0.0.1:8000/api/v1/organizations/$org_id/tool-registry" \
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
+      - name: Verify web workbench readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs web api
+          exit 1
       - name: Stop local stack
         if: always()
         run: docker compose down -v
