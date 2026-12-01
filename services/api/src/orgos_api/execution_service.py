@@ -148,7 +148,7 @@ def add_event(session: AsyncSession, run: AgentRun, kind: str, payload: dict | N
     ))
 
 
-async def _mark_run_cancelled_for_revocation(
+async def _mark_run_cancelled(
     session: AsyncSession, run_id: UUID, worker_id: str | None = None
 ) -> AgentRun | None:
     run = await session.scalar(
@@ -166,13 +166,20 @@ async def _mark_run_cancelled_for_revocation(
     }:
         run.status = RunStatus.CANCELLED.value
         run.completed_at = datetime.now(UTC)
-        run.error_code = "worker_delegation_revoked"
-        run.error_message = "The initiating execution delegation was revoked."
+        revoked = run.delegation_revoked_at is not None
+        run.error_code = (
+            "worker_delegation_revoked" if revoked else "execution_cancelled"
+        )
+        run.error_message = (
+            "The initiating execution delegation was revoked."
+            if revoked
+            else run.cancel_reason or "Execution cancellation was requested."
+        )
         run.lease_owner = None
         run.lease_expires_at = None
         add_event(
             session, run, "run.cancelled",
-            {"reason": "delegation_revoked"},
+            {"reason": "delegation_revoked" if revoked else "cancel_requested"},
         )
         await session.commit()
         await session.refresh(run)
@@ -436,12 +443,12 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
     if run is None:
         return None
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
-        await _mark_run_cancelled_for_revocation(session, run.id)
+        await _mark_run_cancelled(session, run.id)
         return None
     try:
         verify_worker_delegation(run)
     except WorkerDelegationRevoked:
-        await _mark_run_cancelled_for_revocation(session, run.id)
+        await _mark_run_cancelled(session, run.id)
         return None
     except WorkerDelegationError:
         run.status = RunStatus.FAILED.value
@@ -629,7 +636,7 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     try:
         actor = verify_worker_delegation(run)
     except WorkerDelegationRevoked:
-        return await _mark_run_cancelled_for_revocation(session, run_id, worker_id)
+        return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
         await record_failure(
             session, run_id, worker_id, "worker_delegation_invalid",
@@ -647,11 +654,11 @@ async def _execute_run_with_delegated_identity(
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         raise RuntimeError("Worker does not own execution lease")
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
-        return await _mark_run_cancelled_for_revocation(session, run_id, worker_id)
+        return await _mark_run_cancelled(session, run_id, worker_id)
     try:
         verify_worker_delegation(run)
     except WorkerDelegationRevoked:
-        return await _mark_run_cancelled_for_revocation(session, run_id, worker_id)
+        return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
         await record_failure(
             session, run_id, worker_id, "worker_delegation_invalid",
@@ -725,11 +732,11 @@ async def _execute_run_with_delegated_identity(
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return run
     if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
-        return await _mark_run_cancelled_for_revocation(session, run_id, worker_id)
+        return await _mark_run_cancelled(session, run_id, worker_id)
     try:
         verify_worker_delegation(run)
     except WorkerDelegationRevoked:
-        return await _mark_run_cancelled_for_revocation(session, run_id, worker_id)
+        return await _mark_run_cancelled(session, run_id, worker_id)
     except WorkerDelegationError:
         await record_failure(
             session, run_id, worker_id, "worker_delegation_invalid",
