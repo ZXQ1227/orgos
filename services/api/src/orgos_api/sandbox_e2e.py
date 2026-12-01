@@ -263,6 +263,24 @@ print(json.dumps(result, sort_keys=True))
         replay = await _sandbox_post(client, probe_code, valid_envelope)
         assert replay.status_code == 401, f"Replay unexpectedly accepted: {replay.status_code}"
 
+        # Race two identical signed invocations. SQLite BEGIN IMMEDIATE + unique
+        # invocation/nonce constraints must permit exactly one execution.
+        race_call = SimpleNamespace(
+            organization_id=org_id, agent_id=agent_id, run_id=run_id, id=uuid4(),
+            tool_code="python_sandbox", tool_version=tool.version,
+        )
+        race_envelope, _ = create_sandbox_envelope(
+            delegated_actor, race_call, probe_code, 0
+        )
+        race_responses = await asyncio.gather(
+            _sandbox_post(client, probe_code, race_envelope),
+            _sandbox_post(client, probe_code, race_envelope),
+        )
+        assert sorted(response.status_code for response in race_responses) == [200, 401], (
+            "Concurrent duplicate invocation did not produce exactly one accepted execution: "
+            f"{[response.status_code for response in race_responses]}"
+        )
+
         # Tampering any tenant or privilege claim without the signing key is rejected.
         for field, value in (
             ("organization_id", str(uuid4())),
@@ -319,6 +337,7 @@ print(json.dumps(result, sort_keys=True))
                 "no_network",
                 "no_socket_or_replay_db_access_from_child",
                 "replay_rejected",
+                "concurrent_duplicate_only_one_execution",
                 "cross_tenant_tamper_rejected",
                 "permission_escalation_tamper_rejected",
                 "wrong_audience_tamper_rejected",
