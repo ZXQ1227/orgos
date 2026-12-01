@@ -422,7 +422,7 @@ async def execute_tool_call(
         output_schema = call.output_schema_snapshot
         if not isinstance(output_schema, dict) or not output_schema:
             raise ValueError("Tool call has no immutable output-schema snapshot; recreate the call.")
-        Draft202012Validator(output_schema).check_schema()
+        Draft202012Validator.check_schema(output_schema)
         if call.tool_code == "calculator":
             expression = call.input_json.get("expression")
             if not isinstance(expression, str):
