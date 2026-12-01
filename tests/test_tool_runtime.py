@@ -345,6 +345,7 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
         lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
         lease_generation=7, status="running", error_code=None,
         error_message=None, completed_at=None, tool_code="external_action",
+        tool_version="1.0.0", input_hash="d" * 64,
     )
     result = SimpleNamespace(all=lambda: [pure, side_effecting])
     session = SimpleNamespace(
