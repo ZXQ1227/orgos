@@ -3,9 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from fastapi import HTTPException
 import pytest
-from sqlalchemy import create_engine
+from fastapi import HTTPException
 
 from orgos_api.identity_revocation import (
     assert_identity_active,
@@ -14,6 +13,7 @@ from orgos_api.identity_revocation import (
     revoke_identity,
 )
 from orgos_api.models import IdentitySubjectLock
+from sqlalchemy import create_engine
 
 
 @pytest.mark.asyncio
