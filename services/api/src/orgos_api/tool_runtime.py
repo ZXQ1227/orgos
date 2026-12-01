@@ -26,6 +26,21 @@ MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
 
 
+def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
+    return _json_hash({
+        "organization_id": str(call.organization_id),
+        "run_id": str(call.run_id),
+        "agent_id": str(call.agent_id),
+        "tool_code": call.tool_code,
+        "tool_version": call.tool_version,
+        "input_hash": call.input_hash,
+        "risk_level": call.risk_level,
+        "requires_approval": call.requires_approval,
+        "grant_id": str(grant.id),
+        "grant_enabled": grant.enabled,
+    })
+
+
 def _json_hash(value: dict) -> str:
     raw = json.dumps(
         value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -185,6 +200,7 @@ async def approve_tool_call(
     call_id: UUID,
     approved: bool,
     reason: str,
+    actor_id: str,
 ) -> AgentToolCall:
     call = await session.scalar(
         select(AgentToolCall).where(
@@ -206,12 +222,22 @@ async def approve_tool_call(
         or parent.cancel_requested_at is not None
     ):
         raise HTTPException(409, "Parent Agent run is no longer active.")
+    grant = await session.scalar(select(AgentToolGrant).where(
+        AgentToolGrant.organization_id == organization_id,
+        AgentToolGrant.agent_id == call.agent_id,
+        AgentToolGrant.tool_code == call.tool_code,
+        AgentToolGrant.enabled.is_(True),
+    ))
+    if grant is None:
+        raise HTTPException(409, "Agent tool grant was revoked; approval is unavailable.")
+    scope_hash = _approval_scope_hash(call, grant)
     linked = await session.scalar(select(AgentRunEvent.id).where(
         AgentRunEvent.run_id == call.run_id,
         AgentRunEvent.event_type == "tool.call_linked",
         AgentRunEvent.payload["tool_call_id"].as_string() == str(call.id),
     ))
-    call.approved_by = "human:local-dev"
+    call.approved_by = actor_id
+    call.approval_scope_hash = scope_hash
     call.approved_at = datetime.now(UTC)
     call.approval_expires_at = call.approved_at + timedelta(minutes=15)
     call.approval_reason = reason
@@ -227,13 +253,14 @@ async def approve_tool_call(
         payload={
             "tool_call_id": str(call.id), "tool_code": call.tool_code,
             "tool_version": call.tool_version, "input_hash": call.input_hash,
+            "approval_scope_hash": scope_hash,
             "approval_expires_at": call.approval_expires_at.isoformat(), "reason": reason,
         },
     ))
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id="human:local-dev",
+        actor_id=actor_id,
         action="tool_call.approved" if approved else "tool_call.rejected",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
@@ -362,8 +389,11 @@ async def execute_tool_call(
             or not call.approved_by
             or call.approval_expires_at is None
             or call.approval_expires_at <= datetime.now(UTC)
+            or grant is None
+            or not call.approval_scope_hash
+            or call.approval_scope_hash != _approval_scope_hash(call, grant)
         ):
-            raise ValueError("Tool call requires a current, recorded human approval.")
+            raise ValueError("Tool call requires a current approval bound to its exact execution scope.")
         if tool is None or not tool.enabled:
             raise ValueError("Tool is no longer enabled.")
         if tool.version != call.tool_version:
