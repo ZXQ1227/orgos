@@ -5,6 +5,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
 from orgos_api.execution_provider import OpenAICompatibleProvider
@@ -80,6 +81,16 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert agent.status_code == 201, agent.text
     agent_id = agent.json()["id"]
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_approval_actor,
+        lambda: {
+            "sub": "user:integration-test",
+            "org_ids": [organization_id],
+            "agent_ids": [agent_id],
+            "permissions": ["tool.grant"],
+        },
+    )
 
     capability = client.post(
         f"/api/v1/organizations/{organization_id}/agents/{agent_id}/capabilities",
