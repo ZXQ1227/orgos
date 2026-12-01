@@ -235,7 +235,7 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
         "decision_recorded",
     ]
 
-    async def read_call() -> tuple[str, str | None, str | None, str]:
+    async def read_call() -> tuple[str, str | None, str | None, str, str]:
         factory = get_session_factory()
         async with factory() as session:
             call = await session.scalar(
@@ -246,13 +246,14 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
             parent = await session.scalar(
                 select(AgentRun).where(AgentRun.id == call.run_id)
             )
-            return call.status, call.approved_by, call.approval_scope_hash, parent.status
+            return call.status, call.approved_by, call.approval_scope_hash, parent.status, call.idempotency_key
 
-    status, approved_by, approval_hash, parent_status = await read_call()
+    status, approved_by, approval_hash, parent_status, replay_key = await read_call()
     assert status == "awaiting_approval"
     assert approved_by is None
     assert approval_hash is None
     assert parent_status == "awaiting_tool_approval"
+    assert replay_key.startswith("call-")
 
 
 @pytest.mark.asyncio
@@ -274,6 +275,26 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
     assert response.status_code == 200, response.text
     assert response.json()["resolution_action"] == "accept_verified_success"
     assert response.json()["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_confirmed_success_rejects_result_outside_snapshotted_schema(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    invalid_result = {"receipt_id": "receipt-42", "status": "failed", "unexpected": True}
+    case = add_evidence(client, org_id, case_id, result=invalid_result)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_succeeded",
+            "reason": "The signed receipt has an unexpected result shape.",
+            "verified_result": invalid_result,
+        },
+    )
+    assert response.status_code == 422
+    assert "output schema" in response.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
