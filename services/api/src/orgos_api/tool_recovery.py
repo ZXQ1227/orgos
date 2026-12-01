@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -60,6 +60,8 @@ async def append_tool_recovery_event(
     )
     event_id = uuid4()
     timestamp = occurred_at or datetime.now(UTC)
+    if previous is not None and timestamp <= previous.occurred_at:
+        timestamp = previous.occurred_at + timedelta(microseconds=1)
     previous_hash = previous.event_hash if previous else None
     digest = _event_hash(
         event_id, case.organization_id, case.id, event_type,
