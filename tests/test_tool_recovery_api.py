@@ -176,12 +176,18 @@ def authorize_org(org_id: str) -> None:
     }
 
 
-def add_evidence(client: TestClient, org_id: str, case_id: str) -> dict:
+def add_evidence(
+    client: TestClient, org_id: str, case_id: str, *, result: dict | None = None
+) -> dict:
     authorize_org(org_id)
     secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
     settings.recovery_evidence_hmac_keys = json.dumps({"billing-api": secret})
     observed_at = datetime.now(UTC)
-    details = {"request_id": "request-991", "http_status": 404, "found": False}
+    details = (
+        {"request_id": "request-991", "http_status": 200, "found": True, "result": result}
+        if result is not None
+        else {"request_id": "request-991", "http_status": 404, "found": False}
+    )
     payload = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=UUID(case_id), episode=1,
         evidence_type="downstream_lookup", source="billing-api",
@@ -254,14 +260,15 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
     client: TestClient,
 ) -> None:
     org_id, _, case_id = await seed_unknown_call()
-    case = add_evidence(client, org_id, case_id)
+    verified_result = {"receipt_id": "receipt-42", "status": "issued"}
+    case = add_evidence(client, org_id, case_id, result=verified_result)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
             "expected_version": case["version"],
             "outcome": "confirmed_succeeded",
             "reason": "Downstream receipt confirms the invoice was issued.",
-            "verified_result": {"receipt_id": "receipt-42", "status": "issued"},
+            "verified_result": verified_result,
         },
     )
     assert response.status_code == 200, response.text
