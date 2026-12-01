@@ -10,7 +10,7 @@ from orgos_api.database import get_session_factory
 from orgos_api.models import AgentRun, AgentRunEvent, AgentToolCall
 from orgos_api.tool_runtime import (
     claim_tool_call,
-    execute_tool_call,
+    execute_tool_call_with_heartbeat,
     recover_interrupted_tool_calls,
     resume_parent_after_tool_call,
 )
@@ -56,8 +56,9 @@ async def run_tool_worker() -> None:
             if call is None:
                 await asyncio.sleep(0.5)
                 continue
-            async with factory() as session:
-                completed = await execute_tool_call(session, call.id, worker_id)
+            completed = await execute_tool_call_with_heartbeat(
+                factory, call.id, worker_id, call.lease_generation
+            )
             if completed.status in {"completed", "failed", "cancelled"}:
                 async with factory() as session:
                     await resume_parent_after_tool_call(session, completed.id)
