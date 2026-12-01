@@ -289,6 +289,7 @@ async def test_resolution_requires_evidence_and_rejects_stale_case_version(
 @pytest.mark.asyncio
 async def test_evidence_rejects_secret_fields(client: TestClient) -> None:
     org_id, _, case_id = await seed_unknown_call()
+    authorize_org(org_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
         json={
