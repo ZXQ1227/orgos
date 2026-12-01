@@ -73,7 +73,6 @@ def test_projection_fails_closed_for_invalid_provider_definitions(item, error_co
 
     assert exc.value.code == error_code
 
-
 @pytest.mark.asyncio
 async def test_discovery_scopes_agent_and_grant_to_same_organization() -> None:
     organization_id = uuid4()
@@ -98,7 +97,6 @@ async def test_discovery_scopes_agent_and_grant_to_same_organization() -> None:
     assert "agent_tool_grants.enabled IS true" in grant_sql
     assert "tool_definitions.enabled IS true" in grant_sql
 
-
 @pytest.mark.asyncio
 async def test_discovery_rejects_agent_from_another_organization() -> None:
     session = SimpleNamespace(
@@ -113,7 +111,6 @@ async def test_discovery_rejects_agent_from_another_organization() -> None:
     session.scalars.assert_not_awaited()
 
 
-
 @pytest.mark.asyncio
 async def test_discovery_rejects_provider_without_function_calling_support() -> None:
     session = SimpleNamespace(
@@ -126,7 +123,6 @@ async def test_discovery_rejects_provider_without_function_calling_support() -> 
 
     assert exc.value.code == "provider_tool_calling_unsupported"
     session.scalars.assert_not_awaited()
-
 
 @pytest.mark.asyncio
 async def test_discovery_hides_python_sandbox_when_server_gate_is_disabled(monkeypatch) -> None:
