@@ -134,7 +134,6 @@ async def prepare_socket() -> None:
     from pathlib import Path
 
     Path(SOCKET_PATH).parent.mkdir(parents=True, exist_ok=True)
-    Path(SOCKET_PATH).unlink(missing_ok=True)
     Path("/var/lib/orgos-sandbox").mkdir(parents=True, exist_ok=True)
     Path("/var/lib/orgos-sandbox").chmod(0o700)
     if Path(SOCKET_PATH).exists():
