@@ -103,6 +103,7 @@ class ToolRecoveryEvidenceCreate(BaseModel):
     observed_at: datetime | None = None
     summary: str = Field(min_length=3, max_length=2000)
     details: dict[str, Any] = Field(default_factory=dict)
+    signature: str | None = Field(default=None, pattern="^sha256=[a-f0-9]{64}$")
 
 
 class ToolRecoveryResolve(BaseModel):
