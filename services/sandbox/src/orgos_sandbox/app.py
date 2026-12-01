@@ -4,7 +4,12 @@ import signal
 import tempfile
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from orgos_sandbox.identity import (
+    SandboxIdentityError,
+    verify_and_consume_invocation,
+)
 
 SOCKET_PATH = os.getenv("SANDBOX_SOCKET_PATH", "/run/orgos-sandbox/sandbox.sock")
 MAX_CODE_BYTES = 20_000
@@ -18,7 +23,10 @@ app = FastAPI(title="OrgOS Isolated Tool Sandbox", docs_url=None, redoc_url=None
 
 
 class ExecuteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     code: str = Field(min_length=1, max_length=20_000)
+    envelope: dict
 
 
 class OutputLimitExceeded(Exception):
@@ -34,6 +42,9 @@ def _limits() -> None:
     resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
     resource.setrlimit(resource.RLIMIT_NPROC, (PROCESS_LIMIT, PROCESS_LIMIT))
     os.setsid()
+    os.setgroups([])
+    os.setgid(65533)
+    os.setuid(65533)
 
 
 async def _read_limited(stream: asyncio.StreamReader, limit: int) -> bytes:
@@ -60,7 +71,12 @@ def _kill_process_group(pid: int) -> None:
 async def execute(request: ExecuteRequest) -> dict:
     if len(request.code.encode()) > MAX_CODE_BYTES:
         raise HTTPException(413, "Code payload exceeds 20 KB.")
+    try:
+        identity = verify_and_consume_invocation(request.envelope, request.code)
+    except SandboxIdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
     with tempfile.TemporaryDirectory(prefix="orgos-tool-", dir="/tmp") as workdir:
+        os.chmod(workdir, 0o733)
         process = await asyncio.create_subprocess_exec(
             "python",
             "-I",
@@ -88,10 +104,14 @@ async def execute(request: ExecuteRequest) -> dict:
                 timeout=EXECUTION_TIMEOUT_SECONDS,
             )
             return {
-                "exit_code": exit_code,
-                "stdout": stdout.decode("utf-8", errors="replace"),
-                "stderr": stderr.decode("utf-8", errors="replace"),
-                "timed_out": False,
+                "invocation_id": identity["invocation_id"],
+                "input_hash": identity["input_hash"],
+                "result": {
+                    "exit_code": exit_code,
+                    "stdout": stdout.decode("utf-8", errors="replace"),
+                    "stderr": stderr.decode("utf-8", errors="replace"),
+                    "timed_out": False,
+                },
             }
         except TimeoutError as exc:
             _kill_process_group(process.pid)
@@ -115,6 +135,7 @@ async def prepare_socket() -> None:
 
     Path(SOCKET_PATH).parent.mkdir(parents=True, exist_ok=True)
     Path(SOCKET_PATH).unlink(missing_ok=True)
+    Path("/var/lib/orgos-sandbox").mkdir(parents=True, exist_ok=True)
 
 
 @app.on_event("shutdown")
