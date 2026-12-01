@@ -99,6 +99,7 @@ export default function ToolConsole() {
     if(!reason||reason.trim().length<3)return;
     await act(async()=>{await api(`/organizations/${orgId}/tool-registry/${tool.code}/enabled`,{
       method:"PUT",body:JSON.stringify({enabled:!tool.enabled,reason}),
+      headers:{"Authorization":"Bearer " + approvalToken},
     })},tool.enabled?"工具已停用":"工具已启用");
   }
   async function toggleGrant(tool:Tool){
@@ -108,6 +109,7 @@ export default function ToolConsole() {
     if(!reason||reason.trim().length<3)return;
     await act(async()=>{await api(`/organizations/${orgId}/agents/${agentId}/tool-grants`,{
       method:"POST",body:JSON.stringify({tool_code:tool.code,enabled,reason}),
+      headers:{"Authorization":"Bearer " + approvalToken},
     })},enabled?"Agent 工具授权已更新":"Agent 工具授权已撤销");
   }
   async function createCall(tool:Tool){
