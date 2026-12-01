@@ -121,6 +121,19 @@ jobs:
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
       - name: Execute signed Sandbox Worker E2E and adversarial probes
         run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e
+      - name: Restart Sandbox process without deleting replay state
+        run: |
+          docker compose restart sandbox
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T sandbox python -c "import os; assert os.path.exists(\"/run/orgos-sandbox/sandbox.sock\")"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs sandbox
+          exit 1
+      - name: Verify replay is still rejected after Sandbox restart
+        run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e --replay-after-restart
       - name: Stop local stack
         if: always()
         run: docker compose down -v
