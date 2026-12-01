@@ -149,7 +149,17 @@ async def seed_unknown_call() -> tuple[str, str, str]:
         return str(org.id), str(agent.id), str(case.id)
 
 
+def authorize_org(org_id: str) -> None:
+    app.dependency_overrides[get_approval_actor] = lambda: {
+        "sub": "user:recovery-operator",
+        "org_ids": [org_id],
+        "agent_ids": ["*"],
+        "permissions": ["tool.recovery.manage"],
+    }
+
+
 def add_evidence(client: TestClient, org_id: str, case_id: str) -> dict:
+    authorize_org(org_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
         json={
@@ -254,6 +264,7 @@ async def test_resolution_requires_evidence_and_rejects_stale_case_version(
     client: TestClient,
 ) -> None:
     org_id, _, case_id = await seed_unknown_call()
+    authorize_org(org_id)
     missing = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
