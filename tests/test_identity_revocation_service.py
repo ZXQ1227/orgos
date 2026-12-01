@@ -1,15 +1,19 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from fastapi import HTTPException
 import pytest
+from sqlalchemy import create_engine
 
 from orgos_api.identity_revocation import (
     assert_identity_active,
     identifier_digest,
+    lock_identity_subject,
     revoke_identity,
 )
+from orgos_api.models import IdentitySubjectLock
 
 
 @pytest.mark.asyncio
@@ -84,3 +88,44 @@ def test_identifier_digest_is_deterministic_sha256():
     digest = identifier_digest("opaque-id")
     assert digest == identifier_digest("opaque-id")
     assert len(digest) == 64
+
+
+
+@pytest.mark.asyncio
+async def test_subject_lock_blocks_revocation_until_authorized_work_commits(
+    test_database_url: str,
+):
+    engine = create_engine(test_database_url)
+    IdentitySubjectLock.__table__.create(engine, checkfirst=True)
+    engine.dispose()
+
+    from orgos_api.database import get_session_factory
+
+    factory = get_session_factory()
+    subject_id = f"lock-test-{uuid4()}"
+    first = factory()
+    second = factory()
+    acquired = asyncio.Event()
+    started = asyncio.Event()
+
+    async def exclusive_lock():
+        started.set()
+        await lock_identity_subject(
+            second, "orgos", subject_id, exclusive=True
+        )
+        acquired.set()
+
+    try:
+        await lock_identity_subject(first, "orgos", subject_id, exclusive=False)
+        task = asyncio.create_task(exclusive_lock())
+        await started.wait()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(acquired.wait(), timeout=0.1)
+        await first.commit()
+        await asyncio.wait_for(acquired.wait(), timeout=2)
+        await task
+    finally:
+        await first.rollback()
+        await second.rollback()
+        await first.close()
+        await second.close()
