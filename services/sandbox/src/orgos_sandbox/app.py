@@ -99,8 +99,10 @@ async def execute(request: ExecuteRequest) -> dict:
     execution_uid = await _allocate_execution_uid()
     try:
         with tempfile.TemporaryDirectory(prefix="orgos-tool-", dir="/tmp") as workdir:
-            os.chown(workdir, execution_uid, execution_uid)
+            # Tighten permissions while the supervisor still owns the directory;
+            # then transfer ownership to the unprivileged execution identity.
             os.chmod(workdir, 0o700)
+            os.chown(workdir, execution_uid, execution_uid)
             process = await asyncio.create_subprocess_exec(
                 "python",
                 "-I",
