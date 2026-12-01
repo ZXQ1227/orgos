@@ -54,7 +54,7 @@ _EXTERNAL_EVIDENCE_TYPES = {
 }
 _SECRET_VALUE_PATTERN = re.compile(
     r"(?:authorization|bearer|api[_-]?key|access[_-]?token|password|secret)"
-    r"\\s*[:=]\\s*[^&\\s]+",
+    r"\s*[:=]\s*[^&\s]+",
     re.IGNORECASE,
 )
 
