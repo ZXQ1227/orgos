@@ -7,7 +7,7 @@ type Agent = { id: string; display_name: string; status: string };
 type Run = { id: string; task_id: string; agent_id: string; status: string; risk_level: string };
 type Tool = {
   code: string; name: string; description: string; version: string; risk_level: string;
-  requires_approval: boolean; execution_mode: string; input_schema: Record<string, unknown>; enabled: boolean;
+  requires_approval: boolean; execution_mode: string; side_effect_mode: string; input_schema: Record<string, unknown>; enabled: boolean;
 };
 type Grant = { id: string; tool_code: string; enabled: boolean; reason: string };
 type Call = {
@@ -17,7 +17,7 @@ type Call = {
 };
 const statusLabel: Record<string,string> = {
   awaiting_approval:"待审批", queued:"排队中", running:"执行中", completed:"已完成",
-  failed:"失败", rejected:"已拒绝", cancelled:"已取消",
+  failed:"失败", unknown_outcome:"结果待核实", rejected:"已拒绝", cancelled:"已取消",
 };
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
   const res=await fetch(`/api/orgos/api/v1${path}`,{
@@ -42,6 +42,7 @@ export default function ToolConsole() {
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
+  const [approvalToken,setApprovalToken]=useState("");
 
   const refresh=useCallback(async(id:string)=>{
     if(!id)return;
@@ -127,6 +128,7 @@ export default function ToolConsole() {
     if(!reason||reason.trim().length<3)return;
     await act(async()=>{await api(`/organizations/${orgId}/tool-calls/${call.id}/approval`,{
       method:"POST",body:JSON.stringify({approved,reason}),
+      headers:{"Authorization":"Bearer " + approvalToken},
     })},approved?"工具调用已批准":"工具调用已拒绝");
   }
 
@@ -147,6 +149,13 @@ export default function ToolConsole() {
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         <div className="section-title"><div><div className="eyebrow">AGENT TOOL RUNTIME</div><h1>工具与沙箱</h1><p>工具先注册、再授权、按风险审批，最后由独立 Worker 执行并记录结果。</p></div></div>
+        <div className="panel" style={{marginBottom:16}}>
+          <label htmlFor="approval-token">审批身份令牌</label>
+          <input id="approval-token" type="password" autoComplete="off" value={approvalToken}
+            onChange={event=>setApprovalToken(event.target.value)}
+            placeholder="粘贴由身份服务签发的短时 Bearer Token" />
+          <small>令牌仅保存在当前页面内存中。需要 tool.approve；高风险调用还需要 tool.approve.high，并限定组织与 Agent 范围。</small>
+        </div>
         <div className="runtime-banner danger"><strong>安全边界提醒</strong><span>当前没有身份认证和租户权限隔离，只能在本地可信环境运行。Python 沙箱默认关闭，容器隔离不等于能抵御恶意代码的强安全边界。</span></div>
         <section className="panel-card">
           <div className="panel-heading"><div><h2>Agent 工具授权</h2><p>授权是组织级显式 Grant，不因 Agent 角色变化自动继承</p></div></div>
