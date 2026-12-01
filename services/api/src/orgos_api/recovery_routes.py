@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -44,9 +45,23 @@ _FORBIDDEN_KEY_PARTS = {
     "authorization", "password", "passwd", "secret", "token", "api_key",
     "access_key", "private_key", "credential",
 }
+_EXTERNAL_EVIDENCE_TYPES = {
+    "provider_lookup",
+    "downstream_lookup",
+    "webhook_delivery",
+    "transaction_receipt",
+    "external_reference",
+}
+_SECRET_VALUE_PATTERN = re.compile(
+    r"(?:authorization|bearer|api[_-]?key|access[_-]?token|password|secret)"
+    r"\\s*[:=]\\s*[^&\\s]+",
+    re.IGNORECASE,
+)
 
 
 def _reject_secret_fields(value: object) -> None:
+    if isinstance(value, str) and _SECRET_VALUE_PATTERN.search(value):
+        raise HTTPException(422, "Evidence must not contain credential values.")
     if isinstance(value, dict):
         for key, child in value.items():
             normalized = str(key).lower().replace("-", "_")
@@ -257,14 +272,20 @@ async def resolve_recovery_case(
             "This legacy unknown outcome was already delivered to the Agent. "
             "Do not rewrite its provider history; reconcile in a new run.",
         )
-    evidence_exists = await session.scalar(
-        select(ToolRecoveryEvent.id).where(
+    evidence_rows = await session.scalars(
+        select(ToolRecoveryEvent).where(
             ToolRecoveryEvent.case_id == case.id,
             ToolRecoveryEvent.event_type == "evidence_added",
-        ).limit(1)
+        )
     )
-    if evidence_exists is None:
-        raise HTTPException(409, "Add at least one external evidence record before resolution.")
+    has_external_evidence = any(
+        event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
+        for event in evidence_rows.all()
+    )
+    if not has_external_evidence:
+        raise HTTPException(
+            409, "Add at least one external-system evidence record before resolution."
+        )
     now = datetime.now(UTC)
     parent = await session.scalar(
         select(AgentRun).where(
