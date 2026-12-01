@@ -275,8 +275,8 @@ export default function ToolConsole() {
               <div className="recovery-events">{selected.events.map(event=><div key={event.id} className="recovery-event">
                 <strong>{event.event_type}</strong><small>{event.actor_id} · {new Date(event.occurred_at).toLocaleString()}</small>
                 <code>{event.event_hash}</code>
-                {event.payload.summary&&<p>{String(event.payload.summary)}</p>}
-                {event.payload.reason&&<p>{String(event.payload.reason)}</p>}
+                {typeof event.payload.summary==="string"&&<p>{event.payload.summary}</p>}
+                {typeof event.payload.reason==="string"&&<p>{event.payload.reason}</p>}
                 <pre>{JSON.stringify(event.payload,null,2)}</pre>
               </div>)}</div>
               <div className="recovery-evidence-form">
