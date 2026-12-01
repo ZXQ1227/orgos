@@ -91,7 +91,6 @@ async def authorize_api_request(
     elif path == "/api/v1/identity-revocations":
         if (
             "identity.revoke.global" not in actor["permissions"]
-            and "org.admin" not in actor["permissions"]
             and "*" not in actor["permissions"]
         ):
             raise HTTPException(403, "Actor lacks identity.revoke.global permission.")
