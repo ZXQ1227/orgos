@@ -76,6 +76,11 @@ def _parse_actor(authorization: str | None) -> dict[str, Any]:
         not isinstance(claims["nbf"], int) or claims["nbf"] > now
     ):
         raise HTTPException(401, "API access token is not yet valid.")
+    for claim_name in ("jti", "sid"):
+        if claim_name in claims and (
+            not isinstance(claims[claim_name], str) or not claims[claim_name].strip()
+        ):
+            raise HTTPException(401, f"API access token {claim_name} claim is invalid.")
     if claims.get("actor_type", "human") not in {"human", "service"}:
         raise HTTPException(401, "API access token actor type is invalid.")
     return claims
