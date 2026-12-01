@@ -177,7 +177,6 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
-    assert run_response.json()["delegation_payload"] if "delegation_payload" in run_response.json() else True
 
     provider_requests: list[dict] = []
 
@@ -280,6 +279,15 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         tool_call = calls[0]
         assert tool_call.input_hash
         assert tool_call.output_hash
+        completion_audit = await session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.aggregate_id == run_id,
+                AuditEvent.action == "tool_call.completed",
+            )
+        )
+        assert completion_audit is not None
+        assert completion_audit.actor_type == "human"
+        assert completion_audit.actor_id == "user:test-suite"
 
     timeline = client.get(
         f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/events"
