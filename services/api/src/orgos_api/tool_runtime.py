@@ -338,6 +338,21 @@ async def claim_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_revoked"
         call.error_message = "The initiating execution delegation was revoked."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_cancelled",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        session.add(AuditEvent(
+            organization_id=call.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="tool_call.cancelled",
+            aggregate_type="agent_run",
+            aggregate_id=call.run_id,
+            payload={"tool_call_id": str(call.id), "reason": "worker_delegation_revoked"},
+        ))
         await session.commit()
         return None
     except WorkerDelegationError:
@@ -438,6 +453,21 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_revoked"
         call.error_message = "The initiating execution delegation was revoked."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_cancelled",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        session.add(AuditEvent(
+            organization_id=call.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="tool_call.cancelled",
+            aggregate_type="agent_run",
+            aggregate_id=call.run_id,
+            payload={"tool_call_id": str(call.id), "reason": "worker_delegation_revoked"},
+        ))
         await session.commit()
         await session.refresh(call)
         return call
