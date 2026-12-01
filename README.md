@@ -10,6 +10,7 @@ OrgOS is an autonomous AI company runtime. It turns goals into an accountable or
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
 - [Phase A API authentication and tenant authorization](docs/security/api-authentication-phase-a.md)
 - [Phase A.1 worker identity delegation](docs/security/worker-identity-delegation.md)
+- [Phase A.2 execution-time authorization and revocation](docs/security/worker-identity-delegation.md#phase-a2-boundary)
 
 ## What exists
 
