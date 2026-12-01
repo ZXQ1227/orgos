@@ -384,9 +384,7 @@ async def execute_tool_call(
         httpx.HTTPError,
     ) as exc:
         call.status = "failed"
-        call.completed_at = now
-        call.lease_owner = None
-        call.lease_expires_at = None
+        call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
         call.error_message = str(exc)[:2000]
     session.add(AgentRunEvent(
@@ -528,7 +526,9 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     recovered = list(rows.all())
     for call in recovered:
         call.status = "failed"
-        call.completed_at = datetime.now(UTC)
+        call.completed_at = now
+        call.lease_owner = None
+        call.lease_expires_at = None
         call.error_code = "tool_worker_interrupted"
         call.error_message = (
             "Worker stopped after claiming this call. Execution outcome is unknown; "
