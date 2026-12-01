@@ -340,13 +340,6 @@ async def resolve_recovery_case(
     )
     if parent is None:
         raise HTTPException(409, "Parent Agent run no longer exists.")
-    try:
-        await assert_worker_identity_active(parent, session)
-    except WorkerDelegationError as exc:
-        raise HTTPException(
-            409, "The initiating identity has been revoked or is no longer active."
-        ) from exc
-
     if data.outcome == "confirmed_succeeded":
         require_scoped_permission(
             actor, str(organization_id), "tool.recovery.confirm", str(call.agent_id)
@@ -406,6 +399,12 @@ async def resolve_recovery_case(
         require_scoped_permission(
             actor, str(organization_id), "tool.recovery.replay", str(call.agent_id)
         )
+        try:
+            await assert_worker_identity_active(parent, session)
+        except WorkerDelegationError as exc:
+            raise HTTPException(
+                409, "The initiating identity has been revoked or is no longer active."
+            ) from exc
         if parent.cancel_requested_at is not None or parent.delegation_revoked_at is not None:
             raise HTTPException(
                 409,
