@@ -44,19 +44,17 @@ async def create_identity_revocation(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await require_organization(session, organization_id)
-    actor_type, actor_id = current_actor_identity()
-    actor = getattr(__import__(
-        "orgos_api.api_authorization", fromlist=["current_actor_context"]
-    ), "current_actor_context").get()
+    actor = current_actor_context.get()
     if actor is None:
         raise HTTPException(401, "Verified actor context is required.")
-
     require_scoped_permission(actor, str(organization_id), "identity.revoke")
+
     if data.revocation_type in {"session", "token"} and not data.identifier:
         raise HTTPException(422, "Session and token revocation require a stable sid or jti identifier.")
     if data.revocation_type in {"subject", "service_principal"} and data.identifier is not None:
         raise HTTPException(422, "Subject and service-principal revocation must not include an identifier.")
 
+    actor_type, actor_id = current_actor_identity()
     record = await revoke_identity(
         session,
         revocation_type=data.revocation_type,
