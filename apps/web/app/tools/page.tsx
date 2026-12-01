@@ -123,6 +123,7 @@ export default function ToolConsole() {
       method:"POST",body:JSON.stringify({
         tool_code:tool.code,input,idempotency_key:crypto.randomUUID(),
       }),
+      headers:{"Authorization":"Bearer " + approvalToken},
     })},"工具调用已提交");
   }
   async function decide(call:Call,approved:boolean){
