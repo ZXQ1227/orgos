@@ -126,7 +126,7 @@ services:
   sandbox-socket-init:
     image: busybox:1.36
     user: "0:0"
-    command: ["sh", "-c", "mkdir -p /run/orgos-sandbox && chown -R 65532:65532 /run/orgos-sandbox"]
+    command: ["sh", "-c", "mkdir -p /run/orgos-sandbox && chown -R 0:0 /run/orgos-sandbox && chmod 700 /run/orgos-sandbox"]
     volumes:
       - sandbox_socket:/run/orgos-sandbox
 
