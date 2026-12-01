@@ -353,6 +353,11 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert revoked_response.status_code == 200, revoked_response.text
     assert revoked_response.json()["status"] == "cancelled"
+    retry_response = client.post(
+        f"/api/v1/organizations/{organization_id}/execution-runs/{revoked_run_id}/retry",
+        json={"reason": "Attempt to retry a revoked run."},
+    )
+    assert retry_response.status_code == 409, retry_response.text
 
     async with factory() as session:
         revoked_run = await session.get(AgentRun, revoked_run_id)
