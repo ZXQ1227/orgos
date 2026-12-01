@@ -87,6 +87,7 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
         id=call_id,
         run_id=run_id,
         organization_id=organization_id,
+        agent_id=uuid4(),
         status="completed",
         result_json={"value": 42},
         error_code=None,
@@ -131,6 +132,7 @@ async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
         id=call_id,
         run_id=uuid4(),
         organization_id=uuid4(),
+        agent_id=uuid4(),
         status="completed",
     )
     parent = _delegated_parent(call)
