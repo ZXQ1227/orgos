@@ -51,14 +51,15 @@ def verify_signed_evidence(
         configured = json.loads(settings.recovery_evidence_hmac_keys or "{}")
     except json.JSONDecodeError:
         return {"verified": False, "method": "invalid_server_key_configuration", "key_id": None}
-    secret = configured.get(source) if isinstance(configured, dict) else None
+    key_id = f"{organization_id}:{source}"
+    secret = configured.get(key_id) if isinstance(configured, dict) else None
     if not isinstance(secret, str) or len(secret) < 32:
-        return {"verified": False, "method": "unknown_or_weak_source_key", "key_id": None}
+        return {"verified": False, "method": "unknown_or_weak_source_key", "key_id": key_id}
     if observed_at is None:
-        return {"verified": False, "method": "missing_observation_time", "key_id": source}
+        return {"verified": False, "method": "missing_observation_time", "key_id": key_id}
     observed = observed_at.replace(tzinfo=UTC) if observed_at.tzinfo is None else observed_at.astimezone(UTC)
     if abs((datetime.now(UTC) - observed).total_seconds()) > 900:
-        return {"verified": False, "method": "stale_receipt", "key_id": source}
+        return {"verified": False, "method": "stale_receipt", "key_id": key_id}
     body = canonical_evidence_payload(
         organization_id=organization_id, case_id=case_id, episode=episode,
         evidence_type=evidence_type, source=source, reference=reference,
@@ -66,5 +67,5 @@ def verify_signed_evidence(
     )
     expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
-        return {"verified": False, "method": "signature_mismatch", "key_id": source}
-    return {"verified": True, "method": "hmac-sha256", "key_id": source}
+        return {"verified": False, "method": "signature_mismatch", "key_id": key_id}
+    return {"verified": True, "method": "hmac-sha256", "key_id": key_id}
