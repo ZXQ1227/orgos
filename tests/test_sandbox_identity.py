@@ -11,11 +11,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from orgos_api.config import settings
 from orgos_api.sandbox_identity import (
-    SandboxIdentityError,
+    SandboxIdentityError as ApiSandboxIdentityError,
     create_sandbox_envelope,
     verify_sandbox_response,
 )
 from orgos_sandbox import identity as sandbox_identity
+from orgos_sandbox.identity import SandboxIdentityError as SandboxVerifierError
 
 
 def _b64(value: bytes) -> str:
@@ -89,14 +90,14 @@ def test_replayed_invocation_is_rejected_after_state_persists(sandbox_keys) -> N
 
     sandbox_identity.verify_and_consume_invocation(envelope, code)
 
-    with pytest.raises(SandboxIdentityError, match="already consumed"):
+    with pytest.raises(SandboxVerifierError, match="already consumed"):
         sandbox_identity.verify_and_consume_invocation(envelope, code)
 
 
 def test_wrong_code_input_hash_is_rejected_before_nonce_consumption(sandbox_keys) -> None:
     envelope, _ = create_sandbox_envelope(_actor(), _call(), "print('expected')", 0)
 
-    with pytest.raises(SandboxIdentityError, match="claims"):
+    with pytest.raises(SandboxVerifierError, match="claims"):
         sandbox_identity.verify_and_consume_invocation(envelope, "print('other')")
 
 
@@ -104,14 +105,14 @@ def test_tampered_audience_is_rejected(sandbox_keys) -> None:
     envelope, _ = create_sandbox_envelope(_actor(), _call(), "print(1)", 0)
     envelope["payload"]["aud"] = "another-service"
 
-    with pytest.raises(SandboxIdentityError, match="signature"):
+    with pytest.raises(SandboxVerifierError, match="signature"):
         sandbox_identity.verify_and_consume_invocation(envelope, "print(1)")
 
 
 def test_response_cannot_be_rebound_to_another_invocation(sandbox_keys) -> None:
     envelope, payload = create_sandbox_envelope(_actor(), _call(), "print(1)", 0)
 
-    with pytest.raises(SandboxIdentityError, match="correlation"):
+    with pytest.raises(ApiSandboxIdentityError, match="correlation"):
         verify_sandbox_response(
             {
                 "invocation_id": str(uuid4()),
@@ -125,7 +126,7 @@ def test_response_cannot_be_rebound_to_another_invocation(sandbox_keys) -> None:
 def test_missing_public_key_fails_closed(sandbox_keys, monkeypatch) -> None:
     monkeypatch.delenv("SANDBOX_SIGNING_PUBLIC_KEY")
 
-    with pytest.raises(SandboxIdentityError, match="not configured"):
+    with pytest.raises(SandboxVerifierError, match="not configured"):
         sandbox_identity.verify_and_consume_invocation(
             {"payload": {}, "signature": "invalid"}, "print(1)"
         )
@@ -139,7 +140,7 @@ def test_expired_invocation_is_rejected(sandbox_keys) -> None:
     signature = sandbox_keys.sign(sandbox_identity._canonical_json(payload))
     envelope["signature"] = _b64(signature)
 
-    with pytest.raises(SandboxIdentityError, match="claims"):
+    with pytest.raises(SandboxVerifierError, match="claims"):
         sandbox_identity.verify_and_consume_invocation(envelope, code)
 
 
@@ -149,7 +150,7 @@ def test_trusted_signature_with_wrong_audience_is_rejected(sandbox_keys) -> None
     payload["aud"] = "orgos-worker"
     envelope["signature"] = _b64(sandbox_keys.sign(sandbox_identity._canonical_json(payload)))
 
-    with pytest.raises(SandboxIdentityError, match="claims"):
+    with pytest.raises(SandboxVerifierError, match="claims"):
         sandbox_identity.verify_and_consume_invocation(envelope, code)
 
 
@@ -159,5 +160,5 @@ def test_trusted_signature_cannot_expand_sandbox_permissions(sandbox_keys) -> No
     payload["effective_permissions"] = ["sandbox.execute", "org.admin"]
     envelope["signature"] = _b64(sandbox_keys.sign(sandbox_identity._canonical_json(payload)))
 
-    with pytest.raises(SandboxIdentityError, match="claims"):
+    with pytest.raises(SandboxVerifierError, match="claims"):
         sandbox_identity.verify_and_consume_invocation(envelope, code)
