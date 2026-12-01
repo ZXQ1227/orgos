@@ -315,6 +315,20 @@ async def resolve_recovery_case(
         raise HTTPException(
             409, "Add at least one external-system evidence record before resolution."
         )
+    episode_opening = next((
+        event for event in evidence_records
+        if event.event_type in {"case_opened", "case_reopened"}
+        and event.payload.get("episode") == case.episode
+    ), None)
+    if (
+        episode_opening is None
+        or episode_opening.payload.get("idempotency_key") != call.idempotency_key
+        or episode_opening.payload.get("input_hash") != call.input_hash
+        or episode_opening.payload.get("tool_version") != call.tool_version
+    ):
+        raise HTTPException(
+            409, "ToolCall replay identity changed after this recovery episode was opened."
+        )
     now = datetime.now(UTC)
     parent = await session.scalar(
         select(AgentRun).where(
@@ -400,6 +414,8 @@ async def resolve_recovery_case(
             or tool.side_effect_mode != call.side_effect_mode
             or tool.requires_approval != call.requires_approval
             or tool.risk_level != call.risk_level
+            or tool.output_schema != call.output_schema_snapshot
+            or tool.replay_policy != call.replay_policy_snapshot
         ):
             raise HTTPException(409, "Tool definition changed; create a new reviewed call.")
         call.status = "awaiting_approval" if call.requires_approval else "queued"
