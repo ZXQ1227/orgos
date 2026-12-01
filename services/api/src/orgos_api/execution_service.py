@@ -6,11 +6,13 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from orgos_domain.dispatch import RISK_RANK
 from orgos_domain.execution import RunStatus, policy_for_risk
+from orgos_domain.governance import BudgetSnapshot, can_start_run, month_window
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
     AgentCapability,
@@ -18,12 +20,95 @@ from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
+    AgentUsageRecord,
     AuditEvent,
+    OrganizationRuntimePolicy,
     Role,
     Task,
 )
 
 ACTIVE_RUNS = ["awaiting_approval", "queued", "running", "retry_wait"]
+
+
+async def runtime_snapshot(
+    session: AsyncSession, organization_id: UUID, exclude_run_id: UUID | None = None
+) -> tuple[OrganizationRuntimePolicy | None, BudgetSnapshot]:
+    policy = await session.scalar(
+        select(OrganizationRuntimePolicy).where(
+            OrganizationRuntimePolicy.organization_id == organization_id
+        )
+    )
+    now = datetime.now(UTC)
+    start, end = month_window(now)
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(AgentUsageRecord.cost_micros), 0)).where(
+            AgentUsageRecord.organization_id == organization_id,
+            AgentUsageRecord.recorded_at >= start,
+            AgentUsageRecord.recorded_at < end,
+        )
+    )
+    active = await session.scalar(
+        select(func.count(AgentRun.id)).where(
+            AgentRun.organization_id == organization_id,
+            AgentRun.status.in_(ACTIVE_RUNS),
+            *([AgentRun.id != exclude_run_id] if exclude_run_id else []),
+        )
+    )
+    unpriced = await session.scalar(
+        select(func.count(AgentRun.id)).where(
+            AgentRun.organization_id == organization_id,
+            AgentRun.created_at >= start,
+            AgentRun.created_at < end,
+            AgentRun.status.in_(
+                [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
+            ),
+            AgentRun.attempt_count > 0,
+            AgentRun.cost_status == "unpriced",
+        )
+    )
+    reserved = (active or 0) * (policy.max_run_cost_micros or 0) if policy else 0
+    snapshot = BudgetSnapshot(
+        monthly_budget_micros=policy.monthly_budget_micros if policy else None,
+        spent_micros=int(spent or 0),
+        reserved_micros=reserved,
+        max_run_cost_micros=policy.max_run_cost_micros if policy else None,
+        max_active_runs=policy.max_active_runs if policy else 5,
+        active_runs=int(active or 0),
+        paused=policy.paused if policy else False,
+        unpriced_runs=int(unpriced or 0),
+    )
+    return policy, snapshot
+
+
+def calculate_cost_micros(input_tokens: int | None, output_tokens: int | None) -> int | None:
+    if input_tokens == 0 and output_tokens == 0:
+        return 0
+    if input_tokens is None or output_tokens is None:
+        return None
+    input_rate = settings.agent_runtime_input_price_per_1m_micros
+    output_rate = settings.agent_runtime_output_price_per_1m_micros
+    if input_rate is None or output_rate is None:
+        return None
+    return (input_tokens * input_rate + output_tokens * output_rate + 999_999) // 1_000_000
+
+
+async def enforce_runtime_policy(
+    session: AsyncSession, organization_id: UUID, exclude_run_id: UUID | None = None
+) -> None:
+    policy, snapshot = await runtime_snapshot(session, organization_id, exclude_run_id)
+    if policy is None:
+        return
+    if (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
+        settings.agent_runtime_input_price_per_1m_micros is None
+        or settings.agent_runtime_output_price_per_1m_micros is None
+    ):
+        raise HTTPException(409, "Configure both provider token prices before enabling runtime budgets.")
+    estimated = policy.max_run_cost_micros
+    if policy.monthly_budget_micros is not None and estimated is None:
+        raise HTTPException(409, "Set a per-run cost cap before enabling a monthly budget.")
+    allowed, reason = can_start_run(snapshot, estimated)
+    if not allowed:
+        raise HTTPException(429, reason or "Runtime policy rejected this execution.")
 
 
 def action_hash(task: Task, agent: AgentInstance) -> str:
@@ -91,6 +176,7 @@ async def create_run(
         return existing
     if task.status != "ready" or task.owner_agent_id is None:
         raise HTTPException(409, "Task must be assigned and ready")
+    await enforce_runtime_policy(session, organization_id)
     active = await session.scalar(select(AgentRun.id).where(
         AgentRun.task_id == task_id, AgentRun.status.in_(ACTIVE_RUNS)
     ))
@@ -134,6 +220,8 @@ async def approve_run(
         raise HTTPException(404, "Execution run not found")
     if run.status != RunStatus.AWAITING_APPROVAL.value:
         raise HTTPException(409, "Run is not awaiting approval")
+    if approved:
+        await enforce_runtime_policy(session, organization_id, run_id)
     task = await session.scalar(select(Task).where(Task.id == run.task_id))
     agent = await session.scalar(select(AgentInstance).where(AgentInstance.id == run.agent_id))
     if task is None or agent is None or action_hash(task, agent) != run.action_hash:
@@ -177,6 +265,34 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         (AgentRun.status == RunStatus.RUNNING.value) & (AgentRun.lease_expires_at < now),
     )).order_by(AgentRun.created_at).with_for_update(skip_locked=True).limit(1))
     if run is None:
+        return None
+    policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
+    estimated = policy.max_run_cost_micros if policy else None
+    if policy and (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
+        settings.agent_runtime_input_price_per_1m_micros is None
+        or settings.agent_runtime_output_price_per_1m_micros is None
+    ):
+        run.status = RunStatus.FAILED.value
+        run.error_code = "runtime_pricing_unconfigured"
+        run.error_message = "Configure provider token prices before execution."
+        run.completed_at = now
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
+        return None
+    if policy and policy.monthly_budget_micros is not None and estimated is None:
+        run.status = RunStatus.FAILED.value
+        run.error_code = "budget_policy_unconfigured"
+        run.error_message = "Monthly budget requires a per-run cost cap."
+        run.completed_at = now
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
+        return None
+    allowed, policy_reason = can_start_run(snapshot, estimated)
+    if not allowed:
+        run.status = RunStatus.RETRY_WAIT.value
+        run.next_attempt_at = now + timedelta(seconds=60)
+        add_event(session, run, "run.governance_deferred", {"reason": policy_reason})
+        await session.commit()
         return None
     task = await session.scalar(select(Task).where(Task.id == run.task_id).with_for_update())
     agent = await session.scalar(
@@ -245,7 +361,16 @@ async def record_failure(
     run.error_message = message[:2000]
     run.lease_owner = None
     run.lease_expires_at = None
-    if retryable and run.attempt_count < run.max_attempts:
+    if run.cancel_requested_at is not None:
+        run.status = RunStatus.CANCELLED.value
+        run.completed_at = now
+        task = await session.get(Task, run.task_id)
+        if task and task.status == "running":
+            task.status = transition(
+                DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.CANCELLED
+            ).status.value
+        add_event(session, run, "run.cancelled", {"reason": run.cancel_reason or "operator_requested"})
+    elif retryable and run.attempt_count < run.max_attempts:
         delay = 30 * (2 ** (run.attempt_count - 1))
         run.status = RunStatus.RETRY_WAIT.value
         run.next_attempt_at = now + timedelta(seconds=delay)
@@ -291,7 +416,8 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     await session.commit()
     try:
         provider = provider_for(agent.provider)
-        content = await provider.generate(agent_data, task_data)
+        provider_result = await provider.generate(agent_data, task_data)
+        content = provider_result.content
     except ProviderError as exc:
         await record_failure(session, run_id, worker_id, exc.code, str(exc), exc.retryable)
         return await session.get(AgentRun, run_id)
@@ -302,6 +428,80 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return run
     digest = hashlib.sha256(content.encode()).hexdigest()
+    cost = calculate_cost_micros(provider_result.input_tokens, provider_result.output_tokens)
+    run.input_tokens += provider_result.input_tokens or 0
+    run.output_tokens += provider_result.output_tokens or 0
+    prior_cost_status = run.cost_status
+    if cost is None or (run.attempt_count > 1 and prior_cost_status != "priced"):
+        run.total_cost_micros = None
+        run.cost_status = "unpriced"
+    else:
+        run.total_cost_micros = (run.total_cost_micros or 0) + cost
+        run.cost_status = "priced"
+    session.add(AgentUsageRecord(
+        organization_id=run.organization_id,
+        run_id=run.id,
+        agent_id=agent.id,
+        attempt_number=run.attempt_count,
+        provider=agent.provider or "unknown",
+        model=agent.model,
+        input_tokens=provider_result.input_tokens,
+        output_tokens=provider_result.output_tokens,
+        cost_micros=cost,
+    ))
+    if run.cancel_requested_at is not None:
+        run.status = RunStatus.CANCELLED.value
+        run.completed_at = datetime.now(UTC)
+        run.lease_owner = None
+        run.lease_expires_at = None
+        if task.status == "running":
+            task.status = transition(
+                DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.CANCELLED
+            ).status.value
+        add_event(session, run, "run.cancelled", {
+            "reason": run.cancel_reason or "operator_requested",
+            "cost_micros": cost,
+        })
+        await session.commit()
+        await session.refresh(run)
+        return run
+    policy, _ = await runtime_snapshot(session, run.organization_id)
+    budget_enabled = bool(policy and (
+        policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None
+    ))
+    if budget_enabled and cost is None:
+        run.status = RunStatus.FAILED.value
+        run.error_code = "execution_cost_unpriced"
+        run.error_message = "Provider did not return token usage; budgeted execution cannot be accepted."
+        run.completed_at = datetime.now(UTC)
+        run.lease_owner = None
+        run.lease_expires_at = None
+        task.status = transition(
+            DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.FAILED
+        ).status.value
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
+        await session.refresh(run)
+        return run
+    if (
+        policy
+        and policy.max_run_cost_micros is not None
+        and run.total_cost_micros is not None
+        and run.total_cost_micros > policy.max_run_cost_micros
+    ):
+        run.status = RunStatus.FAILED.value
+        run.error_code = "run_cost_limit_exceeded"
+        run.error_message = "Actual provider cost exceeded the configured per-run cap."
+        run.completed_at = datetime.now(UTC)
+        run.lease_owner = None
+        run.lease_expires_at = None
+        task.status = transition(
+            DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.FAILED
+        ).status.value
+        add_event(session, run, "run.failed", {"code": run.error_code, "cost_micros": run.total_cost_micros})
+        await session.commit()
+        await session.refresh(run)
+        return run
     session.add(AgentRunDeliverable(
         organization_id=run.organization_id, run_id=run.id, kind="markdown", title=task.title,
         content=content,
@@ -315,7 +515,13 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     run.completed_at = datetime.now(UTC)
     run.lease_owner = None
     run.lease_expires_at = None
-    add_event(session, run, "run.completed", {"deliverable_hash": digest})
+    add_event(session, run, "run.completed", {
+        "deliverable_hash": digest,
+        "input_tokens": run.input_tokens,
+        "output_tokens": run.output_tokens,
+        "cost_micros": cost,
+        "cost_status": run.cost_status,
+    })
     session.add(AuditEvent(
         organization_id=run.organization_id, actor_type="agent", actor_id=str(agent.id),
         action="execution_run.completed", aggregate_type="task", aggregate_id=task.id,
