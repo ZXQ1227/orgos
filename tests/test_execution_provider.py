@@ -1,6 +1,10 @@
+import os
+
 import pytest
+from orgos_api.config import settings
 from orgos_api.execution_provider import (
     MockProvider,
+    OpenAICompatibleProvider,
     ProviderError,
     ProviderTool,
     build_chat_completion_request,
@@ -241,3 +245,41 @@ async def test_mock_provider_is_deterministic_and_does_not_fake_tool_calls() -> 
         )
 
     assert exc.value.code == "mock_tools_unsupported"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not settings.agent_runtime_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
+    reason="Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL to run the live provider smoke test.",
+)
+async def test_live_openai_compatible_provider_requests_calculator_tool() -> None:
+    provider = OpenAICompatibleProvider()
+    result = await provider.generate_turn(
+        {"model": os.environ["ORGOS_LIVE_PROVIDER_MODEL"]},
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You must call the calculator function exactly once with expression 6 * 7. "
+                    "Do not answer in text."
+                ),
+            },
+            {"role": "user", "content": "Calculate 6 multiplied by 7 using the calculator tool."},
+        ],
+        [
+            ProviderTool(
+                name="calculator",
+                description="Evaluate bounded numeric arithmetic.",
+                parameters={
+                    "type": "object",
+                    "properties": {"expression": {"type": "string"}},
+                    "required": ["expression"],
+                    "additionalProperties": False,
+                },
+            )
+        ],
+    )
+
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0].name == "calculator"
+    assert result.tool_calls[0].arguments["expression"] == "6 * 7"
