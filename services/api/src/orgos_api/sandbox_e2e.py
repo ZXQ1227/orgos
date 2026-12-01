@@ -198,7 +198,26 @@ print(json.dumps(result, sort_keys=True))
             if final_status in {"completed", "failed", "cancelled", "unknown_outcome"}:
                 break
         await asyncio.sleep(0.25)
-    assert final_status == "completed", f"Real Tool Worker did not complete Sandbox call: {final_status}"
+    if final_status != "completed":
+        async with factory() as session:
+            stalled = await session.get(AgentToolCall, call_id)
+            invocation_rows = await session.scalars(
+                select(SandboxInvocation).where(SandboxInvocation.tool_call_id == call_id)
+            )
+            details = {
+                "status": stalled.status if stalled else None,
+                "lease_owner": stalled.lease_owner if stalled else None,
+                "lease_expires_at": str(stalled.lease_expires_at) if stalled else None,
+                "error_code": stalled.error_code if stalled else None,
+                "error_message": stalled.error_message if stalled else None,
+                "invocations": [
+                    {"status": item.status, "invocation_id": item.invocation_id}
+                    for item in invocation_rows.all()
+                ],
+            }
+        raise AssertionError(
+            f"Real Tool Worker did not complete Sandbox call: {final_status}; details={details}"
+        )
 
     async with factory() as session:
         persisted = await session.get(AgentToolCall, call_id)
