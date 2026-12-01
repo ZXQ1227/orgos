@@ -169,3 +169,32 @@ After each slice run Ruff, Alembic upgrade/check, targeted tests and full pytest
 - Is revocation scope global per subject, issuer-scoped, or organization-scoped for each principal class?
 - Which actions require two-person control, and is that policy configurable per organization or mandatory for all replay?
 - Does the Sandbox need to verify the envelope independently in its own process, or is an authenticated private-socket API gateway the authoritative verifier? Prefer independent verification plus server-side invocation binding if operationally feasible.
+
+
+## 8. Implementation notes (2026-12-01)
+
+### A.3.3 first implementation slice
+
+The first Sandbox identity slice is implemented on `security/phase-a3-identity-sandbox-recovery`:
+
+- The Tool Worker signs each invocation with a dedicated Ed25519 private key. The private key is configured only in the Tool Worker; the Sandbox receives only the public key. Neither key is reused from the API access-token or approval-token secret.
+- The signed claims bind the source principal issuer/subject/type, organization, Agent, Agent Run, Tool Call, Tool code/version, effective `sandbox.execute` capability, invocation ID, nonce, short `iat`/`exp`, parent delegation ID, subject revocation generation, audit correlation ID and canonical code input hash.
+- The API persists an invocation record before dispatch. It re-locks the parent run and source subject after persisting the record, compares the current revocation generation, and holds the shared subject lock through Sandbox execution and result persistence. A revocation committed in the issuance gap prevents process start.
+- The Sandbox independently verifies Ed25519 signature, issuer, audience, claim shape, expiry, tool identity, exact effective permission, UUID fields and input hash before starting code.
+- A persistent SQLite replay ledger in a Sandbox-only named volume atomically consumes invocation ID and nonce before code execution. A duplicate, unavailable replay store, missing public key or invalid envelope fails closed.
+- The response carries invocation ID and input hash. The Tool Worker verifies both and validates the result against the immutable Tool Call output-schema snapshot before persisting it.
+- The Unix socket is restricted to mode 0600 in a mode-0700 directory. The trusted Sandbox supervisor retains only CHOWN/SETUID/SETGID capabilities; user code runs as UID/GID 65533 in a private mode-0700 working directory. The replay database is root-owned and inaccessible to the code process.
+- Python execution remains disabled by default. This is an identity/replay boundary, not a claim that a container is a complete hostile-kernel-code isolation boundary.
+
+### Required runtime configuration
+
+Generate one dedicated Ed25519 keypair and configure:
+- `SANDBOX_SIGNING_PRIVATE_KEY` only for `tool-worker`;
+- `SANDBOX_SIGNING_PUBLIC_KEY` only for `sandbox`;
+- `SANDBOX_INVOCATION_TTL_SECONDS` to a short lifetime (the signer caps it at 60 seconds).
+
+The example key-generation command is in `.env.example`. Do not commit generated keys.
+
+### Validation status
+
+The implementation has targeted tests for signature verification, tampering, wrong audience, permission expansion, expiry, input-hash binding, response correlation, duplicate nonce consumption and rejection before process creation. Full Ruff, Alembic upgrade/check, pytest and Compose Smoke validation are still required against the final PR head. Do not enable Python execution in non-local environments or merge based only on the presence of these tests.
