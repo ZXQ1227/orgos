@@ -36,6 +36,7 @@ def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
         "input_hash": call.input_hash,
         "risk_level": call.risk_level,
         "requires_approval": call.requires_approval,
+        "side_effect_mode": call.side_effect_mode,
         "grant_id": str(grant.id),
         "grant_enabled": grant.enabled,
     })
@@ -152,6 +153,7 @@ async def create_tool_call(
         agent_id=run.agent_id,
         tool_code=tool_code,
         tool_version=tool.version,
+        side_effect_mode=tool.side_effect_mode,
         idempotency_key=idempotency_key,
         input_json=input_data,
         input_hash=input_hash,
@@ -398,6 +400,8 @@ async def execute_tool_call(
             raise ValueError("Tool is no longer enabled.")
         if tool.version != call.tool_version:
             raise ValueError("Tool version changed after the call was created.")
+        if tool.side_effect_mode != call.side_effect_mode:
+            raise ValueError("Tool side-effect policy changed after the call was created.")
         if tool.requires_approval and not call.requires_approval:
             raise ValueError("Tool now requires approval; the call must be recreated.")
         if _json_hash(call.input_json) != call.input_hash:
@@ -611,27 +615,45 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     )
     recovered = list(rows.all())
     for call in recovered:
-        call.status = "unknown_outcome"
-        call.completed_at = now
         call.lease_owner = None
         call.lease_expires_at = None
-        call.error_code = "tool_worker_interrupted"
-        call.error_message = (
-            "Worker stopped after claiming this call. Execution outcome is unknown; "
-            "the call was not replayed to avoid duplicate side effects."
-        )
-        session.add(AgentRunEvent(
-            organization_id=call.organization_id,
-            run_id=call.run_id,
-            event_type="tool.call_unknown_outcome",
-            payload={
-                "tool_call_id": str(call.id),
-                "tool_code": call.tool_code,
-                "error_code": call.error_code,
-                "lease_generation": call.lease_generation,
-            },
-            occurred_at=datetime.now(UTC),
-        ))
+        if call.side_effect_mode == "pure":
+            call.status = "queued"
+            call.error_code = None
+            call.error_message = None
+            session.add(AgentRunEvent(
+                organization_id=call.organization_id,
+                run_id=call.run_id,
+                event_type="tool.call_requeued",
+                payload={
+                    "tool_call_id": str(call.id),
+                    "tool_code": call.tool_code,
+                    "lease_generation": call.lease_generation,
+                    "reason": "expired_pure_execution_lease",
+                },
+                occurred_at=now,
+            ))
+        else:
+            call.status = "unknown_outcome"
+            call.completed_at = now
+            call.error_code = "tool_worker_interrupted"
+            call.error_message = (
+                "Worker stopped after claiming this call. Execution outcome is unknown; "
+                "automatic replay is disabled for this side-effect mode."
+            )
+            session.add(AgentRunEvent(
+                organization_id=call.organization_id,
+                run_id=call.run_id,
+                event_type="tool.call_unknown_outcome",
+                payload={
+                    "tool_call_id": str(call.id),
+                    "tool_code": call.tool_code,
+                    "error_code": call.error_code,
+                    "side_effect_mode": call.side_effect_mode,
+                    "lease_generation": call.lease_generation,
+                },
+                occurred_at=now,
+            ))
     if recovered:
         await session.commit()
     return len(recovered)
