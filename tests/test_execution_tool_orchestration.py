@@ -177,6 +177,7 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
+    assert run_response.json()["delegation_payload"] if "delegation_payload" in run_response.json() else True
 
     provider_requests: list[dict] = []
 
@@ -241,7 +242,9 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         tool_call = await claim_tool_call(session)
         assert tool_call is not None
         assert tool_call.tool_code == "calculator"
-        completed = await execute_tool_call(session, tool_call.id)
+        completed = await execute_tool_call(
+            session, tool_call.id, "orchestration-test-tool-worker", tool_call.lease_generation
+        )
         assert completed.status == "completed"
         assert completed.result_json == {"value": 42}
         assert await resume_parent_after_tool_call(session, completed.id) is True
