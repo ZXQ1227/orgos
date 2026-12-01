@@ -52,3 +52,18 @@ async def get_approval_actor(
     if not isinstance(claims.get("permissions"), list):
         raise HTTPException(401, "Approval token has no permission scope.")
     return claims
+
+
+def require_scoped_permission(
+    actor: dict[str, Any],
+    organization_id: str,
+    permission: str,
+    agent_id: str | None = None,
+) -> None:
+    if organization_id not in actor["org_ids"]:
+        raise HTTPException(403, "Actor is not a member of this organization.")
+    if permission not in actor["permissions"]:
+        raise HTTPException(403, f"Actor lacks {permission} permission.")
+    if agent_id is not None and "*" not in actor["agent_ids"]:
+        if agent_id not in actor["agent_ids"]:
+            raise HTTPException(403, "Actor is outside this Agent approval scope.")
