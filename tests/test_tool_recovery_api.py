@@ -31,7 +31,12 @@ from orgos_api.models import (
 )
 from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.tool_recovery import ensure_tool_recovery_case
-from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
+from orgos_api.tool_runtime import (
+    create_tool_call,
+    execute_tool_call,
+    recover_interrupted_tool_calls,
+    resume_parent_after_tool_call,
+)
 from orgos_api.worker_identity import create_worker_delegation
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
@@ -786,3 +791,125 @@ async def test_reopened_case_requires_evidence_from_the_new_episode(
         },
     )
     assert stale_evidence.status_code == 409
+
+
+
+@pytest.mark.asyncio
+async def test_cross_tenant_resource_id_guessing_is_not_found(client: TestClient) -> None:
+    tenant_a, _, case_a = await seed_unknown_call()
+    tenant_b, _, case_b = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_b))
+        )
+        call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == case.tool_call_id)
+        )
+        foreign_run_id = str(call.run_id)
+        foreign_call_id = str(call.id)
+
+    authorize_org(tenant_a)
+    own_case = client.get(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_a}"
+    )
+    assert own_case.status_code == 200, own_case.text
+
+    guessed_case = client.get(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}"
+    )
+    assert guessed_case.status_code == 404
+
+    guessed_resolve = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}/resolve",
+        json={
+            "expected_version": 1,
+            "outcome": "inconclusive",
+            "reason": "Cross-tenant resource ID guessing probe.",
+        },
+    )
+    assert guessed_resolve.status_code == 404
+
+    guessed_evidence = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}/evidence",
+        json={
+            "evidence_type": "downstream_lookup",
+            "source": "billing-api",
+            "reference": "foreign-request",
+            "observed_at": datetime.now(UTC).isoformat(),
+            "summary": "Cross-tenant evidence injection probe.",
+            "details": {"request_id": "foreign-request", "http_status": 404, "found": False},
+            "signature": "sha256=" + ("0" * 64),
+        },
+    )
+    assert guessed_evidence.status_code == 404
+
+    guessed_tool_list = client.get(
+        f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}/tool-calls"
+    )
+    assert guessed_tool_list.status_code == 404
+
+    guessed_tool_audit = client.get(
+        f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}"
+        f"/tool-calls/{foreign_call_id}/audit-events"
+    )
+    assert guessed_tool_audit.status_code == 404
+
+    guessed_approval = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-calls/{foreign_call_id}/approval",
+        json={"approved": True, "reason": "Cross-tenant approval probe."},
+    )
+    assert guessed_approval.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_expired_worker_lease_after_possible_side_effect_is_never_auto_replayed(
+    client: TestClient,
+) -> None:
+    organization_id, _, case_id = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_id))
+        )
+        call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == case.tool_call_id)
+        )
+        await session.delete(case)
+        call.status = "running"
+        call.started_at = datetime.now(UTC) - timedelta(minutes=2)
+        call.completed_at = None
+        call.lease_owner = "crashed-worker:pid-17"
+        call.lease_generation = 17
+        call.lease_heartbeat_at = datetime.now(UTC) - timedelta(minutes=2)
+        call.lease_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        call.error_code = None
+        call.error_message = None
+        original_idempotency_key = call.idempotency_key
+        await session.commit()
+
+    async with factory() as session:
+        recovered = await recover_interrupted_tool_calls(session)
+        assert recovered == 1
+
+    async with factory() as session:
+        call = await session.scalar(
+            select(AgentToolCall).where(
+                AgentToolCall.organization_id == UUID(organization_id),
+                AgentToolCall.idempotency_key == original_idempotency_key,
+            )
+        )
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(
+                ToolRecoveryCase.organization_id == UUID(organization_id),
+                ToolRecoveryCase.tool_call_id == call.id,
+            )
+        )
+        assert call.status == "unknown_outcome"
+        assert call.lease_owner is None
+        assert call.lease_expires_at is None
+        assert call.error_code == "tool_worker_interrupted"
+        assert case is not None and case.status == "open"
+        assert call.idempotency_key == original_idempotency_key
+        assert await recover_interrupted_tool_calls(session) == 0
+        assert call.status != "queued"
