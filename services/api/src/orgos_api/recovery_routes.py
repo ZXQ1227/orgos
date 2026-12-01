@@ -66,6 +66,7 @@ async def _case_read(session: AsyncSession, case: ToolRecoveryCase) -> dict:
         )
         .order_by(ToolRecoveryEvent.occurred_at, ToolRecoveryEvent.id)
     )
+    event_rows = list(events.all())
     return {
         "id": case.id,
         "organization_id": case.organization_id,
@@ -79,8 +80,8 @@ async def _case_read(session: AsyncSession, case: ToolRecoveryCase) -> dict:
         "resolved_by": case.resolved_by,
         "resolved_at": case.resolved_at,
         "version": case.version,
-        "chain_valid": verify_tool_recovery_event_chain(list(events.all())),
-        "events": list(events.all()),
+        "chain_valid": verify_tool_recovery_event_chain(event_rows),
+        "events": event_rows,
     }
 
 
