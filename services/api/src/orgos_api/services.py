@@ -6,6 +6,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_context
 from orgos_api.models import AgentInstance, AuditEvent, Department, Goal, Organization, Role, Task
 
 
@@ -23,13 +24,16 @@ async def audit(
     aggregate_type: str,
     aggregate_id: UUID,
     payload: dict | None = None,
-    actor_id: str = "api:unauthenticated",
+    actor_id: str | None = None,
 ) -> None:
+    actor = current_actor_context.get()
+    resolved_actor_id = actor_id or (actor["sub"] if actor else "system:unknown")
+    actor_type = actor.get("actor_type", "human") if actor else "system"
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="anonymous",
-            actor_id=actor_id,
+            actor_type=actor_type,
+            actor_id=resolved_actor_id,
             action=action,
             aggregate_type=aggregate_type,
             aggregate_id=aggregate_id,
