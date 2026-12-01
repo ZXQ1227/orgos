@@ -153,7 +153,11 @@ async def wait_for_issued_invocation(call_id: str) -> None:
                 select(AgentToolCall).where(AgentToolCall.id == call_id)
             )
             if call is not None and call.status in {"failed", "cancelled", "unknown_outcome"}:
-                raise AssertionError(f"ToolCall terminated before Sandbox dispatch: {call.status}")
+                raise AssertionError(
+                    "ToolCall terminated before Sandbox dispatch: "
+                    f"status={call.status}, error_code={call.error_code}, "
+                    f"error_message={call.error_message}"
+                )
         await asyncio.sleep(0.1)
     raise TimeoutError("Worker did not durably issue a Sandbox invocation in 20 seconds")
 
