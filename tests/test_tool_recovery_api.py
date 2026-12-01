@@ -8,6 +8,7 @@ from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
 from orgos_api.main import app
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
@@ -325,3 +326,53 @@ async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) 
     )
     assert response.status_code == 200, response.text
     assert response.json()["chain_valid"] is False
+
+
+@pytest.mark.asyncio
+async def test_reopened_case_requires_evidence_from_the_new_episode(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    resolved = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "The first attempt was not accepted.",
+        },
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    async def reopen_case() -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            call = await session.scalar(
+                select(AgentToolCall).where(
+                    AgentToolCall.id == UUID(resolved.json()["tool_call_id"])
+                )
+            )
+            call.status = "unknown_outcome"
+            call.error_code = "second_attempt_timeout"
+            await ensure_tool_recovery_case(session, call, "second_attempt_timeout")
+            await session.commit()
+
+    await reopen_case()
+    reopened = client.get(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}"
+    )
+    assert reopened.status_code == 200, reopened.text
+    body = reopened.json()
+    assert body["status"] == "open"
+    assert body["episode"] == 2
+    assert [event["event_type"] for event in body["events"]][-1] == "case_reopened"
+
+    stale_evidence = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": body["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "Old evidence must not authorize this retry.",
+        },
+    )
+    assert stale_evidence.status_code == 409
