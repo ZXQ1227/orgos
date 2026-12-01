@@ -21,8 +21,8 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
-from orgos_api.services import require_organization
 from orgos_api.recovery_evidence import verify_signed_evidence
+from orgos_api.services import require_organization
 from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
 from orgos_api.tool_schemas import (
     ToolRecoveryCaseRead,
@@ -464,7 +464,6 @@ async def resolve_recovery_case(
             "tool_version": call.tool_version,
             "episode": case.episode,
             "version": case.version,
-            "episode": case.episode,
         },
         occurred_at=now,
     )
