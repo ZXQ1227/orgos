@@ -465,10 +465,11 @@ async def execute_tool_call(
         call.error_message = str(exc)[:2000]
     if worker_id is not None:
         execution_status = call.status
-        await session.refresh(
-            call,
-            attribute_names=["status", "lease_owner", "lease_generation", "lease_expires_at"],
-        )
+        with session.no_autoflush:
+            await session.refresh(
+                call,
+                attribute_names=["status", "lease_owner", "lease_generation", "lease_expires_at"],
+            )
         if (
             call.status != "running"
             or call.lease_owner != worker_id
