@@ -37,8 +37,8 @@ from orgos_api.tool_runtime import create_tool_call
 from orgos_api.worker_identity import (
     WorkerDelegationError,
     WorkerDelegationRevoked,
-    bind_worker_identity,
     assert_worker_identity_active,
+    bind_worker_identity,
     create_worker_delegation,
 )
 
