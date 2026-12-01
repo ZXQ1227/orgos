@@ -1,3 +1,8 @@
+import hashlib
+import json
+from datetime import UTC, datetime
+from uuid import uuid4
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +12,91 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
+
+
+def _event_hash(
+    event_id,
+    organization_id,
+    case_id,
+    event_type: str,
+    actor_id: str,
+    payload: dict,
+    occurred_at: datetime,
+    previous_event_hash: str | None,
+) -> str:
+    canonical = {
+        "id": str(event_id),
+        "organization_id": str(organization_id),
+        "case_id": str(case_id),
+        "event_type": event_type,
+        "actor_id": actor_id,
+        "payload": payload,
+        "occurred_at": occurred_at.isoformat(),
+        "previous_event_hash": previous_event_hash,
+    }
+    encoded = json.dumps(
+        canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+async def append_tool_recovery_event(
+    session: AsyncSession,
+    case: ToolRecoveryCase,
+    event_type: str,
+    actor_id: str,
+    payload: dict,
+    occurred_at: datetime | None = None,
+) -> ToolRecoveryEvent:
+    previous = await session.scalar(
+        select(ToolRecoveryEvent)
+        .where(
+            ToolRecoveryEvent.organization_id == case.organization_id,
+            ToolRecoveryEvent.case_id == case.id,
+        )
+        .order_by(ToolRecoveryEvent.occurred_at.desc(), ToolRecoveryEvent.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    event_id = uuid4()
+    timestamp = occurred_at or datetime.now(UTC)
+    previous_hash = previous.event_hash if previous else None
+    digest = _event_hash(
+        event_id, case.organization_id, case.id, event_type,
+        actor_id, payload, timestamp, previous_hash,
+    )
+    event = ToolRecoveryEvent(
+        id=event_id,
+        organization_id=case.organization_id,
+        case_id=case.id,
+        event_type=event_type,
+        actor_id=actor_id,
+        payload=payload,
+        previous_event_hash=previous_hash,
+        event_hash=digest,
+        occurred_at=timestamp,
+    )
+    session.add(event)
+    return event
+
+
+def verify_tool_recovery_event_chain(events: list[ToolRecoveryEvent]) -> bool:
+    previous_hash = None
+    for event in events:
+        expected = _event_hash(
+            event.id,
+            event.organization_id,
+            event.case_id,
+            event.event_type,
+            event.actor_id,
+            event.payload,
+            event.occurred_at,
+            previous_hash,
+        )
+        if event.previous_event_hash != previous_hash or event.event_hash != expected:
+            return False
+        previous_hash = event.event_hash
+    return True
 
 
 async def ensure_tool_recovery_case(
@@ -43,13 +133,9 @@ async def ensure_tool_recovery_case(
         "lease_generation": call.lease_generation,
         "reason": reason,
     }
-    session.add(ToolRecoveryEvent(
-        organization_id=call.organization_id,
-        case_id=case.id,
-        event_type="case_opened",
-        actor_id="system:tool-runtime",
-        payload=payload,
-    ))
+    await append_tool_recovery_event(
+        session, case, "case_opened", "system:tool-runtime", payload
+    )
     session.add(AuditEvent(
         organization_id=call.organization_id,
         actor_type="system",
