@@ -20,7 +20,7 @@ type RecoveryEvent = {
   event_hash: string; previous_event_hash?: string | null; occurred_at: string;
 };
 type RecoveryCase = {
-  id: string; tool_call_id: string; status: string; opened_reason: string; version: number;
+  id: string; tool_call_id: string; status: string; episode: number; opened_reason: string; version: number;
   resolved_outcome?: string | null; resolution_action?: string | null;
   chain_valid: boolean; events: RecoveryEvent[];
 };
@@ -266,10 +266,10 @@ export default function ToolConsole() {
             <div className="recovery-case-list">{recoveryCases.map(item=><button key={item.id}
               className={selectedRecoveryId===item.id?"recovery-case selected":"recovery-case"}
               onClick={()=>setSelectedRecoveryId(item.id)}>
-              <strong>{item.opened_reason}</strong><small>{item.tool_call_id.slice(0,8)} · v{item.version}</small>
+              <strong>{item.opened_reason}</strong><small>{item.tool_call_id.slice(0,8)} · Episode {item.episode} · v{item.version}</small>
             </button>)}</div>
             {(()=>{const selected=recoveryCases.find(item=>item.id===selectedRecoveryId);if(!selected)return null;return <div className="recovery-detail">
-              <div className="tool-card-top"><strong>核实案例 {selected.id.slice(0,8)}</strong><span className={selected.chain_valid?"pill completed":"pill failed"}>{selected.chain_valid?"审计链有效":"审计链异常"}</span></div>
+              <div className="tool-card-top"><strong>核实案例 {selected.id.slice(0,8)} · Episode {selected.episode}</strong><span className={selected.chain_valid?"pill completed":"pill failed"}>{selected.chain_valid?"审计链有效":"审计链异常"}</span></div>
               <p>Tool Call：{selected.tool_call_id}</p>
               <p>事件记录：{selected.events.length} 条</p>
               <div className="recovery-events">{selected.events.map(event=><div key={event.id} className="recovery-event">
