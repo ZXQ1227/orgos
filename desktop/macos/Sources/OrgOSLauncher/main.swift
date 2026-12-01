@@ -300,6 +300,7 @@ struct ContentView: View {
                         .disabled(model.isBusy)
                         Button("打开工作台") { model.openWorkbench() }.disabled(model.isBusy)
                         Button("停止服务") { model.stop() }.disabled(model.isBusy)
+                        Button("查看服务日志") { model.openLogs() }.disabled(model.isBusy)
                         Spacer()
                     }
                 }
