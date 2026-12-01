@@ -135,7 +135,6 @@ jobs:
             call_id=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --seed | python -c "import json,sys; print(json.load(sys.stdin)['call_id'])")
             invocation_id=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --wait-issued "$call_id" | python -c "import json,sys; print(json.load(sys.stdin)['invocation_id'])")
             docker compose exec -T sandbox python -c "import sqlite3,sys; db=sqlite3.connect('/var/lib/orgos-sandbox/replay.sqlite3'); assert db.execute('SELECT COUNT(*) FROM consumed_invocations WHERE invocation_id = ?', (sys.argv[1],)).fetchone()[0] == 1" "$invocation_id"
-            sleep 1
             docker compose kill -s SIGKILL tool-worker
             sleep 6
             docker compose up -d tool-worker
