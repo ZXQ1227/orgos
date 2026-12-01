@@ -611,6 +611,14 @@ async def _execute_run_with_delegated_identity(
     ).with_for_update())
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return run
+    try:
+        verify_worker_delegation(run)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation expired during provider execution.", False,
+        )
+        return await session.get(AgentRun, run_id)
 
     cost = calculate_cost_micros(
         provider_result.input_tokens, provider_result.output_tokens
