@@ -526,3 +526,36 @@ class ToolRecoveryEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class IdentityRevocation(Base):
+    """Append-only revocation marker. Raw bearer tokens are never persisted."""
+
+    __tablename__ = "identity_revocations"
+    __table_args__ = (
+        UniqueConstraint("request_key", name="uq_identity_revocations_request_key"),
+        Index(
+            "ix_identity_revocations_lookup",
+            "revocation_type",
+            "issuer",
+            "subject_id",
+            "identifier_hash",
+        ),
+        Index("ix_identity_revocations_org", "organization_id", "revoked_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    revocation_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(160), default="orgos", nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    identifier_hash: Mapped[str | None] = mapped_column(String(64))
+    organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE")
+    )
+    request_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    revoked_by_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    revoked_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    revoked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
