@@ -60,7 +60,8 @@ async def test_revocation_request_creates_hashed_identifier():
     session = Mock()
     session.get_bind = Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))
     session.execute = AsyncMock()
-    session.scalar = AsyncMock(side_effect=[object(), None])
+    lock_row = SimpleNamespace(generation=0)
+    session.scalar = AsyncMock(side_effect=[lock_row, None])
     session.add = Mock()
     session.flush = AsyncMock()
     organization_id = uuid4()
@@ -81,6 +82,7 @@ async def test_revocation_request_creates_hashed_identifier():
     assert record.identifier_hash == identifier_digest("jti-123")
     assert len(record.identifier_hash) == 64
     assert record.organization_id == organization_id
+    assert lock_row.generation == 1
 
 
 def test_identifier_digest_is_deterministic_sha256():
