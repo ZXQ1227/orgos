@@ -88,6 +88,8 @@ def create_sandbox_envelope(
 
 
 def verify_sandbox_response(response: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(response, dict) or not isinstance(payload, dict):
+        raise SandboxIdentityError("Sandbox response is malformed.")
     if (
         response.get("invocation_id") != payload.get("invocation_id")
         or response.get("input_hash") != payload.get("input_hash")
