@@ -238,11 +238,17 @@ async def create_run(
     session.add(run)
     await session.flush()
     add_event(session, run, "run.created", {"status": status, "approval_required": approval_required})
-    session.add(AuditEvent(
-        organization_id=organization_id, actor_type=current_actor_identity()[0], actor_id=current_actor_identity()[1],
-        action="execution_run.created", aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
-    ))
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.created",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
@@ -273,12 +279,17 @@ async def approve_run(
     run.approval_reason = reason
     run.status = RunStatus.QUEUED.value if approved else RunStatus.REJECTED.value
     add_event(session, run, "run.approved" if approved else "run.rejected", {"reason": reason})
-    session.add(AuditEvent(
-        organization_id=organization_id, actor_type=current_actor_identity()[0], actor_id=current_actor_identity()[1],
-        action="execution_run.approved" if approved else "execution_run.rejected",
-        aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
-    ))
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.approved" if approved else "execution_run.rejected",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
