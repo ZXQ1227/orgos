@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -22,6 +25,7 @@ from orgos_api.models import (
     ToolRecoveryEvent,
 )
 from orgos_api.tool_recovery import ensure_tool_recovery_case
+from orgos_api.recovery_evidence import canonical_evidence_payload
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
@@ -101,6 +105,12 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             execution_mode="remote_http",
             side_effect_mode="non_idempotent",
             input_schema={"type": "object"},
+            output_schema={
+                "type": "object",
+                "required": ["receipt_id", "status"],
+                "properties": {"receipt_id": {"type": "string"}, "status": {"type": "string", "enum": ["issued"]}},
+                "additionalProperties": False,
+            },
             timeout_seconds=10,
             enabled=True,
         )
@@ -125,6 +135,13 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             idempotency_key=f"call-{uuid4()}",
             input_json={"target": "invoice-42"},
             input_hash="b" * 64,
+            output_schema_snapshot={
+                "type": "object",
+                "required": ["receipt_id", "status"],
+                "properties": {"receipt_id": {"type": "string"}, "status": {"type": "string", "enum": ["issued"]}},
+                "additionalProperties": False,
+            },
+            replay_policy_snapshot="manual_only",
             status="unknown_outcome",
             risk_level="medium",
             requires_approval=True,
@@ -161,14 +178,27 @@ def authorize_org(org_id: str) -> None:
 
 def add_evidence(client: TestClient, org_id: str, case_id: str) -> dict:
     authorize_org(org_id)
+    secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
+    settings.recovery_evidence_hmac_keys = json.dumps({"billing-api": secret})
+    observed_at = datetime.now(UTC)
+    details = {"request_id": "request-991", "http_status": 404, "found": False}
+    payload = canonical_evidence_payload(
+        organization_id=UUID(org_id), case_id=UUID(case_id), episode=1,
+        evidence_type="downstream_lookup", source="billing-api",
+        reference="request-991", observed_at=observed_at,
+        summary="Provider lookup confirms request was not accepted.", details=details,
+    )
+    signature = "sha256=" + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
         json={
             "evidence_type": "downstream_lookup",
             "source": "billing-api",
             "reference": "request-991",
+            "observed_at": observed_at.isoformat(),
             "summary": "Provider lookup confirms request was not accepted.",
-            "details": {"request_id": "request-991", "http_status": 404, "found": False},
+            "details": details,
+            "signature": signature,
         },
     )
     assert response.status_code == 200, response.text
