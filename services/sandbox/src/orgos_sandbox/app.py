@@ -103,57 +103,67 @@ async def execute(request: ExecuteRequest) -> dict:
             # then transfer ownership to the unprivileged execution identity.
             os.chmod(workdir, 0o700)
             os.chown(workdir, execution_uid, execution_uid)
-            process = await asyncio.create_subprocess_exec(
-                "python",
-                "-I",
-                "-S",
-                "-c",
-                "import sys; exec(compile(sys.stdin.read(), '<agent-tool>', 'exec'))",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=workdir,
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"},
-                preexec_fn=partial(_limits, execution_uid),
-            )
-            stdout_task = asyncio.create_task(_read_limited(process.stdout, MAX_OUTPUT_BYTES))
-            stderr_task = asyncio.create_task(_read_limited(process.stderr, MAX_OUTPUT_BYTES))
-            wait_task = asyncio.create_task(process.wait())
+            process = None
+            stdout_task = None
+            stderr_task = None
+            wait_task = None
             try:
-                if process.stdin is None:
-                    raise RuntimeError("Sandbox stdin is unavailable.")
-                process.stdin.write(request.code.encode())
-                await process.stdin.drain()
-                process.stdin.close()
-                stdout, stderr, exit_code = await asyncio.wait_for(
-                    asyncio.gather(stdout_task, stderr_task, wait_task),
-                    timeout=EXECUTION_TIMEOUT_SECONDS,
+                process = await asyncio.create_subprocess_exec(
+                    "python",
+                    "-I",
+                    "-S",
+                    "-c",
+                    "import sys; exec(compile(sys.stdin.read(), '<agent-tool>', 'exec'))",
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=workdir,
+                    env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"},
+                    preexec_fn=partial(_limits, execution_uid),
                 )
-                return {
-                    "invocation_id": identity["invocation_id"],
-                    "input_hash": identity["input_hash"],
-                    "result": {
-                        "exit_code": exit_code,
-                        "stdout": stdout.decode("utf-8", errors="replace"),
-                        "stderr": stderr.decode("utf-8", errors="replace"),
-                        "timed_out": False,
-                    },
-                }
-            except TimeoutError as exc:
-                _kill_process_group(process.pid)
-                await process.wait()
-                raise HTTPException(408, "Sandbox execution timed out after 5 seconds.") from exc
-            except OutputLimitExceeded as exc:
-                _kill_process_group(process.pid)
-                await process.wait()
-                raise HTTPException(413, "Sandbox output exceeds 32 KB per stream.") from exc
+                stdout_task = asyncio.create_task(_read_limited(process.stdout, MAX_OUTPUT_BYTES))
+                stderr_task = asyncio.create_task(_read_limited(process.stderr, MAX_OUTPUT_BYTES))
+                wait_task = asyncio.create_task(process.wait())
+                try:
+                    if process.stdin is None:
+                        raise RuntimeError("Sandbox stdin is unavailable.")
+                    process.stdin.write(request.code.encode())
+                    await process.stdin.drain()
+                    process.stdin.close()
+                    stdout, stderr, exit_code = await asyncio.wait_for(
+                        asyncio.gather(stdout_task, stderr_task, wait_task),
+                        timeout=EXECUTION_TIMEOUT_SECONDS,
+                    )
+                    return {
+                        "invocation_id": identity["invocation_id"],
+                        "input_hash": identity["input_hash"],
+                        "result": {
+                            "exit_code": exit_code,
+                            "stdout": stdout.decode("utf-8", errors="replace"),
+                            "stderr": stderr.decode("utf-8", errors="replace"),
+                            "timed_out": False,
+                        },
+                    }
+                except TimeoutError as exc:
+                    _kill_process_group(process.pid)
+                    await process.wait()
+                    raise HTTPException(408, "Sandbox execution timed out after 5 seconds.") from exc
+                except OutputLimitExceeded as exc:
+                    _kill_process_group(process.pid)
+                    await process.wait()
+                    raise HTTPException(413, "Sandbox output exceeds 32 KB per stream.") from exc
             finally:
-                for task in (stdout_task, stderr_task, wait_task):
+                tasks = [task for task in (stdout_task, stderr_task, wait_task) if task is not None]
+                for task in tasks:
                     if not task.done():
                         task.cancel()
-                await asyncio.gather(stdout_task, stderr_task, wait_task, return_exceptions=True)
-                _kill_process_group(process.pid)
-                await process.wait()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                if process is not None:
+                    _kill_process_group(process.pid)
+                    await process.wait()
+                # The supervisor needs to own the directory again so TemporaryDirectory
+                # can clean it despite /tmp's sticky bit and the dropped execution UID.
+                os.chown(workdir, 0, 0)
     finally:
         await _release_execution_uid(execution_uid)
 
