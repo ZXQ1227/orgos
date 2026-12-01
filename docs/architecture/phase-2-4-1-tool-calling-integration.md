@@ -211,7 +211,7 @@ Tests cover deterministic projection, disabled/unsupported definitions, invalid 
 
 ### Slice B remaining integration
 
-Slice C must call this service immediately before each provider request and pass only its returned `ProviderTool` values to `generate_turn`. The resulting provider function name must still be resolved against that exact per-turn allow-list before dispatching through Tool Runtime.
+Slice C now calls this service before each provider request and resolves each returned function name against that exact per-turn allow-list before dispatching through Tool Runtime.
 
 
 ## Slice C: Durable Tool Orchestration
