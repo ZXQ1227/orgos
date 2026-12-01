@@ -5,6 +5,7 @@ Revises: 0013_tool_recovery_cases
 """
 import hashlib
 import json
+from datetime import UTC
 
 import sqlalchemy as sa
 from alembic import op
@@ -23,7 +24,11 @@ def _hash_event(row: dict, previous_hash: str | None) -> str:
         "event_type": row["event_type"],
         "actor_id": row["actor_id"],
         "payload": row["payload"],
-        "occurred_at": row["occurred_at"].isoformat(),
+        "occurred_at": (
+            row["occurred_at"].replace(tzinfo=UTC)
+            if row["occurred_at"].tzinfo is None
+            else row["occurred_at"].astimezone(UTC)
+        ).isoformat(),
         "previous_event_hash": previous_hash,
     }
     encoded = json.dumps(
