@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
+from orgos_api.execution_provider import OpenAICompatibleProvider, ProviderTool
 from orgos_api.main import app
 from orgos_api.models import (
     AgentInstance,
