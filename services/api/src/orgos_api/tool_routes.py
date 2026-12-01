@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.approval_auth import get_approval_actor
+from orgos_api.approval_auth import get_approval_actor, require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
@@ -67,6 +67,7 @@ async def grant_agent_tool(
     agent_id: UUID,
     data: AgentToolGrantCreate,
     session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
 ) -> AgentToolGrant:
     await require_organization(session, organization_id)
     agent = await session.scalar(select(AgentInstance).where(
@@ -74,6 +75,7 @@ async def grant_agent_tool(
     ))
     if agent is None:
         raise HTTPException(404, "Agent not found.")
+    require_scoped_permission(actor, str(organization_id), "tool.grant", str(agent_id))
     tool = await session.get(ToolDefinition, data.tool_code)
     if tool is None:
         raise HTTPException(404, "Tool is not registered.")
@@ -88,7 +90,7 @@ async def grant_agent_tool(
         existing.enabled = data.enabled
         existing.revision += 1
         existing.reason = data.reason
-        existing.granted_by = "human:local-dev"
+        existing.granted_by = actor["sub"]
         item = existing
     else:
         item = AgentToolGrant(
@@ -96,14 +98,14 @@ async def grant_agent_tool(
             agent_id=agent_id,
             tool_code=data.tool_code,
             enabled=data.enabled,
-            granted_by="human:local-dev",
+            granted_by=actor["sub"],
             reason=data.reason,
         )
         session.add(item)
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id="human:local-dev",
+        actor_id=actor["sub"],
         action="agent_tool_grant.enabled" if data.enabled else "agent_tool_grant.disabled",
         aggregate_type="agent_instance",
         aggregate_id=agent_id,
@@ -195,8 +197,10 @@ async def set_tool_enabled(
     tool_code: str,
     data: ToolEnableUpdate,
     session: AsyncSession = Depends(get_session),
+    actor: dict = Depends(get_approval_actor),
 ) -> ToolDefinition:
     await require_organization(session, organization_id)
+    require_scoped_permission(actor, str(organization_id), "tool.registry.manage")
     tool = await session.get(ToolDefinition, tool_code)
     if tool is None:
         raise HTTPException(404, "Tool is not registered.")
@@ -209,7 +213,7 @@ async def set_tool_enabled(
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id="human:local-dev",
+        actor_id=actor["sub"],
         action="tool_registry.enabled" if data.enabled else "tool_registry.disabled",
         aggregate_type="tool_definition",
         aggregate_id=uuid5(NAMESPACE_DNS, f"orgos-tool:{tool_code}"),
