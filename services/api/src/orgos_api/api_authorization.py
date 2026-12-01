@@ -7,7 +7,9 @@ from fastapi import HTTPException, Request
 from orgos_api.approval_auth import _parse_actor, require_scoped_permission
 
 
-current_actor_context: ContextVar[dict[str, Any] | None] = ContextVar("orgos_current_actor", default=None)
+current_actor_context: ContextVar[dict[str, Any] | None] = ContextVar(
+    "orgos_current_actor", default=None
+)
 
 
 _ORGANIZATION_PATH = re.compile(r"^/api/v1/organizations/([^/]+)(?:/|$)")
@@ -61,7 +63,9 @@ async def authorize_api_request(request: Request) -> dict[str, Any]:
     if match:
         organization_id = match.group(1)
         permission = permission_for_request(request.method, path)
-        require_scoped_permission(actor, organization_id, permission)
+        agent_match = re.search(r"/agents/([^/]+)(?:/|$)", path)
+        agent_id = agent_match.group(1) if agent_match else None
+        require_scoped_permission(actor, organization_id, permission, agent_id)
     elif path == "/api/v1/organizations":
         permission = permission_for_request(request.method, path)
         if permission not in actor["permissions"] and "org.admin" not in actor["permissions"] and "*" not in actor["permissions"]:
