@@ -138,7 +138,7 @@ print(json.dumps(result, sort_keys=True))
         tool.enabled = True
         tool.output_schema = OUTPUT_SCHEMA
         grant = AgentToolGrant(
-            organization_id=org_id, agent_id=agent_id, tool_code="python_sandbox",
+            id=uuid4(), organization_id=org_id, agent_id=agent_id, tool_code="python_sandbox",
             enabled=True, granted_by="ci:sandbox-e2e", reason="Temporary CI E2E grant", revision=1,
         )
         call = AgentToolCall(
