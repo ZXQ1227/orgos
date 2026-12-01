@@ -30,15 +30,43 @@ def upgrade() -> None:
         sa.Column("replay_policy_snapshot", sa.String(length=32), nullable=False, server_default="manual_only"),
     )
     connection = op.get_bind()
+    connection = op.get_bind()
+    tool_definitions = sa.table(
+        "tool_definitions",
+        sa.column("code", sa.String()),
+        sa.column("output_schema", sa.JSON()),
+    )
+    connection.execute(
+        tool_definitions.update().where(tool_definitions.c.code == "calculator").values(
+            output_schema={
+                "type": "object",
+                "required": ["value"],
+                "properties": {"value": {"type": "number"}},
+                "additionalProperties": False,
+            }
+        )
+    )
+    connection.execute(
+        tool_definitions.update().where(tool_definitions.c.code == "python_sandbox").values(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "stdout": {"type": "string"},
+                    "stderr": {"type": "string"},
+                    "exit_code": {"type": "integer"},
+                },
+                "required": ["stdout", "stderr", "exit_code"],
+                "additionalProperties": False,
+            }
+        )
+    )
     connection.execute(sa.text(
         "UPDATE agent_tool_calls AS calls "
-        "SET output_schema_snapshot = tools.output_schema "
+        "SET output_schema_snapshot = tools.output_schema, "
+        "replay_policy_snapshot = tools.replay_policy "
         "FROM tool_definitions AS tools "
         "WHERE calls.tool_code = tools.code AND calls.tool_version = tools.version"
     ))
-    connection.execute(sa.text("UPDATE tool_definitions SET output_schema = :schema WHERE code = :code"), {"schema": {"type": "object", "required": ["value"], "properties": {"value": {"type": "number"}}, "additionalProperties": False}, "code": "calculator"})
-    connection.execute(sa.text("UPDATE tool_definitions SET output_schema = :schema WHERE code = :code"), {"schema": {"type": "object", "properties": {"stdout": {"type": "string"}, "stderr": {"type": "string"}, "exit_code": {"type": "integer"}}, "required": ["stdout", "stderr", "exit_code"], "additionalProperties": False}, "code": "python_sandbox"})
-    connection.execute(sa.text("UPDATE agent_tool_calls AS calls SET replay_policy_snapshot = tools.replay_policy FROM tool_definitions AS tools WHERE calls.tool_code = tools.code AND calls.tool_version = tools.version"))
     op.alter_column("tool_definitions", "output_schema", server_default=None)
     op.alter_column("tool_definitions", "replay_policy", server_default=None)
     op.alter_column("agent_tool_calls", "replay_policy_snapshot", server_default=None)
