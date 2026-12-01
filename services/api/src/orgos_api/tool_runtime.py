@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -40,6 +41,12 @@ from orgos_api.worker_identity import (
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
+
+
+def _crash_at_test_point(point: str) -> None:
+    """Hard-crash a Worker only at explicit CI test failpoints."""
+    if settings.app_env == "test" and os.getenv("ORGOS_TEST_CRASH_POINT") == point:
+        os._exit(91)
 
 
 def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
@@ -613,6 +620,7 @@ async def _execute_tool_call(
             sandbox_invocation = invocation
             session.add(invocation)
             await session.commit()
+            _crash_at_test_point("after_sandbox_invocation_issued")
 
             # Reacquire the parent and identity lock after the durable issuance record.
             # If revocation committed in the gap, the generation check rejects execution.
@@ -650,6 +658,7 @@ async def _execute_tool_call(
                 )
                 response.raise_for_status()
                 result = verify_sandbox_response(response.json(), envelope_payload)
+            _crash_at_test_point("after_sandbox_response")
             invocation.status = "completed"
             invocation.completed_at = datetime.now(UTC)
             invocation.output_hash = hashlib.sha256(
