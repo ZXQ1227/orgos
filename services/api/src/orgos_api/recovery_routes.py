@@ -22,8 +22,8 @@ from orgos_api.models import (
     ToolRecoveryEvent,
 )
 from orgos_api.services import require_organization
-from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
 from orgos_api.recovery_evidence import verify_signed_evidence
+from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
 from orgos_api.tool_schemas import (
     ToolRecoveryCaseRead,
     ToolRecoveryEvidenceCreate,
@@ -179,6 +179,12 @@ async def add_recovery_evidence(
 ) -> dict:
     await require_organization(session, organization_id)
     case, call = await _authorized_case(session, organization_id, case_id, actor)
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call.id,
+            AgentToolCall.organization_id == organization_id,
+        ).with_for_update()
+    )
     case = await session.scalar(
         select(ToolRecoveryCase).where(
             ToolRecoveryCase.id == case_id,
