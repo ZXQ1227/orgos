@@ -24,7 +24,7 @@ Download the latest **OrgOS.dmg** from [GitHub Releases](https://github.com/ZXQ1
 3. Select **Start OrgOS**. The first launch builds the local services and can take several minutes.
 4. The launcher opens the workbench at http://127.0.0.1:3000.
 
-The macOS app bundles the matching OrgOS runtime source, so users do not need Git, Python, Node.js or a terminal. Docker Desktop is currently required to run the local database, API, worker and sandbox containers.
+The macOS app bundles the matching OrgOS runtime source, so users do not need Git, Python, Node.js or a terminal. Docker Desktop is currently required to run the local database, API, worker and sandbox containers. The launcher creates a private local `.env` file with generated database and approval secrets, starts the Compose stack, and opens the workbench. Model configuration is optional and can be added later. The initial CI-built app is ad-hoc signed but not notarized with an Apple Developer ID; macOS may require Control-click → Open on first launch. A signed and notarized public release is a separate release-engineering step.
 
 ## Developer quick start
 
