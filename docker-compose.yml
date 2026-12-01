@@ -72,6 +72,7 @@ services:
       AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS: ${AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS:-}
       SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
       SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
+      SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
     volumes:
       - sandbox_socket:/run/orgos-sandbox
     depends_on:
@@ -115,6 +116,13 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  sandbox-state-init:
+    image: busybox:1.36
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /var/lib/orgos-sandbox && chmod 700 /var/lib/orgos-sandbox"]
+    volumes:
+      - sandbox_state:/var/lib/orgos-sandbox
+
   sandbox-socket-init:
     image: busybox:1.36
     user: "0:0"
@@ -129,6 +137,7 @@ services:
     network_mode: none
     read_only: true
     cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
     pids_limit: 32
@@ -136,8 +145,12 @@ services:
     cpus: 0.50
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      SANDBOX_SIGNING_PUBLIC_KEY: ${SANDBOX_SIGNING_PUBLIC_KEY:-}
+      SANDBOX_REPLAY_DB_PATH: /var/lib/orgos-sandbox/replay.sqlite3
     volumes:
       - sandbox_socket:/run/orgos-sandbox
+      - sandbox_state:/var/lib/orgos-sandbox
     healthcheck:
       test: ["CMD", "python", "-c", "import os; assert os.path.exists('/run/orgos-sandbox/sandbox.sock')"]
       interval: 2s
@@ -145,6 +158,8 @@ services:
       retries: 20
     depends_on:
       sandbox-socket-init:
+        condition: service_completed_successfully
+      sandbox-state-init:
         condition: service_completed_successfully
     restart: unless-stopped
 
@@ -175,3 +190,4 @@ volumes:
   redis_data:
   minio_data:
   sandbox_socket:
+  sandbox_state:
