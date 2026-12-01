@@ -8,7 +8,53 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.models import IdentityRevocation
+from orgos_api.models import IdentityRevocation, IdentitySubjectLock
+
+
+async def lock_identity_subject(
+    session: AsyncSession,
+    issuer: str,
+    subject_id: str,
+    *,
+    exclusive: bool,
+) -> IdentitySubjectLock:
+    """Create and lock the stable identity row used as the revocation linearization point."""
+    dialect = session.get_bind().dialect.name
+    values = {"issuer": issuer, "subject_id": subject_id}
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+
+        statement = insert(IdentitySubjectLock).values(**values).on_conflict_do_nothing(
+            index_elements=["issuer", "subject_id"]
+        )
+        await session.execute(statement)
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+
+        statement = insert(IdentitySubjectLock).values(**values).on_conflict_do_nothing(
+            index_elements=["issuer", "subject_id"]
+        )
+        await session.execute(statement)
+    else:
+        existing = await session.scalar(
+            select(IdentitySubjectLock).where(
+                IdentitySubjectLock.issuer == issuer,
+                IdentitySubjectLock.subject_id == subject_id,
+            )
+        )
+        if existing is None:
+            session.add(IdentitySubjectLock(**values))
+            await session.flush()
+
+    row = await session.scalar(
+        select(IdentitySubjectLock).where(
+            IdentitySubjectLock.issuer == issuer,
+            IdentitySubjectLock.subject_id == subject_id,
+        ).with_for_update(read=not exclusive)
+    )
+    if row is None:
+        raise RuntimeError("Identity subject lock row could not be established.")
+    return row
 
 
 def identifier_digest(value: str) -> str:
@@ -29,6 +75,8 @@ async def assert_identity_active(
     subject = actor.get("sub")
     if not isinstance(subject, str) or not subject:
         raise HTTPException(401, "Identity subject is invalid.")
+
+    await lock_identity_subject(session, issuer, subject, exclusive=False)
 
     conditions = [
         and_(
@@ -90,6 +138,7 @@ async def revoke_identity(
     actor_id: str,
     reason: str,
 ) -> IdentityRevocation:
+    await lock_identity_subject(session, issuer, subject_id, exclusive=True)
     digest = identifier_digest(identifier) if identifier is not None else None
     existing = await session.scalar(
         select(IdentityRevocation).where(IdentityRevocation.request_key == request_key)
