@@ -78,6 +78,7 @@ The list endpoint filters cases by the token's Agent scope. Case detail, evidenc
 
 - `0013_tool_recovery_cases`: recovery case and event tables; backfills existing unknown-outcome calls into open cases.
 - `0014_tool_recovery_event_hash_chain`: adds previous/event hashes and backfills existing recovery events.
+- `0015_tool_recovery_episode`: tracks repeat incidents on the same ToolCall; prior-episode evidence cannot authorize a new decision.
 
 ## Operator Console
 
