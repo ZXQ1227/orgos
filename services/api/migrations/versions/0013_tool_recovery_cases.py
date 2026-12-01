@@ -124,9 +124,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_tool_recovery_events_organization_id", table_name="tool_recovery_events")
-    op.drop_index("ix_tool_recovery_events_case_time", table_name="tool_recovery_events")
+    op.drop_index(
+        "ix_tool_recovery_events_organization_id",
+        table_name="tool_recovery_events",
+    )
+    op.drop_index(
+        "ix_tool_recovery_events_case_time",
+        table_name="tool_recovery_events",
+    )
     op.drop_table("tool_recovery_events")
-    op.drop_index("ix_tool_recovery_cases_organization_id", table_name="tool_recovery_cases")
+    op.drop_index(
+        "ix_tool_recovery_cases_organization_id",
+        table_name="tool_recovery_cases",
+    )
     op.drop_index("ix_tool_recovery_cases_org_status", table_name="tool_recovery_cases")
     op.drop_table("tool_recovery_cases")
