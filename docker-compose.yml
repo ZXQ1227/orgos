@@ -152,6 +152,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     environment:
       SANDBOX_SIGNING_PUBLIC_KEY: ${SANDBOX_SIGNING_PUBLIC_KEY:-}
+      SANDBOX_EXECUTION_TIMEOUT_SECONDS: ${SANDBOX_EXECUTION_TIMEOUT_SECONDS:-5}
       SANDBOX_REPLAY_DB_PATH: /var/lib/orgos-sandbox/replay.sqlite3
     volumes:
       - sandbox_socket:/run/orgos-sandbox
