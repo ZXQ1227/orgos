@@ -1,5 +1,4 @@
 import pytest
-
 from conftest import validate_test_database_url
 
 
