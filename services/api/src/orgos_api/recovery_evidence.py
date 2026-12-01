@@ -12,6 +12,11 @@ def canonical_evidence_payload(
     source: str, reference: str | None, observed_at: datetime | None,
     summary: str, details: dict,
 ) -> bytes:
+    normalized_observed = (
+        observed_at.replace(tzinfo=UTC)
+        if observed_at is not None and observed_at.tzinfo is None
+        else observed_at.astimezone(UTC) if observed_at is not None else None
+    )
     payload = {
         "organization_id": str(organization_id),
         "case_id": str(case_id),
@@ -20,7 +25,7 @@ def canonical_evidence_payload(
         "source": source,
         "reference": reference,
         "observed_at": (
-            observed_at.astimezone(UTC).isoformat() if observed_at else None
+            normalized_observed.isoformat() if normalized_observed else None
         ),
         "summary": summary,
         "details": details,
