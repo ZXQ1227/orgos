@@ -74,6 +74,8 @@ class ExecutionRunRead(BaseModel):
     total_cost_micros: int | None
     cost_status: str
     cancel_requested_at: datetime | None
+    delegation_revoked_at: datetime | None
+    delegation_revoked_by: str | None
     created_at: datetime
 
 
