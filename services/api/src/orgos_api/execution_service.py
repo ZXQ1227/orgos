@@ -12,7 +12,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_identity
+from orgos_api.api_authorization import current_actor_identity, require_current_agent_scope
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
@@ -213,6 +213,7 @@ async def create_run(
         return existing
     if task.status != "ready" or task.owner_agent_id is None:
         raise HTTPException(409, "Task must be assigned and ready")
+    require_current_agent_scope(str(task.owner_agent_id))
     await enforce_runtime_policy(session, organization_id)
     active = await session.scalar(select(AgentRun.id).where(
         AgentRun.task_id == task_id, AgentRun.status.in_(ACTIVE_RUNS)
@@ -255,6 +256,7 @@ async def approve_run(
     ).with_for_update())
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status != RunStatus.AWAITING_APPROVAL.value:
         raise HTTPException(409, "Run is not awaiting approval")
     if approved:
