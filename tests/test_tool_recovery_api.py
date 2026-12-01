@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -15,6 +16,7 @@ from orgos_api.main import app
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
+    AgentRunEvent,
     AgentToolCall,
     AgentToolGrant,
     Base,
@@ -27,6 +29,8 @@ from orgos_api.models import (
 )
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.recovery_evidence import canonical_evidence_payload
+from orgos_api.execution_provider import OpenAICompatibleProvider, ProviderTool
+from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
@@ -385,6 +389,166 @@ async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) 
     )
     assert response.status_code == 200, response.text
     assert response.json()["chain_valid"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not settings.agent_runtime_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
+    reason="Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL for the live Provider -> Tool -> Recovery E2E.",
+)
+async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> None:
+    org_id, agent_id, _ = await seed_unknown_call()
+    model = os.environ["ORGOS_LIVE_PROVIDER_MODEL"]
+    provider = OpenAICompatibleProvider()
+    first_turn = await provider.generate_turn(
+        {"model": model},
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You must call the calculator function exactly once with expression 6 * 7. "
+                    "Do not answer in text."
+                ),
+            },
+            {"role": "user", "content": "Calculate 6 multiplied by 7 using the calculator tool."},
+        ],
+        [ProviderTool(
+            name="calculator",
+            description="Evaluate bounded numeric arithmetic.",
+            parameters={
+                "type": "object",
+                "properties": {"expression": {"type": "string"}},
+                "required": ["expression"],
+                "additionalProperties": False,
+            },
+        )],
+    )
+    assert len(first_turn.tool_calls) == 1
+    provider_call = first_turn.tool_calls[0]
+    assert provider_call.name == "calculator"
+    assert provider_call.arguments == {"expression": "6 * 7"}
+
+    factory = get_session_factory()
+    async with factory() as session:
+        run = await session.scalar(
+            select(AgentRun).where(AgentRun.agent_id == UUID(agent_id))
+        )
+        run.status = "running"
+        calculator = ToolDefinition(
+            code="calculator", name="Calculator",
+            description="Evaluate bounded numeric arithmetic.",
+            version="1.0.0", risk_level="low", requires_approval=False,
+            execution_mode="in_process", side_effect_mode="pure",
+            input_schema={
+                "type": "object", "required": ["expression"],
+                "properties": {"expression": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object", "required": ["value"],
+                "properties": {"value": {"type": "number"}},
+                "additionalProperties": False,
+            },
+            replay_policy="manual_only", timeout_seconds=2, enabled=True,
+        )
+        session.add(calculator)
+        session.add(AgentToolGrant(
+            organization_id=UUID(org_id), agent_id=UUID(agent_id),
+            tool_code="calculator", enabled=True, granted_by="user:test",
+            revision=1, reason="Live recovery E2E test grant",
+        ))
+        await session.commit()
+        call = await create_tool_call(
+            session, UUID(org_id), run.id, "calculator",
+            provider_call.arguments, f"live-e2e-{uuid4().hex}",
+        )
+        call.status = "running"
+        await session.commit()
+        executed = await execute_tool_call(session, call.id)
+        assert executed.status == "completed"
+        actual_result = executed.result_json
+        assert actual_result == {"value": 42}
+
+        # Model a process crash after the computation but before the completion acknowledgement.
+        executed.status = "unknown_outcome"
+        executed.result_json = None
+        executed.output_hash = None
+        executed.error_code = "simulated_lost_completion_ack"
+        executed.error_message = "The worker lost its completion acknowledgement."
+        case = await ensure_tool_recovery_case(session, executed, executed.error_code)
+        session.add(AgentRunEvent(
+            organization_id=UUID(org_id), run_id=run.id,
+            event_type="tool.call_linked",
+            payload={
+                "tool_call_id": str(executed.id),
+                "provider_call_id": provider_call.id,
+            },
+        ))
+        run.status = "awaiting_tool_result"
+        await session.commit()
+        call_id = executed.id
+        case_id = case.id
+        run_id = run.id
+
+    secret = "live-e2e-downstream-secret-with-at-least-32-characters"
+    settings.recovery_evidence_hmac_keys = json.dumps({"calculator-receipt": secret})
+    observed_at = datetime.now(UTC)
+    details = {"receipt_id": "calc-receipt-42", "result": actual_result}
+    signed = canonical_evidence_payload(
+        organization_id=UUID(org_id), case_id=case_id, episode=1,
+        evidence_type="transaction_receipt", source="calculator-receipt",
+        reference="calc-receipt-42", observed_at=observed_at,
+        summary="The calculator executor returned a completed result.", details=details,
+    )
+    signature = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    authorize_org(org_id)
+    evidence = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
+        json={
+            "evidence_type": "transaction_receipt",
+            "source": "calculator-receipt",
+            "reference": "calc-receipt-42",
+            "observed_at": observed_at.isoformat(),
+            "summary": "The calculator executor returned a completed result.",
+            "details": details,
+            "signature": signature,
+        },
+    )
+    assert evidence.status_code == 200, evidence.text
+    resolved = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": evidence.json()["version"],
+            "outcome": "confirmed_succeeded",
+            "reason": "The signed receipt confirms the exact calculator result.",
+            "verified_result": actual_result,
+        },
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    async with factory() as session:
+        resumed = await resume_parent_after_tool_call(session, call_id)
+        assert resumed is True
+        stored_call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == call_id)
+        )
+        assert stored_call.status == "completed"
+        assert stored_call.idempotency_key.startswith("live-e2e-")
+        result_event = await session.scalar(
+            select(AgentRunEvent).where(
+                AgentRunEvent.run_id == run_id,
+                AgentRunEvent.event_type == "provider.message",
+                AgentRunEvent.payload["message"]["tool_call_id"].as_string() == provider_call.id,
+            )
+        )
+        assert result_event is not None
+        tool_message = result_event.payload["message"]
+
+    final_turn = await provider.generate_turn(
+        {"model": model},
+        [first_turn.assistant_message, tool_message],
+    )
+    assert final_turn.content and final_turn.content.strip()
 
 
 @pytest.mark.asyncio
