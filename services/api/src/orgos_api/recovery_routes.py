@@ -298,11 +298,12 @@ async def resolve_recovery_case(
             ToolRecoveryEvent.event_type == "evidence_added",
         )
     )
+    evidence_records = list(evidence_rows.all())
     has_external_evidence = any(
         event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
         and event.payload.get("verification", {}).get("verified") is True
-        for event in evidence_rows.all()
+        for event in evidence_records
     )
     if not has_external_evidence:
         raise HTTPException(
@@ -335,19 +336,16 @@ async def resolve_recovery_case(
             allow_nan=False,
         ).encode()
         verified_result_hash = hashlib.sha256(encoded).hexdigest()
-        evidence_binds_result = await session.scalar(
-            select(ToolRecoveryEvent.id).where(
-                ToolRecoveryEvent.case_id == case.id,
-                ToolRecoveryEvent.event_type == "evidence_added",
-                ToolRecoveryEvent.payload["episode"].as_integer() == case.episode,
-                ToolRecoveryEvent.payload["verification"]["verified"].as_boolean().is_(True),
-                (
-                    (ToolRecoveryEvent.payload["details"]["result"] == data.verified_result)
-                    | (ToolRecoveryEvent.payload["details"]["result_hash"].as_string() == verified_result_hash)
-                ),
-            ).limit(1)
+        evidence_binds_result = any(
+            event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and (
+                event.payload.get("details", {}).get("result") == data.verified_result
+                or event.payload.get("details", {}).get("result_hash") == verified_result_hash
+            )
+            for event in evidence_records
         )
-        if evidence_binds_result is None:
+        if not evidence_binds_result:
             raise HTTPException(409, "Signed downstream evidence must bind the exact verified result or its hash.")
         try:
             encoded = json.dumps(
