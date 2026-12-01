@@ -571,6 +571,9 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
     details = {"receipt_id": "calc-receipt-42", "result": actual_result}
     signed = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=case_id, episode=1,
+        tool_call_id=call_id, tool_code=executed.tool_code,
+        tool_version=executed.tool_version, idempotency_key=executed.idempotency_key,
+        input_hash=executed.input_hash, receipt_id="calc-receipt-42", outcome="succeeded",
         evidence_type="transaction_receipt", source="calculator-receipt",
         reference="calc-receipt-42", observed_at=observed_at,
         summary="The calculator executor returned a completed result.", details=details,
@@ -586,6 +589,8 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
             "observed_at": observed_at.isoformat(),
             "summary": "The calculator executor returned a completed result.",
             "details": details,
+            "receipt_id": "calc-receipt-42",
+            "outcome": "succeeded",
             "signature": signature,
         },
     )
