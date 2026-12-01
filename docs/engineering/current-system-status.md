@@ -1,6 +1,6 @@
 # Current System Status
 
-Last verified against Phase A.1 branch: pending CI verification  
+Last code verification: PR #20 CI run 477 passed at commit `ccc1f86be6ea5e4e5e07145881f70872b5e69b53`  
 Status vocabulary: see [Engineering Standards v1](engineering-standards-v1.md).
 
 | Area | Status | Notes |
