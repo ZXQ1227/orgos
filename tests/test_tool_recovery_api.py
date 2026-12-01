@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from orgos_api.api_authorization import current_actor_context
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
@@ -513,10 +514,20 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
             revision=1, reason="Live recovery E2E test grant",
         ))
         await session.commit()
-        call = await create_tool_call(
-            session, UUID(org_id), run.id, "calculator",
-            provider_call.arguments, f"live-e2e-{uuid4().hex}",
-        )
+        actor_token = current_actor_context.set({
+            "sub": "user:recovery-e2e",
+            "actor_type": "human",
+            "org_ids": [org_id],
+            "agent_ids": [agent_id],
+            "permissions": ["tool.invoke"],
+        })
+        try:
+            call = await create_tool_call(
+                session, UUID(org_id), run.id, "calculator",
+                provider_call.arguments, f"live-e2e-{uuid4().hex}",
+            )
+        finally:
+            current_actor_context.reset(actor_token)
         call.status = "running"
         await session.commit()
         executed = await execute_tool_call(session, call.id)
