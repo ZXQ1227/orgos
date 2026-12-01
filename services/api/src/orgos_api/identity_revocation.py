@@ -138,7 +138,8 @@ async def revoke_identity(
     actor_id: str,
     reason: str,
 ) -> IdentityRevocation:
-    await lock_identity_subject(session, issuer, subject_id, exclusive=True)
+    subject_lock = await lock_identity_subject(session, issuer, subject_id, exclusive=True)
+    subject_lock.generation += 1
     digest = identifier_digest(identifier) if identifier is not None else None
     existing = await session.scalar(
         select(IdentityRevocation).where(IdentityRevocation.request_key == request_key)
