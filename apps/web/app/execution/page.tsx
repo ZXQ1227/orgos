@@ -268,7 +268,14 @@ export default function ExecutionConsole() {
                   <h3>Provider Turn 时间线</h3>
                   {events.filter(event=>event.event_type==="provider.turn").map((event,index)=>{
                     const turn=event.payload;
-                    const providerStarted=events.filter(item=>item.event_type==="provider.started")[index];
+                    const attemptTurnIndex=events.filter(item=>
+                      item.event_type==="provider.turn"&&item.payload.attempt===turn.attempt
+                    ).findIndex(item=>item.id===event.id)+1;
+                    const providerStarted=events.find(item=>
+                      item.event_type==="provider.started"&&
+                      item.payload.attempt===turn.attempt&&
+                      item.payload.turn===attemptTurnIndex
+                    );
                     const providerDuration=providerStarted
                       ? Math.max(0,new Date(event.occurred_at).getTime()-new Date(providerStarted.occurred_at).getTime())
                       : null;
