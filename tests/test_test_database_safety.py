@@ -1,7 +1,6 @@
 import pytest
 from conftest import validate_test_database_url
 
-
 SAFE_URL = "postgresql+psycopg://orgos:secret@localhost:5432/orgos_test"
 
 
