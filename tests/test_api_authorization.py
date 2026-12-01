@@ -45,7 +45,7 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
     ) == "execution.manage"
     assert permission_for_request(
         "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/resolve"
-    ) == "tool.recovery.manage"
+    ) == "tool.recovery.resolve"
     assert permission_for_request(
         "PUT", "/api/v1/organizations/abc/runtime-policy"
     ) == "runtime.policy.manage"
@@ -213,6 +213,8 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "runtime_router",
         "tool_router",
         "recovery_router",
+        "identity_revocation_router",
+        "global_identity_revocation_router",
     }
     for call in include_calls:
         if call.args[0].id == "health_router":
