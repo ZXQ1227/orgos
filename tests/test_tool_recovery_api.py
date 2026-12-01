@@ -8,7 +8,6 @@ from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
 from orgos_api.main import app
-from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
@@ -22,6 +21,7 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
