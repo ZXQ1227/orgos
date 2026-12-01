@@ -21,6 +21,7 @@ from orgos_api.models import (
     AuditEvent,
     ToolDefinition,
 )
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
@@ -442,14 +443,39 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
-    except httpx.TimeoutException:
+    except (
+        httpx.TimeoutException,
+        httpx.ReadError,
+        httpx.WriteError,
+        httpx.RemoteProtocolError,
+    ) as exc:
         call.status = "unknown_outcome"
         call.completed_at = datetime.now(UTC)
-        call.error_code = "tool_execution_timeout"
-        call.error_message = (
-            "Tool execution timed out. The external side-effect outcome cannot be confirmed; "
-            "automatic replay is disabled."
+        call.error_code = (
+            "tool_execution_timeout"
+            if isinstance(exc, httpx.TimeoutException)
+            else "tool_transport_outcome_unknown"
         )
+        call.error_message = (
+            "The downstream request may have been accepted, but no reliable response was "
+            "received. Automatic replay is disabled pending operator reconciliation."
+        )
+        await ensure_tool_recovery_case(session, call, call.error_code)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code >= 500:
+            call.status = "unknown_outcome"
+            call.completed_at = datetime.now(UTC)
+            call.error_code = "tool_downstream_server_error"
+            call.error_message = (
+                "The downstream service returned a server error. The external side-effect "
+                "outcome cannot be confirmed; automatic replay is disabled."
+            )
+            await ensure_tool_recovery_case(session, call, call.error_code)
+        else:
+            call.status = "failed"
+            call.completed_at = datetime.now(UTC)
+            call.error_code = "tool_execution_failed"
+            call.error_message = str(exc)[:2000]
     except (
         ValueError,
         ArithmeticError,
@@ -520,7 +546,7 @@ async def resume_parent_after_tool_call(
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id).with_for_update()
     )
-    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled", "unknown_outcome"}:
+    if call is None or call.status not in {"completed", "failed", "rejected", "cancelled"}:
         return False
     parent = await session.scalar(
         select(AgentRun).where(
@@ -643,6 +669,9 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
             call.error_message = (
                 "Worker stopped after claiming this call. Execution outcome is unknown; "
                 "automatic replay is disabled for this side-effect mode."
+            )
+            await ensure_tool_recovery_case(
+                session, call, "tool_worker_interrupted"
             )
             session.add(AgentRunEvent(
                 organization_id=call.organization_id,

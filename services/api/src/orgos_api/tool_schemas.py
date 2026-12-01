@@ -92,3 +92,51 @@ class ToolAuditEventRead(BaseModel):
     aggregate_id: UUID
     payload: dict[str, Any]
     occurred_at: datetime
+
+
+class ToolRecoveryEvidenceCreate(BaseModel):
+    evidence_type: str = Field(min_length=3, max_length=40)
+    source: str = Field(min_length=2, max_length=120)
+    reference: str | None = Field(default=None, max_length=500)
+    observed_at: datetime | None = None
+    summary: str = Field(min_length=3, max_length=2000)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolRecoveryResolve(BaseModel):
+    expected_version: int = Field(ge=1)
+    outcome: str = Field(pattern="^(confirmed_succeeded|confirmed_not_executed|inconclusive)$")
+    reason: str = Field(min_length=3, max_length=2000)
+    verified_result: dict[str, Any] | None = None
+
+
+class ToolRecoveryEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    case_id: UUID
+    event_type: str
+    actor_id: str
+    payload: dict[str, Any]
+    occurred_at: datetime
+    previous_event_hash: str | None
+    event_hash: str
+
+
+class ToolRecoveryCaseRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    tool_call_id: UUID
+    status: str
+    episode: int
+    opened_reason: str
+    opened_at: datetime
+    resolved_outcome: str | None
+    resolution_action: str | None
+    resolution_reason: str | None
+    resolved_by: str | None
+    resolved_at: datetime | None
+    version: int
+    chain_valid: bool = True
+    events: list[ToolRecoveryEventRead] = Field(default_factory=list)

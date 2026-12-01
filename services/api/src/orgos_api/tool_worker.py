@@ -46,7 +46,7 @@ async def run_tool_worker() -> None:
                             "running", "awaiting_tool_approval", "awaiting_tool_result", "queued"
                         }),
                         AgentToolCall.status.in_({
-                            "completed", "failed", "rejected", "cancelled", "unknown_outcome"
+                            "completed", "failed", "rejected", "cancelled"
                         }),
                         linked_call,
                         ~delivered_result,
@@ -61,7 +61,7 @@ async def run_tool_worker() -> None:
             completed = await execute_tool_call_with_heartbeat(
                 factory, call.id, worker_id, call.lease_generation
             )
-            if completed.status in {"completed", "failed", "cancelled", "unknown_outcome"}:
+            if completed.status in {"completed", "failed", "cancelled"}:
                 async with factory() as session:
                     await resume_parent_after_tool_call(session, completed.id)
         except asyncio.CancelledError:

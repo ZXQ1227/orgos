@@ -345,11 +345,14 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
         lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
         lease_generation=7, status="running", error_code=None,
         error_message=None, completed_at=None, tool_code="external_action",
+        tool_version="1.0.0", input_hash="d" * 64,
     )
     result = SimpleNamespace(all=lambda: [pure, side_effecting])
     session = SimpleNamespace(
         scalars=AsyncMock(return_value=result),
+        scalar=AsyncMock(side_effect=[None, None]),
         add=Mock(),
+        flush=AsyncMock(),
         commit=AsyncMock(),
     )
 
@@ -363,8 +366,31 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
     assert side_effecting.error_code == "tool_worker_interrupted"
     assert side_effecting.lease_owner is None
     event_types = [
-        item.args[0].event_type for item in session.add.call_args_list
+        item.args[0].event_type
+        for item in session.add.call_args_list
+        if hasattr(item.args[0], "event_type")
     ]
     assert "tool.call_requeued" in event_types
     assert "tool.call_unknown_outcome" in event_types
+    assert "case_opened" in event_types
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unknown_outcome_does_not_resume_parent_before_operator_reconciliation() -> None:
+    call = SimpleNamespace(
+        id=uuid4(),
+        status="unknown_outcome",
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=call),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    resumed = await resume_parent_after_tool_call(session, call.id)
+
+    assert resumed is False
+    session.scalar.assert_awaited_once()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
