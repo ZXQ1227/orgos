@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     sandbox_python_enabled: bool = False
     tool_lease_seconds: int = 180
     tool_lease_heartbeat_seconds: int = 30
+    approval_token_secret: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
