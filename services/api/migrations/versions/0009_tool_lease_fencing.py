@@ -17,6 +17,7 @@ def upgrade() -> None:
         "agent_tool_calls",
         sa.Column("lease_generation", sa.Integer(), nullable=False, server_default="0"),
     )
+    op.alter_column("agent_tool_calls", "lease_generation", server_default=None)
     op.add_column(
         "agent_tool_calls",
         sa.Column("lease_heartbeat_at", sa.DateTime(timezone=True), nullable=True),
