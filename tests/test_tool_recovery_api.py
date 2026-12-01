@@ -28,7 +28,6 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
-from orgos_api.execution_provider import OpenAICompatibleProvider, ProviderTool
 from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
