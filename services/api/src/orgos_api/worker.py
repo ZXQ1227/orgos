@@ -18,10 +18,10 @@ async def run_worker() -> None:
     while True:
         try:
             async with factory() as session:
-                tool_call = await claim_tool_call(session)
+                tool_call = await claim_tool_call(session, worker_id)
             if tool_call is not None:
                 async with factory() as session:
-                    await execute_tool_call(session, tool_call.id)
+                    await execute_tool_call(session, tool_call.id, worker_id)
                 continue
             async with factory() as session:
                 run = await claim_next_run(session, worker_id)
