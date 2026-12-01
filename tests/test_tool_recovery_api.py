@@ -181,7 +181,13 @@ def authorize_org(org_id: str) -> None:
         "sub": "user:recovery-operator",
         "org_ids": [org_id],
         "agent_ids": ["*"],
-        "permissions": ["tool.recovery.manage"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
     }
 
 
