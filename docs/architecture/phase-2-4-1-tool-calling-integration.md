@@ -272,3 +272,18 @@ The lease is a coordination mechanism, not proof of exactly-once external side e
 - Authentication and real human identity are not yet wired into this development environment; approval actor identity remains a local placeholder.
 - Provider-side request idempotency is not guaranteed. If a worker crashes after the provider accepted a request but before OrgOS persisted the response, a retry may spend tokens or receive a different model response.
 - Parallel tool calls remain disabled intentionally; add them only with explicit batch approval, atomic persistence and per-call result ordering.
+
+
+## Slice D: Provider Turn Observability
+
+- Execution Console now fetches durable ToolCall records for the selected AgentRun and renders a Provider Turn timeline.
+- Each turn shows provider finish reason, token usage, calculated cost and observed provider latency (from `provider.started` to `provider.turn`).
+- When a turn requested a tool, the timeline displays the tool name, versioned call status, JSON parameters, approval actor/time/reason, execution result/error, execution duration, input hash and output hash.
+- Added organization- and parent-run-scoped `GET /execution-runs/{run_id}/tool-calls/{call_id}/audit-events` to inspect the AuditEvent trail for an individual call.
+- The UI expands the audit records with actor, action, timestamp and payload. Tool-call detail and audit retrieval are constrained by organization, run and call IDs.
+
+## Provider integration test strategy
+
+- The required end-to-end regression test uses the production `OpenAICompatibleProvider` adapter and a deterministic HTTP transport fixture. It runs the complete AgentRun → provider function call → persisted ToolCall → calculator Worker → original provider call ID result → provider continuation → final Deliverable path, and verifies provider requests, hashes, events and audit actions.
+- An additional opt-in live-provider smoke test calls the configured OpenAI-compatible endpoint and asserts that it returns the requested calculator function call. Enable with `AGENT_RUNTIME_API_KEY` and `ORGOS_LIVE_PROVIDER_MODEL`; it is skipped in ordinary CI so CI does not depend on paid external credentials or network availability.
+- This distinguishes a full production-code-path integration test from a live vendor connectivity smoke test; the local fixture is not represented as a live-provider test.
