@@ -15,6 +15,7 @@ export function AuthTokenBar() {
     setToken(value);
     if (value.trim()) window.sessionStorage.setItem("orgos_access_token", value.trim());
     else window.sessionStorage.removeItem("orgos_access_token");
+    window.dispatchEvent(new Event("orgos-auth-token-change"));
   }
 
   if (!visible) return null;
