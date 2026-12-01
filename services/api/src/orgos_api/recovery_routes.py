@@ -202,7 +202,7 @@ async def add_recovery_evidence(
     _reject_secret_fields(details)
     try:
         encoded = json.dumps(
-            details, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            details, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "Evidence details must be finite JSON data.") from exc
@@ -392,6 +392,7 @@ async def resolve_recovery_case(
         try:
             encoded = json.dumps(
                 data.verified_result,
+                sort_keys=True,
                 ensure_ascii=False,
                 separators=(",", ":"),
                 allow_nan=False,
