@@ -19,11 +19,11 @@ Phase A.2 adds durable, per-Agent-Run delegation revocation and enforces it at t
 ## Execution checks
 
 1. Agent Run claim rejects revoked/cancel-requested runs.
-2. Agent execution re-verifies the delegation after acquiring the run row lock and before provider invocation.
+2. Agent execution re-verifies the delegation and re-checks the delegated `org.write` permission after acquiring the run row lock and before provider invocation.
 3. After the provider returns, the worker reloads and re-checks revocation before persisting the provider result or creating Tool Calls.
 4. Tool claim verifies the parent Run delegation and cancels calls whose parent delegation is revoked.
-5. Tool execution locks the parent Run row and verifies its delegation again before invoking the executor.
-6. Parent Run resumption and confirmed-not-executed recovery replay refuse to requeue work after revocation.
+5. Tool execution locks the parent Run row, verifies its delegation, and re-checks delegated `tool.invoke` permission before invoking the executor.
+6. Parent Run resumption, manual retry, and confirmed-not-executed recovery replay refuse to requeue work after revocation.
 7. Tool creation checks that the parent Run has not been revoked.
 
 ## Concurrency and side-effect semantics
@@ -33,20 +33,21 @@ The Tool executor holds a row lock on the parent Agent Run from its final author
 - If revocation commits first, the Tool is denied.
 - If the Tool obtains the lock first, its already-started operation may finish before revocation commits.
 
-Revocation cannot undo an external side effect that has already completed. It also cannot retract an Agent provider request that the external provider has already accepted. For an in-flight Agent provider request, the result is discarded when control returns to OrgOS.
+The Agent provider turn is considered authorized when the worker commits its `provider.started` event after the final delegation and permission check. Revocation committed before that point prevents the turn from starting; revocation committed afterward cannot reliably interrupt the already-authorized provider request. Its result is discarded when control returns to OrgOS. Revocation cannot undo an external side effect that has already completed.
 
 ## Audit and data model
 
-Migration `0018_worker_delegation_revocation` adds three nullable fields to `agent_runs`. Existing rows are not implicitly marked revoked. The original signed payload and signature are not modified; this preserves signature verification and provides an auditable revocation record.
+Alembic revision `0018_delegation_revoke` (file `0018_worker_delegation_revocation.py`) adds three nullable fields to `agent_runs`. Existing rows are not implicitly marked revoked. The original signed payload and signature are not modified; this preserves signature verification and provides an auditable revocation record.
 
 ## Negative verification
 
 The Phase A.2 tests cover:
 
 - Signature verification fails closed when the persisted run is revoked.
-- The revocation endpoint requires the `execution.manage` permission through the central API authorization mapping.
+- The revocation endpoint requires the `execution.manage` permission through the central API authorization mapping; missing permission is denied.
 - An authenticated principal can revoke a queued run in its authorized organization/Agent scope.
 - A revoked queued run transitions to `cancelled`, records the revoking principal, and is not claimable by an Agent Worker.
+- A revoked run cannot be manually retried with its invalidated delegation.
 
 ## Explicit non-goals and remaining risks
 
