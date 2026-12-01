@@ -213,4 +213,4 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
             and isinstance(item.args[0], ast.Name)
             and item.args[0].id == "authorize_api_request"
             for item in dependencies.elts
-        ), f"{call.args[0].id} is missing central API authorization
+        ), f"{call.args[0].id} is missing central API authorization"
