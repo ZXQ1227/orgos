@@ -129,6 +129,19 @@ def test_tenant_scope_and_route_permission_are_enforced(
                 json={"title": "not allowed", "description": "test"},
             )
             assert response.status_code == 403
+
+            missing_execution_manage = _token(secret, {
+                "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+                "exp": int(time.time()) + 300, "org_ids": [organization_id],
+                "agent_ids": ["*"], "permissions": ["execution.approve"],
+            })
+            response = client.post(
+                f"/api/v1/organizations/{organization_id}/tasks/{uuid4()}/"
+                f"execution-runs/{uuid4()}/delegation/revoke",
+                headers={"Authorization": f"Bearer {missing_execution_manage}"},
+                json={"reason": "Not authorized to revoke"},
+            )
+            assert response.status_code == 403
     finally:
         if previous is not None:
             app.dependency_overrides[authorize_api_request] = previous
