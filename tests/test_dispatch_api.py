@@ -536,7 +536,7 @@ def test_high_risk_tool_call_waits_for_human_approval(
     assert run.status_code == 201
     run_id = run.json()["id"]
 
-    engine = create_engine(settings.test_database_url)
+    engine = create_engine(os.environ["ORGOS_TEST_DATABASE_URL"])
     with engine.begin() as connection:
         connection.execute(
             text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),
