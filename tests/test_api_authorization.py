@@ -44,6 +44,12 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "/api/v1/organizations/abc/tasks/task/execution-runs/run/delegation/revoke",
     ) == "execution.manage"
     assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/tool-recovery/cases"
+    ) == "tool.recovery.read"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/evidence"
+    ) == "tool.recovery.evidence"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/resolve"
     ) == "tool.recovery.resolve"
     assert permission_for_request(
