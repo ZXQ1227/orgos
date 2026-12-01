@@ -187,6 +187,9 @@ async def add_recovery_evidence(
     if data.evidence_type not in _ALLOWED_EVIDENCE_TYPES:
         raise HTTPException(422, "Unsupported evidence type.")
     details = data.details
+    _reject_secret_fields(data.source)
+    _reject_secret_fields(data.reference or "")
+    _reject_secret_fields(data.summary)
     _reject_secret_fields(details)
     try:
         encoded = json.dumps(
