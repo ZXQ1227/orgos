@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -384,6 +385,45 @@ async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) 
     )
     assert response.status_code == 200, response.text
     assert response.json()["chain_valid"] is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_recovery_case_opening_is_serialized_and_auditable(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    factory = get_session_factory()
+
+    async def remove_initial_case() -> None:
+        async with factory() as session:
+            case = await session.scalar(
+                select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_id))
+            )
+            await session.delete(case)
+            await session.commit()
+
+    await remove_initial_case()
+
+    async def open_case() -> None:
+        async with factory() as session:
+            call = await session.scalar(
+                select(AgentToolCall).where(
+                    AgentToolCall.organization_id == UUID(org_id),
+                    AgentToolCall.status == "unknown_outcome",
+                )
+            )
+            await ensure_tool_recovery_case(session, call, "concurrent_recovery_test")
+            await session.commit()
+
+    await asyncio.gather(open_case(), open_case())
+    response = client.get(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases?status=all"
+    )
+    assert response.status_code == 200, response.text
+    cases = [item for item in response.json() if item["tool_call_id"]]
+    assert len(cases) == 1
+    assert cases[0]["chain_valid"] is True
+    assert [event["event_type"] for event in cases[0]["events"]] == ["case_opened"]
 
 
 @pytest.mark.asyncio
