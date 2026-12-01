@@ -13,7 +13,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.config import settings
-from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.models import (
     AgentRun,
     AgentRunEvent,
@@ -22,6 +21,7 @@ from orgos_api.models import (
     AuditEvent,
     ToolDefinition,
 )
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
