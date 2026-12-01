@@ -133,6 +133,7 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
         agent_id=uuid4(),
         tool_code="calculator",
         tool_version="1.0.0",
+        side_effect_mode="pure",
         status="running",
         input_json={"expression": "6 * 7"},
         input_hash=_json_hash({"expression": "6 * 7"}),
@@ -150,6 +151,7 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
+        side_effect_mode="pure",
         requires_approval=False,
         input_schema={
             "type": "object",
@@ -199,6 +201,7 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
     tool = SimpleNamespace(
         enabled=True,
         version="2.0.0",
+        side_effect_mode="pure",
         requires_approval=False,
         input_schema={"type": "object"},
     )
@@ -243,6 +246,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
     tool = SimpleNamespace(
         enabled=True,
         version="1.0.0",
+        side_effect_mode="non_idempotent",
         requires_approval=True,
         input_schema={
             "type": "object",
@@ -263,7 +267,7 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
 
     assert result.status == "failed"
     assert result.error_code == "tool_execution_failed"
-    assert "current, recorded human approval" in result.error_message
+    assert "current approval bound to its exact execution scope" in result.error_message
 
 
 @pytest.mark.asyncio
