@@ -13,6 +13,7 @@ class ToolDefinitionRead(BaseModel):
     risk_level: str
     requires_approval: bool
     execution_mode: str
+    side_effect_mode: str
     input_schema: dict[str, Any]
     enabled: bool
 
@@ -54,6 +55,7 @@ class ToolCallRead(BaseModel):
     agent_id: UUID
     tool_code: str
     tool_version: str
+    side_effect_mode: str
     status: str
     risk_level: str
     requires_approval: bool
@@ -66,6 +68,7 @@ class ToolCallRead(BaseModel):
     approved_by: str | None
     approved_at: datetime | None
     approval_expires_at: datetime | None
+    approval_scope_hash: str | None
     approval_reason: str | None
     created_at: datetime
     started_at: datetime | None
