@@ -532,7 +532,10 @@ async def _execute_tool_call(
     try:
         if parent is None:
             raise WorkerDelegationError("Parent execution run is missing.")
-        verify_worker_delegation(parent)
+        actor = verify_worker_delegation(parent)
+        require_scoped_permission(
+            actor, str(call.organization_id), "tool.invoke", str(call.agent_id)
+        )
         if (
             parent.status not in {"running", "awaiting_tool_result"}
             or parent.cancel_requested_at is not None
@@ -609,6 +612,11 @@ async def _execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
         call.error_message = "The initiating identity delegation is invalid or expired."
+    except HTTPException:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_authorization_denied"
+        call.error_message = "The delegated principal is not authorized to invoke this Tool."
     except (
         httpx.TimeoutException,
         httpx.ReadError,
