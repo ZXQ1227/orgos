@@ -234,3 +234,31 @@ def test_worker_delegation_preserves_source_token_and_session_ids(
     assert actor["jti"] == "source-token-123"
     assert actor["sid"] == "source-session-456"
     assert actor["delegation"]["jti"] == payload["jti"]
+
+
+def test_wildcard_source_permissions_are_attenuated_for_worker(
+    delegation_secret: str,
+) -> None:
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:root",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["*"],
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    run = SimpleNamespace(
+        id=run_id,
+        organization_id=organization_id,
+        agent_id=agent_id,
+        delegation_payload=payload,
+        delegation_signature=signature,
+    )
+
+    actor = verify_worker_delegation(run)
+
+    assert actor["permissions"] == ["org.read", "org.write", "tool.invoke"]
