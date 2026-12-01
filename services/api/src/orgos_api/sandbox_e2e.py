@@ -7,8 +7,10 @@ import asyncio
 import base64
 import hashlib
 import json
+import sys
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -70,7 +72,22 @@ async def _sandbox_post(client: httpx.AsyncClient, code: str, envelope: dict) ->
     return await client.post("/execute", json={"code": code, "envelope": envelope})
 
 
+async def verify_replay_after_restart() -> None:
+    saved = Path("/tmp/orgos-sandbox-replay-probe.json")
+    record = json.loads(saved.read_text())
+    transport = httpx.AsyncHTTPTransport(uds=settings.sandbox_socket_path)
+    async with httpx.AsyncClient(transport=transport, base_url="http://sandbox", timeout=10) as client:
+        response = await _sandbox_post(client, record["code"], record["envelope"])
+    assert response.status_code == 401, (
+        f"Previously consumed invocation survived Sandbox restart incorrectly: {response.status_code}"
+    )
+    print(json.dumps({"result": "passed", "check": "persistent_replay_rejected_after_sandbox_restart"}))
+
+
 async def main() -> None:
+    if "--replay-after-restart" in sys.argv:
+        await verify_replay_after_restart()
+        return
     assert settings.sandbox_python_enabled, "SANDBOX_PYTHON_ENABLED must be true in this CI-only stack"
     assert settings.sandbox_signing_private_key, "Dedicated Sandbox private key missing"
     factory = get_session_factory()
@@ -200,6 +217,9 @@ print(json.dumps(result, sort_keys=True))
         # Valid signature succeeds, and the same envelope is rejected on replay.
         first = await _sandbox_post(client, probe_code, valid_envelope)
         assert first.status_code == 200, first.text
+        Path("/tmp/orgos-sandbox-replay-probe.json").write_text(
+            json.dumps({"code": probe_code, "envelope": valid_envelope})
+        )
         replay = await _sandbox_post(client, probe_code, valid_envelope)
         assert replay.status_code == 401, f"Replay unexpectedly accepted: {replay.status_code}"
 
