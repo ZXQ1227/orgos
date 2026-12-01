@@ -144,10 +144,13 @@ async def create_tool_call(
     )
     if grant is None:
         raise HTTPException(403, "Agent does not have an explicit grant for this tool.")
+    if not isinstance(tool.output_schema, dict) or not tool.output_schema:
+        raise HTTPException(409, "Tool output schema is not configured; execution is disabled.")
     try:
+        Draft202012Validator.check_schema(tool.output_schema)
         Draft202012Validator(tool.input_schema).validate(input_data)
     except (SchemaError, ValidationError) as exc:
-        raise HTTPException(422, "Tool input schema validation failed.") from exc
+        raise HTTPException(422, "Tool input/output schema validation failed.") from exc
     status = "awaiting_approval" if tool.requires_approval else "queued"
     call = AgentToolCall(
         organization_id=organization_id,
@@ -413,7 +416,7 @@ async def execute_tool_call(
             raise ValueError("Tool input integrity check failed.")
         Draft202012Validator(tool.input_schema).validate(call.input_json)
         output_schema = call.output_schema_snapshot
-        if output_schema is None:
+        if not isinstance(output_schema, dict) or not output_schema:
             raise ValueError("Tool call has no immutable output-schema snapshot; recreate the call.")
         Draft202012Validator(output_schema).check_schema()
         if call.tool_code == "calculator":
