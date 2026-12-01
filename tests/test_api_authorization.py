@@ -138,3 +138,30 @@ def test_agent_scope_is_deny_by_default_for_agent_resources() -> None:
         assert denied.value.status_code == 403
     finally:
         current_actor_context.reset(token)
+
+
+def test_agent_path_is_limited_to_token_agent_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api.api_authorization import authorize_api_request
+
+    secret = "test-api-access-token-secret-at-least-32-characters"
+    monkeypatch.setattr(settings, "api_access_token_secret", secret)
+    previous = app.dependency_overrides.pop(authorize_api_request, None)
+    organization_id = str(uuid4())
+    requested_agent_id = str(uuid4())
+    try:
+        token = _token(secret, {
+            "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+            "exp": int(time.time()) + 300, "org_ids": [organization_id],
+            "agent_ids": [str(uuid4())], "permissions": ["org.read"],
+        })
+        with TestClient(app) as client:
+            response = client.get(
+                f"/api/v1/organizations/{organization_id}/agents/{requested_agent_id}/capabilities",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert response.status_code == 403
+    finally:
+        if previous is not None:
+            app.dependency_overrides[authorize_api_request] = previous
