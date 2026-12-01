@@ -421,6 +421,7 @@ async def execute_tool_call(
         call.error_code = "tool_execution_failed"
         call.error_message = str(exc)[:2000]
     if worker_id is not None:
+        execution_status = call.status
         await session.refresh(
             call,
             attribute_names=["status", "lease_owner", "lease_generation", "lease_expires_at"],
@@ -433,6 +434,7 @@ async def execute_tool_call(
             or call.lease_expires_at <= datetime.now(UTC)
         ):
             raise RuntimeError("Tool execution lease was lost before result commit.")
+        call.status = execution_status
 
     session.add(AgentRunEvent(
         organization_id=call.organization_id,
