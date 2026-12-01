@@ -290,6 +290,8 @@ async def list_runs(session: AsyncSession, organization_id: UUID, task_id: UUID)
     )
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     rows = await session.scalars(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.task_id == task_id
     ).order_by(AgentRun.created_at.desc()))
