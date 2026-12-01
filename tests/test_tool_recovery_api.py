@@ -185,7 +185,7 @@ def add_evidence(
 ) -> dict:
     authorize_org(org_id)
     secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
-    settings.recovery_evidence_hmac_keys = json.dumps({"billing-api": secret})
+    settings.recovery_evidence_hmac_keys = json.dumps({f"{org_id}:billing-api": secret})
     observed_at = datetime.now(UTC)
     details = (
         {"request_id": "request-991", "http_status": 200, "found": True, "result": result}
@@ -548,7 +548,7 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
         run_id = run.id
 
     secret = "live-e2e-downstream-secret-with-at-least-32-characters"
-    settings.recovery_evidence_hmac_keys = json.dumps({"calculator-receipt": secret})
+    settings.recovery_evidence_hmac_keys = json.dumps({f"{org_id}:calculator-receipt": secret})
     observed_at = datetime.now(UTC)
     details = {"receipt_id": "calc-receipt-42", "result": actual_result}
     signed = canonical_evidence_payload(
