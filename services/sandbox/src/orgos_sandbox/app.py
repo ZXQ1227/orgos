@@ -16,7 +16,9 @@ from orgos_sandbox.identity import (
 SOCKET_PATH = os.getenv("SANDBOX_SOCKET_PATH", "/run/orgos-sandbox/sandbox.sock")
 MAX_CODE_BYTES = 20_000
 MAX_OUTPUT_BYTES = 32_000
-EXECUTION_TIMEOUT_SECONDS = 5
+EXECUTION_TIMEOUT_SECONDS = int(os.getenv("SANDBOX_EXECUTION_TIMEOUT_SECONDS", "5"))
+if not 1 <= EXECUTION_TIMEOUT_SECONDS <= 30:
+    raise RuntimeError("SANDBOX_EXECUTION_TIMEOUT_SECONDS must be between 1 and 30 seconds")
 MEMORY_LIMIT_BYTES = 128 * 1024 * 1024
 CPU_SECONDS = 3
 PROCESS_LIMIT = 16
