@@ -10,10 +10,10 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from orgos_api import main as main_module
 from orgos_api.api_authorization import permission_for_request
 from orgos_api.approval_auth import _parse_actor
 from orgos_api.config import settings
-from orgos_api import main as main_module
 from orgos_api.main import app
 
 
