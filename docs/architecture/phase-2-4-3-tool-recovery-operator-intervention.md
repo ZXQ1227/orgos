@@ -35,7 +35,7 @@ RecoveryCase: open
 
 - Evidence is append-only through the API. There are no update/delete routes.
 - Supported evidence types: provider lookup, downstream lookup, webhook delivery, transaction receipt, operator note, and external reference.
-- Each record stores source, external reference, observed timestamp, summary, bounded JSON details, and a SHA-256 digest of the details.
+- Each record stores source, external reference, observed timestamp, summary, bounded JSON details, the active episode number, and a SHA-256 digest of the details.
 - Evidence payloads are limited to 16 KB and reject credential-like keys such as token, password, secret, API key, or authorization.
 - Evidence is an operator assertion about an external source, not a cryptographic proof that the external source itself is authentic. The operator must verify the source independently.
 
