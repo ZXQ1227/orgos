@@ -510,8 +510,6 @@ async def resume_parent_after_tool_call(
 
 async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
     """Fail stale running calls as unknown-outcome; never replay a possibly side-effecting tool."""
-    from datetime import timedelta
-
     now = datetime.now(UTC)
     rows = await session.scalars(
         select(AgentToolCall)
