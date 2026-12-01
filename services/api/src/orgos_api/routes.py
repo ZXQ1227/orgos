@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_agent_ids, current_actor_context
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentInstance,
@@ -61,7 +62,19 @@ async def create_organization(
 
 @router.get("/organizations", response_model=list[OrganizationRead])
 async def list_organizations(session: AsyncSession = Depends(get_session)) -> list[Organization]:
-    result = await session.scalars(select(Organization).order_by(Organization.created_at.desc()))
+    actor = current_actor_context.get()
+    query = select(Organization).order_by(Organization.created_at.desc())
+    if actor is not None and "*" not in actor["org_ids"]:
+        scoped_ids = []
+        for value in actor["org_ids"]:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(Organization.id.in_(scoped_ids))
+    result = await session.scalars(query)
     return list(result.all())
 
 
@@ -139,11 +152,19 @@ async def list_agents(
     organization_id: UUID, session: AsyncSession = Depends(get_session)
 ) -> list[AgentInstance]:
     await require_organization(session, organization_id)
-    result = await session.scalars(
-        select(AgentInstance)
-        .where(AgentInstance.organization_id == organization_id)
-        .order_by(AgentInstance.display_name)
-    )
+    query = select(AgentInstance).where(AgentInstance.organization_id == organization_id)
+    allowed_agents = current_actor_agent_ids()
+    if allowed_agents is not None:
+        scoped_ids = []
+        for value in allowed_agents:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(AgentInstance.id.in_(scoped_ids))
+    result = await session.scalars(query.order_by(AgentInstance.display_name))
     return list(result.all())
 
 

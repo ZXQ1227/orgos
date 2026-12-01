@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "../../lib/api";
+
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 type Org = { id: string; name: string };
@@ -15,7 +17,7 @@ const riskLabel: Record<string,string> = { low:"低风险", medium:"中风险", 
 const taskLabel: Record<string,string> = { backlog:"待分派", ready:"待执行", running:"执行中", review:"待验收", blocked:"受阻", done:"已完成", failed:"失败", cancelled:"已取消" };
 const activeStatuses = ["backlog","ready","running","review","blocked"];
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const res = await fetch(`/api/orgos/api/v1${path}`, { ...init, headers:{"Content-Type":"application/json",...(init?.headers||{})} });
+  const res = await apiFetch(`/api/orgos/api/v1${path}`, { ...init, headers:{"Content-Type":"application/json",...(init?.headers||{})} });
   const body = await res.json().catch(()=>({}));
   if (!res.ok) throw new Error(body.detail || `请求失败 (${res.status})`);
   return body as T;

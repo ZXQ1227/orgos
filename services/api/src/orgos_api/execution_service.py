@@ -12,6 +12,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_identity, require_current_agent_scope
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
@@ -212,6 +213,7 @@ async def create_run(
         return existing
     if task.status != "ready" or task.owner_agent_id is None:
         raise HTTPException(409, "Task must be assigned and ready")
+    require_current_agent_scope(str(task.owner_agent_id))
     await enforce_runtime_policy(session, organization_id)
     active = await session.scalar(select(AgentRun.id).where(
         AgentRun.task_id == task_id, AgentRun.status.in_(ACTIVE_RUNS)
@@ -236,11 +238,17 @@ async def create_run(
     session.add(run)
     await session.flush()
     add_event(session, run, "run.created", {"status": status, "approval_required": approval_required})
-    session.add(AuditEvent(
-        organization_id=organization_id, actor_type="human", actor_id="human:local-dev",
-        action="execution_run.created", aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
-    ))
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.created",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
@@ -254,6 +262,7 @@ async def approve_run(
     ).with_for_update())
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status != RunStatus.AWAITING_APPROVAL.value:
         raise HTTPException(409, "Run is not awaiting approval")
     if approved:
@@ -265,17 +274,22 @@ async def approve_run(
     ineligible = await eligibility_error(session, task, agent)
     if ineligible:
         raise HTTPException(409, ineligible)
-    run.approved_by = "human:local-dev"
+    run.approved_by = current_actor_identity()[1]
     run.approved_at = datetime.now(UTC)
     run.approval_reason = reason
     run.status = RunStatus.QUEUED.value if approved else RunStatus.REJECTED.value
     add_event(session, run, "run.approved" if approved else "run.rejected", {"reason": reason})
-    session.add(AuditEvent(
-        organization_id=organization_id, actor_type="human", actor_id="human:local-dev",
-        action="execution_run.approved" if approved else "execution_run.rejected",
-        aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
-    ))
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.approved" if approved else "execution_run.rejected",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
@@ -287,6 +301,8 @@ async def list_runs(session: AsyncSession, organization_id: UUID, task_id: UUID)
     )
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     rows = await session.scalars(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.task_id == task_id
     ).order_by(AgentRun.created_at.desc()))

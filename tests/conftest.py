@@ -30,3 +30,19 @@ def test_database_url() -> Iterator[str]:
     except ValueError as exc:
         pytest.fail(str(exc))
     yield validated
+
+
+@pytest.fixture(autouse=True)
+def allow_test_api_principal():
+    from orgos_api.api_authorization import authorize_api_request
+    from orgos_api.main import app
+
+    app.dependency_overrides[authorize_api_request] = lambda: {
+        "sub": "user:test-suite",
+        "actor_type": "human",
+        "org_ids": ["*"],
+        "agent_ids": ["*"],
+        "permissions": ["*"],
+    }
+    yield
+    app.dependency_overrides.pop(authorize_api_request, None)

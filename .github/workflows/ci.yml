@@ -68,6 +68,8 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      API_ACCESS_TOKEN_SECRET: ci-api-access-token-secret-at-least-32-characters
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
@@ -87,10 +89,27 @@ jobs:
           exit 1
       - name: Verify migrated tool registry
         run: |
+          token=$(python - <<'PY'
+          import base64, hashlib, hmac, json, os, time
+          def segment(value):
+              raw = json.dumps(value, separators=(",", ":")).encode()
+              return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+          header = segment({"alg": "HS256", "typ": "JWT"})
+          payload = segment({
+              "iss": "orgos", "aud": "orgos-api", "sub": "ci:compose-smoke",
+              "exp": int(time.time()) + 300, "org_ids": ["*"],
+              "agent_ids": ["*"], "permissions": ["*"], "actor_type": "service",
+          })
+          signed = f"{header}.{payload}".encode()
+          signature = hmac.new(os.environ["API_ACCESS_TOKEN_SECRET"].encode(), signed, hashlib.sha256).digest()
+          print(f"{header}.{payload}." + base64.urlsafe_b64encode(signature).decode().rstrip("="))
+          PY
+          )
           org_id=$(curl --fail --silent --show-error -X POST http://127.0.0.1:8000/api/v1/organizations \
-            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
             -d '{"name":"CI Tool Runtime","slug":"ci-tool-runtime"}' | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
           curl --fail --silent --show-error "http://127.0.0.1:8000/api/v1/organizations/$org_id/tool-registry" \
+            -H "Authorization: Bearer $token" \
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
       - name: Stop local stack
         if: always()

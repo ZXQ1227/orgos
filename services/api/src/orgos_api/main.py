@@ -1,10 +1,11 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from orgos_api.api_authorization import authorize_api_request
 from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
@@ -35,13 +36,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="OrgOS API", version="0.5.0", lifespan=lifespan)
 app.include_router(health_router)
-app.include_router(api_router)
-app.include_router(planning_router)
-app.include_router(dispatch_router)
-app.include_router(execution_router)
-app.include_router(runtime_router)
-app.include_router(tool_router)
-app.include_router(recovery_router)
+app.include_router(api_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(planning_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(execution_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(runtime_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(tool_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(recovery_router, dependencies=[Depends(authorize_api_request)])
 
 
 @app.exception_handler(IntegrityError)
