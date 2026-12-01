@@ -146,7 +146,13 @@ print(json.dumps(result, sort_keys=True))
             description="CI-only task", status="ready", risk_level="high",
             acceptance_criteria=[], required_capabilities=[],
         )
-        session.add_all([organization, role, agent, task])
+        session.add(organization)
+        await session.flush()
+        session.add(role)
+        await session.flush()
+        session.add(agent)
+        await session.flush()
+        session.add(task)
         await session.flush()
 
         run = AgentRun(
