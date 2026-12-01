@@ -56,7 +56,7 @@ def test_adapter_receipt_signature_covers_original_replay_identity() -> None:
         source="ledger-api",
         reference="invoice-request-42",
     )
-    receipt = StubAdapterReceipt = RecoveryEvidenceReceipt(
+    receipt = RecoveryEvidenceReceipt(
         receipt_id="ledger-receipt-1",
         outcome="not_executed",
         evidence_type="downstream_lookup",
@@ -92,7 +92,6 @@ def test_adapter_receipt_signature_covers_original_replay_identity() -> None:
 
     expected = "sha256=" + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
     assert signature == expected
-    assert StubAdapterReceipt.receipt_id == "ledger-receipt-1"
 
 
 def test_adapter_signing_rejects_wrong_source_and_weak_secret() -> None:
