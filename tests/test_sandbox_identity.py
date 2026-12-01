@@ -139,3 +139,23 @@ def test_expired_invocation_is_rejected(sandbox_keys) -> None:
 
     with pytest.raises(SandboxIdentityError, match="claims"):
         sandbox_identity.verify_and_consume_invocation(envelope, code)
+
+
+def test_trusted_signature_with_wrong_audience_is_rejected(sandbox_keys) -> None:
+    code = "print(1)"
+    envelope, payload = create_sandbox_envelope(_actor(), _call(), code, 0)
+    payload["aud"] = "orgos-worker"
+    envelope["signature"] = _b64(sandbox_keys.sign(sandbox_identity._canonical_json(payload)))
+
+    with pytest.raises(SandboxIdentityError, match="claims"):
+        sandbox_identity.verify_and_consume_invocation(envelope, code)
+
+
+def test_trusted_signature_cannot_expand_sandbox_permissions(sandbox_keys) -> None:
+    code = "print(1)"
+    envelope, payload = create_sandbox_envelope(_actor(), _call(), code, 0)
+    payload["effective_permissions"] = ["sandbox.execute", "org.admin"]
+    envelope["signature"] = _b64(sandbox_keys.sign(sandbox_identity._canonical_json(payload)))
+
+    with pytest.raises(SandboxIdentityError, match="claims"):
+        sandbox_identity.verify_and_consume_invocation(envelope, code)
