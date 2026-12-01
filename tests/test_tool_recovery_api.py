@@ -27,9 +27,9 @@ from orgos_api.models import (
     ToolRecoveryCase,
     ToolRecoveryEvent,
 )
-from orgos_api.tool_recovery import ensure_tool_recovery_case
-from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.execution_provider import OpenAICompatibleProvider, ProviderTool
+from orgos_api.recovery_evidence import canonical_evidence_payload
+from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
@@ -400,9 +400,7 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
     org_id, agent_id, _ = await seed_unknown_call()
     model = os.environ["ORGOS_LIVE_PROVIDER_MODEL"]
     provider = OpenAICompatibleProvider()
-    first_turn = await provider.generate_turn(
-        {"model": model},
-        [
+    initial_messages = [
             {
                 "role": "system",
                 "content": (
@@ -411,7 +409,10 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
                 ),
             },
             {"role": "user", "content": "Calculate 6 multiplied by 7 using the calculator tool."},
-        ],
+        ]
+    first_turn = await provider.generate_turn(
+        {"model": model},
+        initial_messages,
         [ProviderTool(
             name="calculator",
             description="Evaluate bounded numeric arithmetic.",
@@ -546,7 +547,7 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
 
     final_turn = await provider.generate_turn(
         {"model": model},
-        [first_turn.assistant_message, tool_message],
+        [*initial_messages, first_turn.assistant_message, tool_message],
     )
     assert final_turn.content and final_turn.content.strip()
 
@@ -580,6 +581,7 @@ async def test_concurrent_recovery_case_opening_is_serialized_and_auditable(
             await session.commit()
 
     await asyncio.gather(open_case(), open_case())
+    authorize_org(org_id)
     response = client.get(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases?status=all"
     )
