@@ -31,7 +31,7 @@ from orgos_api.models import (
 from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
 
 
@@ -181,12 +181,25 @@ def authorize_org(org_id: str) -> None:
 
 
 def add_evidence(
-    client: TestClient, org_id: str, case_id: str, *, result: dict | None = None
+    client: TestClient,
+    org_id: str,
+    case_id: str,
+    *,
+    result: dict | None = None,
+    observed_at: datetime | None = None,
 ) -> dict:
     authorize_org(org_id)
     secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
     settings.recovery_evidence_hmac_keys = json.dumps({f"{org_id}:billing-api": secret})
-    observed_at = datetime.now(UTC)
+    observed_at = observed_at or datetime.now(UTC)
+    with create_engine(settings.database_url).connect() as connection:
+        identity = connection.execute(text(
+            "SELECT calls.id, calls.tool_code, calls.tool_version, calls.idempotency_key, calls.input_hash "
+            "FROM agent_tool_calls AS calls JOIN tool_recovery_cases AS cases "
+            "ON cases.tool_call_id = calls.id WHERE cases.id = :case_id"
+        ), {"case_id": case_id}).mappings().one()
+    receipt_id = "request-991"
+    receipt_outcome = "succeeded" if result is not None else "not_executed"
     details = (
         {"request_id": "request-991", "http_status": 200, "found": True, "result": result}
         if result is not None
@@ -194,6 +207,9 @@ def add_evidence(
     )
     payload = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=UUID(case_id), episode=1,
+        tool_call_id=UUID(str(identity["id"])), tool_code=identity["tool_code"],
+        tool_version=identity["tool_version"], idempotency_key=identity["idempotency_key"],
+        input_hash=identity["input_hash"], receipt_id=receipt_id, outcome=receipt_outcome,
         evidence_type="downstream_lookup", source="billing-api",
         reference="request-991", observed_at=observed_at,
         summary="Provider lookup confirms request was not accepted.", details=details,
@@ -208,6 +224,8 @@ def add_evidence(
             "observed_at": observed_at.isoformat(),
             "summary": "Provider lookup confirms request was not accepted.",
             "details": details,
+            "receipt_id": receipt_id,
+            "outcome": receipt_outcome,
             "signature": signature,
         },
     )
