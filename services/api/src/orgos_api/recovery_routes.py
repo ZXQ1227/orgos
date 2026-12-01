@@ -22,6 +22,7 @@ from orgos_api.models import (
 )
 from orgos_api.services import require_organization
 from orgos_api.tool_recovery import append_tool_recovery_event, verify_tool_recovery_event_chain
+from orgos_api.recovery_evidence import verify_signed_evidence
 from orgos_api.tool_schemas import (
     ToolRecoveryCaseRead,
     ToolRecoveryEvidenceCreate,
@@ -215,6 +216,19 @@ async def add_recovery_evidence(
             "details": details,
             "details_hash": hashlib.sha256(encoded).hexdigest(),
             "episode": case.episode,
+            "signature": data.signature,
+            "verification": verify_signed_evidence(
+                organization_id=organization_id,
+                case_id=case.id,
+                episode=case.episode,
+                evidence_type=data.evidence_type,
+                source=data.source,
+                reference=data.reference,
+                observed_at=data.observed_at,
+                summary=data.summary,
+                details=details,
+                signature=data.signature,
+            ),
         },
     )
     session.add(AuditEvent(
@@ -286,6 +300,7 @@ async def resolve_recovery_case(
     has_external_evidence = any(
         event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
+        and event.payload.get("verification", {}).get("verified") is True
         for event in evidence_rows.all()
     )
     if not has_external_evidence:
@@ -305,6 +320,14 @@ async def resolve_recovery_case(
     if data.outcome == "confirmed_succeeded":
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
+        if call.output_schema_snapshot is None:
+            raise HTTPException(409, "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.")
+        try:
+            from jsonschema import Draft202012Validator, SchemaError, ValidationError
+            Draft202012Validator.check_schema(call.output_schema_snapshot)
+            Draft202012Validator(call.output_schema_snapshot).validate(data.verified_result)
+        except (SchemaError, ValidationError) as exc:
+            raise HTTPException(422, "Verified result does not satisfy the ToolCall output schema.") from exc
         try:
             encoded = json.dumps(
                 data.verified_result,
