@@ -17,6 +17,7 @@ def upgrade() -> None:
         "agent_tool_grants",
         sa.Column("revision", sa.Integer(), nullable=False, server_default="1"),
     )
+    op.alter_column("agent_tool_grants", "revision", server_default=None)
 
 
 def downgrade() -> None:
