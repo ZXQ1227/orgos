@@ -388,6 +388,7 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
         lease_generation=7, status="running", error_code=None,
         error_message=None, completed_at=None, tool_code="external_action",
         tool_version="1.0.0", input_hash="d" * 64,
+        idempotency_key="interrupted-call-key-0001",
     )
     result = SimpleNamespace(all=lambda: [pure, side_effecting])
     session = SimpleNamespace(
