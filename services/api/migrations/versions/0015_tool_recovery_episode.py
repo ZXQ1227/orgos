@@ -1,7 +1,7 @@
 """Track repeated recovery episodes for a single tool call.
 
 Revision ID: 0015_tool_recovery_episode
-Revises: 0014_tool_recovery_event_hash_chain
+Revises: 0014_tool_recovery_hash
 """
 import sqlalchemy as sa
 from alembic import op
