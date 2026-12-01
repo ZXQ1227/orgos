@@ -30,7 +30,7 @@ async def test_active_identity_passes_when_no_revocation_exists():
         "jti": "token-1",
     }
     await assert_identity_active(actor, session, uuid4())
-    session.scalar.assert_awaited_once()
+    assert session.scalar.await_count == 2
 
 
 @pytest.mark.asyncio
