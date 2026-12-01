@@ -29,6 +29,7 @@ from orgos_api.models import (
     ToolDefinition,
 )
 from orgos_api.sandbox_identity import create_sandbox_envelope, sandbox_input_hash
+from orgos_api.tool_runtime import _approval_scope_hash
 from orgos_api.worker_identity import create_worker_delegation, verify_worker_delegation
 
 
@@ -147,8 +148,11 @@ print(json.dumps(result, sort_keys=True))
                 json.dumps({"code": code}, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
             ).hexdigest(),
             output_schema_snapshot=OUTPUT_SCHEMA, replay_policy_snapshot="manual_only",
-            status="queued", risk_level="high", requires_approval=False,
+            status="queued", risk_level="high", requires_approval=True,
+            approved_by="ci:independent-reviewer", approved_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
+            approval_expires_at=__import__("datetime").datetime.now(__import__("datetime").UTC) + __import__("datetime").timedelta(minutes=10),
         )
+        call.approval_scope_hash = _approval_scope_hash(call, grant)
         session.add_all([run, grant, call])
         await session.commit()
 
