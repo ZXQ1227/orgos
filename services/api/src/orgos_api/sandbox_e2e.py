@@ -3,6 +3,7 @@
 Run inside the trusted tool-worker container after Compose has started.
 This is intentionally an executable CI harness, not a unit-test substitute.
 """
+# isort: off
 import asyncio
 import base64
 import hashlib
@@ -34,6 +35,7 @@ from orgos_api.models import (
 from orgos_api.sandbox_identity import create_sandbox_envelope, sandbox_input_hash
 from orgos_api.tool_runtime import _approval_scope_hash
 from orgos_api.worker_identity import create_worker_delegation, verify_worker_delegation
+# isort: on
 
 
 OUTPUT_SCHEMA = {
