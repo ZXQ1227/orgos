@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -197,7 +197,7 @@ def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
         async with factory() as session:
             call = await session.scalar(
                 select(AgentToolCall).where(
-                    AgentToolCall.id == body["tool_call_id"]
+                    AgentToolCall.id == UUID(body["tool_call_id"])
                 )
             )
             parent = await session.scalar(
@@ -299,7 +299,7 @@ def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) -> Non
         async with factory() as session:
             event = await session.scalar(
                 select(ToolRecoveryEvent).where(
-                    ToolRecoveryEvent.case_id == case_id,
+                    ToolRecoveryEvent.case_id == UUID(case_id),
                     ToolRecoveryEvent.event_type == "evidence_added",
                 )
             )
