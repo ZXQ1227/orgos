@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="${ARCH:-arm64}"
 VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION#v}"
+if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then VERSION="0.1.0"; fi
 APP="$ROOT/dist/OrgOS.app"
 RESOURCES="$APP/Contents/Resources"
 RUNTIME="$RESOURCES/OrgOSRuntime"
