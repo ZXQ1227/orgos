@@ -11,6 +11,7 @@ Status vocabulary: see [Engineering Standards v1](engineering-standards-v1.md).
 | Tool Runtime | Implemented | Registry, grants, tool calls, approvals, audit and recovery |
 | General API authentication | Enforced (HTTP) | All `/api/v1` business routes require HS256 bearer tokens; health probes remain public. Trusted issuer and key rotation are external responsibilities |
 | Tenant authorization | Enforced (HTTP) | Organization path scope and route permissions are checked centrally; organization listing is filtered to token tenant claims |
+| Resource authorization | Partial | Nested Agent/run/Tool reads have scoped checks; remaining resource/action policy and cross-tenant negative coverage require expansion |
 | Python sandbox | Experimental | Container hardening controls exist; not a hostile-code or production multi-tenant boundary |
 | Idempotency and recovery | Implemented | ToolCall idempotency, lease/fencing and evidence-based recovery; downstream guarantees remain adapter-specific |
 | Database migrations | Implemented | Alembic migrations and CI upgrade/check; historical populated-database upgrade coverage remains open |
