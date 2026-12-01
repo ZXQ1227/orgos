@@ -56,7 +56,7 @@ async def get_events(
     organization_id: UUID, task_id: UUID, run_id: UUID, session: AsyncSession = Depends(get_session),
 ) -> list[AgentRunEvent]:
     await require_organization(session, organization_id)
-    exists = await session.scalar(select(AgentRun.id).where(
+    exists = await session.scalar(select(AgentRun).where(
         AgentRun.id == run_id, AgentRun.task_id == task_id, AgentRun.organization_id == organization_id,
     ))
     if exists is None:
@@ -73,7 +73,7 @@ async def get_deliverables(
     organization_id: UUID, task_id: UUID, run_id: UUID, session: AsyncSession = Depends(get_session),
 ) -> list[AgentRunDeliverable]:
     await require_organization(session, organization_id)
-    exists = await session.scalar(select(AgentRun.id).where(
+    exists = await session.scalar(select(AgentRun).where(
         AgentRun.id == run_id, AgentRun.task_id == task_id, AgentRun.organization_id == organization_id,
     ))
     if exists is None:
