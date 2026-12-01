@@ -71,3 +71,10 @@ async def authorize_api_request(request: Request) -> dict[str, Any]:
         if permission not in actor["permissions"] and "org.admin" not in actor["permissions"] and "*" not in actor["permissions"]:
             raise HTTPException(403, f"Actor lacks {permission} permission.")
     return actor
+
+
+def current_actor_identity() -> tuple[str, str]:
+    actor = current_actor_context.get()
+    if actor is None:
+        return "system", "system:unknown"
+    return actor.get("actor_type", "human"), actor["sub"]
