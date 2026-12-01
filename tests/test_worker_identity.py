@@ -65,7 +65,7 @@ def test_delegation_is_bound_to_one_run_org_and_agent(
 def test_delegation_rejects_tampered_payload(delegation_secret: str) -> None:
     run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
     payload, signature = create_worker_delegation(
-        {"sub": "user:alice", "permissions": ["org.read"]},
+        {"sub": "user:alice", "org_ids": ["*"], "agent_ids": ["*"], "permissions": ["org.read"]},
         run_id,
         organization_id,
         agent_id,
@@ -86,7 +86,7 @@ def test_delegation_rejects_tampered_payload(delegation_secret: str) -> None:
 def test_delegation_rejects_a_different_run_scope(delegation_secret: str) -> None:
     run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
     payload, signature = create_worker_delegation(
-        {"sub": "user:alice", "permissions": ["org.read"]},
+        {"sub": "user:alice", "org_ids": ["*"], "agent_ids": ["*"], "permissions": ["org.read"]},
         run_id,
         organization_id,
         agent_id,
@@ -110,7 +110,7 @@ def test_delegation_rejects_expired_context(
 
     run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
     payload, signature = create_worker_delegation(
-        {"sub": "user:alice", "permissions": ["org.read"]},
+        {"sub": "user:alice", "org_ids": ["*"], "agent_ids": ["*"], "permissions": ["org.read"]},
         run_id,
         organization_id,
         agent_id,
@@ -136,7 +136,7 @@ def test_delegation_requires_a_configured_signing_secret(
 
     with pytest.raises(WorkerDelegationError, match="not configured"):
         create_worker_delegation(
-            {"sub": "user:alice", "permissions": ["org.read"]},
+            {"sub": "user:alice", "org_ids": ["*"], "agent_ids": ["*"], "permissions": ["org.read"]},
             uuid4(),
             uuid4(),
             uuid4(),
