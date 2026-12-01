@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -14,7 +15,9 @@ from orgos_api.identity_revocation import (
 @pytest.mark.asyncio
 async def test_active_identity_passes_when_no_revocation_exists():
     session = Mock()
-    session.scalar = AsyncMock(return_value=None)
+    session.get_bind = Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(side_effect=[object(), None])
     actor = {
         "iss": "orgos",
         "sub": "user-1",
@@ -29,7 +32,9 @@ async def test_active_identity_passes_when_no_revocation_exists():
 @pytest.mark.asyncio
 async def test_revoked_identity_is_rejected():
     session = Mock()
-    session.scalar = AsyncMock(return_value=uuid4())
+    session.get_bind = Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(side_effect=[object(), uuid4()])
     actor = {"iss": "orgos", "sub": "user-1", "actor_type": "human"}
     with pytest.raises(HTTPException) as exc:
         await assert_identity_active(actor, session)
@@ -39,7 +44,9 @@ async def test_revoked_identity_is_rejected():
 @pytest.mark.asyncio
 async def test_service_principal_revocation_is_checked():
     session = Mock()
-    session.scalar = AsyncMock(return_value=uuid4())
+    session.get_bind = Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(side_effect=[object(), uuid4()])
     actor = {"iss": "orgos", "sub": "sp-1", "actor_type": "service"}
     with pytest.raises(HTTPException):
         await assert_identity_active(actor, session)
@@ -48,7 +55,9 @@ async def test_service_principal_revocation_is_checked():
 @pytest.mark.asyncio
 async def test_revocation_request_creates_hashed_identifier():
     session = Mock()
-    session.scalar = AsyncMock(return_value=None)
+    session.get_bind = Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(side_effect=[object(), None])
     session.add = Mock()
     session.flush = AsyncMock()
     organization_id = uuid4()
