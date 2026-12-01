@@ -127,6 +127,14 @@ jobs:
             docker compose logs --tail=200 tool-worker sandbox
             exit 1
           }
+      - name: Kill real Tool Worker during an issued Sandbox invocation and verify recovery
+        run: |
+          call_id=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --seed | python -c "import json,sys; print(json.load(sys.stdin)['call_id'])")
+          docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --wait-issued "$call_id"
+          docker compose kill -s SIGKILL tool-worker
+          sleep 6
+          docker compose up -d tool-worker
+          docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --assert-recovered "$call_id"
       - name: Restart Sandbox process without deleting replay state
         run: |
           docker compose restart sandbox
