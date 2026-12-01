@@ -26,7 +26,7 @@ def _token(secret: str, claims: dict, algorithm: str = "HS256") -> str:
 
 @pytest.mark.asyncio
 async def test_approval_actor_accepts_valid_scoped_token(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "approval_token_secret", "test-approval-secret")
+    monkeypatch.setattr(settings, "approval_token_secret", "test-approval-secret-for-unit-tests-32chars")
     claims = {
         "iss": "orgos",
         "aud": "orgos-api",
@@ -37,7 +37,7 @@ async def test_approval_actor_accepts_valid_scoped_token(monkeypatch) -> None:
         "permissions": ["tool.approve", "tool.approve.high"],
     }
 
-    actor = await get_approval_actor(f"Bearer {_token('test-approval-secret', claims)}")
+    actor = await get_approval_actor(f"Bearer {_token('test-approval-secret-for-unit-tests-32chars', claims)}")
 
     assert actor["sub"] == "user:alice"
     assert actor["org_ids"] == ["org-1"]
@@ -46,7 +46,7 @@ async def test_approval_actor_accepts_valid_scoped_token(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_approval_actor_rejects_invalid_signature(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "approval_token_secret", "test-approval-secret")
+    monkeypatch.setattr(settings, "approval_token_secret", "test-approval-secret-for-unit-tests-32chars")
     claims = {
         "iss": "orgos",
         "aud": "orgos-api",
@@ -58,7 +58,7 @@ async def test_approval_actor_rejects_invalid_signature(monkeypatch) -> None:
     }
 
     with pytest.raises(HTTPException) as error:
-        await get_approval_actor(f"Bearer {_token('wrong-secret', claims)}")
+        await get_approval_actor(f"Bearer {_token('wrong-approval-secret-for-unit-tests-32chars', claims)}")
 
     assert error.value.status_code == 401
 
