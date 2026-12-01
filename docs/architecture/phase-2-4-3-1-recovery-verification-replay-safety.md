@@ -18,18 +18,15 @@ Built-in contracts:
 
 ## Signed downstream evidence adapter contract
 
-orgos_api.recovery_evidence defines canonical JSON serialization and HMAC-SHA256 verification. A trusted adapter:
+orgos_api.recovery_evidence defines canonical JSON serialization and HMAC-SHA256 verification. A trusted adapter implements `RecoveryEvidenceAdapter.inspect(query)` from `orgos_api.recovery_adapters`. The query includes the original organization, case, episode, ToolCall ID, tool code/version, idempotency key and input hash. The adapter authenticates to its own downstream system and returns a `RecoveryEvidenceReceipt` with a stable receipt ID and one of `succeeded`, `not_executed`, or `unknown`.
 
-1. Queries its downstream system using an authenticated channel.
-2. Builds a receipt containing organization, recovery case, active episode, evidence type, source, reference, observation timestamp, summary and details.
-3. Signs the canonical payload with the source-specific secret.
-4. Submits the receipt signature as sha256=<hex> with the evidence API.
+The adapter registry is an explicit source-ID allow-list; duplicate registrations and unknown source lookups fail closed. `sign_recovery_receipt` produces the `sha256=<hex>` signature accepted by the evidence API. Deployments must register concrete adapters in their composition root and provide source-specific secrets from a secret manager. No generic HTTP connector or arbitrary endpoint execution is enabled by this interface.
 
 Configure ORGOS_RECOVERY_EVIDENCE_HMAC_KEYS as a JSON object mapping organization-and-source identifiers (organization UUID + colon + exact source ID) to high-entropy shared secrets (at least 32 characters). Keys are tenant-scoped so one tenant adapter cannot sign receipts for another. Example shape (use a secret manager in production):
 
 {"<organization-uuid>:billing-api":"replace-with-a-random-secret-of-at-least-32-characters"}
 
-Signatures are bound to organization, case and episode, so a receipt cannot be copied to another tenant or a later episode. Receipts older than 15 minutes or with invalid/unknown signatures remain visible as unverified assertions and cannot authorize resolution. Operator notes remain useful context but never count as trusted external evidence.
+Signatures are bound to organization, case, episode, ToolCall ID, tool code/version, original idempotency key, input hash, receipt ID and observed outcome. A receipt therefore cannot be copied to another tenant, ToolCall, replay identity or later episode. Reusing the same receipt ID with the same signed payload is idempotent; reusing it with different content is rejected. A signed `succeeded` receipt can authorize only confirmed success, and a signed `not_executed` receipt can authorize only confirmed-not-executed replay. Receipts older than 15 minutes or with invalid/unknown signatures remain visible as unverified assertions and cannot authorize resolution. Operator notes remain useful context but never count as trusted external evidence.
 
 This HMAC contract proves possession of a configured shared key, not that the source system itself is uncompromised. Production adapters should keep keys in a secret manager, authenticate their source connections, rotate keys, and restrict which services can sign each source identity.
 
@@ -64,3 +61,12 @@ The live test uses a pure calculator to validate orchestration. It does not clai
 - Concurrent case opening creates one case and one initial chain event.
 - Concurrent event appends preserve a valid hash chain.
 - The gated live test proves Provider -> Tool -> Recovery -> Provider result delivery.
+
+## Adapter and receipt hardening follow-up
+
+- `RecoveryEvidenceQuery` and `RecoveryEvidenceReceipt` are immutable typed contracts. Concrete source adapters own downstream authentication, lookup semantics, timeouts and interpretation of authoritative source responses.
+- `RecoveryEvidenceAdapterRegistry` provides explicit registration and lookup. This phase defines the extension point; it does not pretend that a billing, payment, webhook or arbitrary HTTP connector is preconfigured.
+- Signed receipts include the exact original ToolCall identity. The API checks the signature before treating an event as trusted.
+- A receipt ID is unique within its Recovery Case episode. Exact duplicate submissions return the existing case without appending another hash-chain event; conflicting reuse returns HTTP 409.
+- The receipt's declared outcome must match the requested resolution. Unknown outcomes can support investigation but cannot authorize success or replay.
+- The signature is a shared-secret authenticity mechanism. It does not replace authenticated downstream queries, source-side audit, key rotation, or independent controls against a compromised source.
