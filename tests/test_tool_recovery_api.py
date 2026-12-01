@@ -13,7 +13,6 @@ from orgos_api.models import (
     AgentInstance,
     AgentRun,
     AgentToolCall,
-    ToolRecoveryEvent,
     AgentToolGrant,
     Base,
     Organization,
@@ -21,6 +20,7 @@ from orgos_api.models import (
     Task,
     ToolDefinition,
     ToolRecoveryCase,
+    ToolRecoveryEvent,
 )
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
