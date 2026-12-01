@@ -41,6 +41,10 @@ rm -rf "$RUNTIME/apps/web/node_modules" "$RUNTIME/apps/web/.next"
 find "$RUNTIME" -name .DS_Store -delete
 
 codesign --force --deep --sign - "$APP"
-mkdir -p "$ROOT/dist"
-hdiutil create -volname OrgOS -srcfolder "$APP" -ov -format UDZO "$ROOT/dist/OrgOS-macos-$ARCH.dmg"
+mkdir -p "$ROOT/dist/dmg-staging"
+rm -rf "$ROOT/dist/dmg-staging/OrgOS.app" "$ROOT/dist/dmg-staging/Applications"
+cp -R "$APP" "$ROOT/dist/dmg-staging/OrgOS.app"
+ln -s /Applications "$ROOT/dist/dmg-staging/Applications"
+hdiutil create -volname OrgOS -srcfolder "$ROOT/dist/dmg-staging" -ov -format UDZO "$ROOT/dist/OrgOS-macos-$ARCH.dmg"
+rm -rf "$ROOT/dist/dmg-staging"
 echo "Created $ROOT/dist/OrgOS-macos-$ARCH.dmg"
