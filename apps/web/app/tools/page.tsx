@@ -1,5 +1,6 @@
-import { apiFetch } from "../../lib/api";
 "use client";
+
+import { apiFetch } from "../../lib/api";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
