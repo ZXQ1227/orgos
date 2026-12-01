@@ -31,7 +31,6 @@ from orgos_api.models import (
 async def create_capability(
     session: AsyncSession, organization_id: UUID, agent_id: UUID, data: dict
 ) -> AgentCapability:
-    require_current_agent_scope(str(data.agent_id))
     agent = await session.scalar(
         select(AgentInstance).where(
             AgentInstance.id == agent_id, AgentInstance.organization_id == organization_id
