@@ -1,3 +1,4 @@
+import { apiFetch } from "../lib/api";
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -15,7 +16,7 @@ const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], goals:
 const statusLabel: Record<string, string> = { backlog: "待规划", ready: "待执行", running: "执行中", blocked: "受阻", review: "待验收", done: "已完成", failed: "失败", cancelled: "已取消" };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/orgos/api/v1${path}`, {
+  const response = await apiFetch(`/api/orgos/api/v1${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
