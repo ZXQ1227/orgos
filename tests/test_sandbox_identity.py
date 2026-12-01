@@ -11,7 +11,6 @@ from orgos_api.config import settings
 from orgos_api.sandbox_identity import (
     SandboxIdentityError,
     create_sandbox_envelope,
-    sandbox_input_hash,
     verify_sandbox_response,
 )
 from orgos_sandbox import identity as sandbox_identity
