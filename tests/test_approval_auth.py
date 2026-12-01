@@ -4,8 +4,8 @@ import hmac
 import json
 import time
 
-from fastapi import HTTPException
 import pytest
+from fastapi import HTTPException
 
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
