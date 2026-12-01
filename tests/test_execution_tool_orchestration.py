@@ -15,15 +15,16 @@ from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentToolCall,
+    AuditEvent,
     Base,
     ToolDefinition,
 )
-from orgos_api.worker_identity import verify_worker_delegation
 from orgos_api.tool_runtime import (
     claim_tool_call,
     execute_tool_call,
     resume_parent_after_tool_call,
 )
+from orgos_api.worker_identity import verify_worker_delegation
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
