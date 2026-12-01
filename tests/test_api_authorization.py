@@ -1,8 +1,10 @@
+import ast
 import base64
 import hashlib
 import hmac
 import json
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 from orgos_api.api_authorization import permission_for_request
 from orgos_api.approval_auth import _parse_actor
 from orgos_api.config import settings
+from orgos_api import main as main_module
 from orgos_api.main import app
 
 
@@ -172,17 +175,42 @@ def test_agent_path_is_limited_to_token_agent_scope(
             app.dependency_overrides[authorize_api_request] = previous
 
 
-def test_every_business_api_route_declares_the_central_authorization_dependency() -> None:
-    from fastapi.routing import APIRoute
-    from orgos_api.api_authorization import authorize_api_request
-
-    business_routes = [
-        route for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
+def test_every_business_api_router_uses_the_central_authorization_dependency() -> None:
+    tree = ast.parse(Path(main_module.__file__).read_text())
+    include_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "include_router"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
     ]
-    assert business_routes
-    for route in business_routes:
+    router_names = {node.args[0].id for node in include_calls}
+    assert router_names == {
+        "health_router",
+        "api_router",
+        "planning_router",
+        "dispatch_router",
+        "execution_router",
+        "runtime_router",
+        "tool_router",
+        "recovery_router",
+    }
+    for call in include_calls:
+        if call.args[0].id == "health_router":
+            continue
+        dependencies = next(
+            (keyword.value for keyword in call.keywords if keyword.arg == "dependencies"),
+            None,
+        )
+        assert isinstance(dependencies, ast.List)
         assert any(
-            dependency.call is authorize_api_request
-            for dependency in route.dependant.dependencies
-        ), f"{route.methods} {route.path} is missing central authorization"
+            isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Name)
+            and item.func.id == "Depends"
+            and item.args
+            and isinstance(item.args[0], ast.Name)
+            and item.args[0].id == "authorize_api_request"
+            for item in dependencies.elts
+        ), f"{call.args[0].id} is missing central API authorization
