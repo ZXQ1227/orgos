@@ -12,7 +12,7 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_identity
+from orgos_api.api_authorization import current_actor_agent_ids, current_actor_identity, require_current_agent_scope
 from orgos_api.dispatch_schemas import (
     CapabilityUpdate,
     CapabilityVerifyRequest,
@@ -31,6 +31,7 @@ from orgos_api.models import (
 async def create_capability(
     session: AsyncSession, organization_id: UUID, agent_id: UUID, data: dict
 ) -> AgentCapability:
+    require_current_agent_scope(str(data.agent_id))
     agent = await session.scalar(
         select(AgentInstance).where(
             AgentInstance.id == agent_id, AgentInstance.organization_id == organization_id
@@ -46,7 +47,7 @@ async def create_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
+            actor_type=current_actor_identity()[0],
             actor_id=current_actor_identity()[1],
             action="agent.capability_registered",
             aggregate_type="agent_instance",
@@ -183,6 +184,17 @@ async def _candidate_pool(
         )
         .order_by(AgentInstance.display_name)
     )
+    allowed_agents = current_actor_agent_ids()
+    if allowed_agents is not None:
+        scoped_ids = []
+        for value in allowed_agents:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(AgentInstance.id.in_(scoped_ids))
     rows = (await session.execute(query)).all()
     agent_ids = [agent.id for agent, _ in rows]
     if not agent_ids:
