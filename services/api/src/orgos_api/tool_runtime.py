@@ -443,15 +443,39 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
-    except httpx.TimeoutException:
+    except (
+        httpx.TimeoutException,
+        httpx.ReadError,
+        httpx.WriteError,
+        httpx.RemoteProtocolError,
+    ) as exc:
         call.status = "unknown_outcome"
         call.completed_at = datetime.now(UTC)
-        call.error_code = "tool_execution_timeout"
-        call.error_message = (
-            "Tool execution timed out. The external side-effect outcome cannot be confirmed; "
-            "automatic replay is disabled."
+        call.error_code = (
+            "tool_execution_timeout"
+            if isinstance(exc, httpx.TimeoutException)
+            else "tool_transport_outcome_unknown"
         )
-        await ensure_tool_recovery_case(session, call, "tool_execution_timeout")
+        call.error_message = (
+            "The downstream request may have been accepted, but no reliable response was "
+            "received. Automatic replay is disabled pending operator reconciliation."
+        )
+        await ensure_tool_recovery_case(session, call, call.error_code)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code >= 500:
+            call.status = "unknown_outcome"
+            call.completed_at = datetime.now(UTC)
+            call.error_code = "tool_downstream_server_error"
+            call.error_message = (
+                "The downstream service returned a server error. The external side-effect "
+                "outcome cannot be confirmed; automatic replay is disabled."
+            )
+            await ensure_tool_recovery_case(session, call, call.error_code)
+        else:
+            call.status = "failed"
+            call.completed_at = datetime.now(UTC)
+            call.error_code = "tool_execution_failed"
+            call.error_message = str(exc)[:2000]
     except (
         ValueError,
         ArithmeticError,
