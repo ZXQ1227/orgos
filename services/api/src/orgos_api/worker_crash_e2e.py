@@ -207,7 +207,10 @@ async def assert_recovered(call_id: str) -> None:
 
 async def main() -> None:
     if len(sys.argv) < 2:
-        raise SystemExit("usage: worker_crash_e2e.py --seed | --wait-issued CALL_ID | --assert-recovered CALL_ID")
+        raise SystemExit(
+            "usage: worker_crash_e2e.py --seed | --wait-issued CALL_ID | "
+            "--assert-recovered CALL_ID"
+        )
     command = sys.argv[1]
     if command == "--seed":
         await seed()
