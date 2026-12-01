@@ -136,6 +136,6 @@ async def revoke_identity(
             and existing.organization_id == organization_id
         )
         if not same_target:
-            raise HTTPException(409, "Revocation request key was already used for another target.")
+            raise HTTPException(409, "Revocation request key was already used for another target.") from None
         return existing
     return record
