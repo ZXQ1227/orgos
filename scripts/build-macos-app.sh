@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ARCH="${ARCH:-arm64}"
+VERSION="${VERSION:-0.1.0}"
+APP="$ROOT/dist/OrgOS.app"
+RESOURCES="$APP/Contents/Resources"
+RUNTIME="$RESOURCES/OrgOSRuntime"
+
+cd "$ROOT/desktop/macos"
+swift build -c release --arch "$ARCH"
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$RUNTIME"
+cp ".build/${ARCH}-apple-macosx/release/OrgOSLauncher" "$APP/Contents/MacOS/OrgOSLauncher"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>OrgOSLauncher</string>
+<key>CFBundleIdentifier</key><string>com.orgos.desktop</string>
+<key>CFBundleName</key><string>OrgOS</string>
+<key>CFBundleDisplayName</key><string>OrgOS</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$VERSION</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
+PLIST
+
+cd "$ROOT"
+cp docker-compose.yml .env.example pyproject.toml README.md alembic.ini "$RUNTIME/"
+cp -R services packages apps "$RUNTIME/"
+rm -rf "$RUNTIME/apps/web/node_modules" "$RUNTIME/apps/web/.next"
+find "$RUNTIME" -name .DS_Store -delete
+
+codesign --force --deep --sign - "$APP"
+mkdir -p "$ROOT/dist"
+hdiutil create -volname OrgOS -srcfolder "$APP" -ov -format UDZO "$ROOT/dist/OrgOS-macos-$ARCH.dmg"
+echo "Created $ROOT/dist/OrgOS-macos-$ARCH.dmg"
