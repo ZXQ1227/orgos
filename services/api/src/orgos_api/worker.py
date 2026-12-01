@@ -27,7 +27,7 @@ async def run_worker() -> None:
                 completed_tool_call = await execute_tool_call_with_heartbeat(
                     factory, tool_call.id, worker_id, tool_call.lease_generation
                 )
-                if completed_tool_call.status in {"completed", "failed", "cancelled"}:
+                if completed_tool_call.status in {"completed", "failed", "cancelled", "unknown_outcome"}:
                     async with factory() as session:
                         await resume_parent_after_tool_call(session, completed_tool_call.id)
                 continue
