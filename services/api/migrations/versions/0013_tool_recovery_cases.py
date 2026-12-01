@@ -3,9 +3,11 @@
 Revision ID: 0013_tool_recovery_cases
 Revises: 0012_tool_grant_revision
 """
+from datetime import UTC, datetime
+from uuid import uuid4
+
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision = "0013_tool_recovery_cases"
 down_revision = "0012_tool_grant_revision"
@@ -66,6 +68,57 @@ def upgrade() -> None:
         "tool_recovery_events",
         ["organization_id"],
     )
+    connection = op.get_bind()
+    legacy_calls = connection.execute(
+        sa.text(
+            "SELECT id, organization_id, run_id, tool_code, tool_version, side_effect_mode, "
+            "input_hash, error_code, lease_generation FROM agent_tool_calls "
+            "WHERE status = 'unknown_outcome'"
+        )
+    ).mappings()
+    for call in legacy_calls:
+        case_id = uuid4()
+        now = datetime.now(UTC)
+        reason = call["error_code"] or "legacy_unknown_outcome"
+        connection.execute(
+            sa.text(
+                "INSERT INTO tool_recovery_cases "
+                "(id, organization_id, tool_call_id, status, opened_reason, opened_at, version, created_at, updated_at) "
+                "VALUES (:id, :organization_id, :tool_call_id, 'open', :reason, :now, 1, :now, :now)"
+            ),
+            {
+                "id": case_id,
+                "organization_id": call["organization_id"],
+                "tool_call_id": call["id"],
+                "reason": reason,
+                "now": now,
+            },
+        )
+        payload = {
+            "tool_call_id": str(call["id"]),
+            "tool_code": call["tool_code"],
+            "tool_version": call["tool_version"],
+            "side_effect_mode": call["side_effect_mode"],
+            "input_hash": call["input_hash"],
+            "error_code": call["error_code"],
+            "lease_generation": call["lease_generation"],
+            "reason": "legacy_unknown_outcome_backfill",
+        }
+        connection.execute(
+            sa.text(
+                "INSERT INTO tool_recovery_events "
+                "(id, organization_id, case_id, event_type, actor_id, payload, occurred_at) "
+                "VALUES (:id, :organization_id, :case_id, 'case_opened', "
+                "'system:migration-0013', :payload, :now)"
+            ),
+            {
+                "id": uuid4(),
+                "organization_id": call["organization_id"],
+                "case_id": case_id,
+                "payload": payload,
+                "now": now,
+            },
+        )
 
 
 def downgrade() -> None:
