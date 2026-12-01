@@ -121,8 +121,9 @@ async def seed() -> str:
             approved_by="ci:independent-reviewer", approved_at=datetime.now(UTC),
             approval_expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
-        call.approval_scope_hash = _approval_scope_hash(call, grant)
         session.add_all([run, grant, call])
+        await session.flush()
+        call.approval_scope_hash = _approval_scope_hash(call, grant)
         await session.commit()
     print(json.dumps({"call_id": str(call_id), "run_id": str(run_id)}), flush=True)
     return str(call_id)
