@@ -328,7 +328,7 @@ async def resolve_recovery_case(
     if data.outcome == "confirmed_succeeded":
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
-        if call.output_schema_snapshot is None:
+        if not isinstance(call.output_schema_snapshot, dict) or not call.output_schema_snapshot:
             raise HTTPException(409, "This ToolCall has no immutable output-schema snapshot; success cannot be accepted.")
         try:
             Draft202012Validator.check_schema(call.output_schema_snapshot)
