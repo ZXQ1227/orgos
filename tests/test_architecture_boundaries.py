@@ -37,8 +37,12 @@ def test_destructive_integration_fixtures_require_validated_test_database() -> N
                         ),
                         None,
                     )
-                    assert fixture is not None, f"{source} has destructive DB operation without clean_database"
-                    assert any(arg.arg == "test_database_url" for arg in fixture.args.args), (
+                    assert fixture is not None, (
+                        f"{source} has destructive DB operation without clean_database"
+                    )
+                    assert any(
+                        arg.arg == "test_database_url" for arg in fixture.args.args
+                    ), (
                         f"{source} destructive DB fixture must depend on validated test_database_url"
                     )
 
