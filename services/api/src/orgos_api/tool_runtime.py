@@ -21,7 +21,13 @@ from orgos_api.models import (
     AgentToolCall,
     AgentToolGrant,
     AuditEvent,
+    SandboxInvocation,
     ToolDefinition,
+)
+from orgos_api.identity_revocation import identifier_digest, lock_identity_subject
+from orgos_api.sandbox_identity import (
+    create_sandbox_envelope,
+    verify_sandbox_response,
 )
 from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.worker_identity import (
@@ -583,13 +589,73 @@ async def _execute_tool_call(
             code = call.input_json.get("code")
             if not isinstance(code, str) or not code.strip():
                 raise ValueError("code must be a non-empty string.")
+            subject_lock = await lock_identity_subject(
+                session, actor.get("iss", "orgos"), actor["sub"], exclusive=False
+            )
+            envelope, envelope_payload = create_sandbox_envelope(
+                actor, call, code, subject_lock.generation
+            )
+            invocation = SandboxInvocation(
+                invocation_id=envelope_payload["invocation_id"],
+                nonce_hash=identifier_digest(envelope_payload["nonce"]),
+                organization_id=call.organization_id,
+                agent_id=call.agent_id,
+                run_id=call.run_id,
+                tool_call_id=call.id,
+                tool_code=call.tool_code,
+                tool_version=call.tool_version,
+                input_hash=envelope_payload["input_hash"],
+                revocation_generation=subject_lock.generation,
+                status="issued",
+                expires_at=datetime.fromtimestamp(envelope_payload["exp"], UTC),
+            )
+            session.add(invocation)
+            await session.commit()
+
+            # Reacquire the parent and identity lock after the durable issuance record.
+            # If revocation committed in the gap, the generation check rejects execution.
+            parent = await session.scalar(
+                select(AgentRun).where(
+                    AgentRun.id == call.run_id,
+                    AgentRun.organization_id == call.organization_id,
+                ).with_for_update()
+            )
+            if parent is None:
+                raise WorkerDelegationError("Parent execution run is missing.")
+            actor = await assert_worker_identity_active(parent, session)
+            current_lock = await lock_identity_subject(
+                session, actor.get("iss", "orgos"), actor["sub"], exclusive=False
+            )
+            if current_lock.generation != envelope_payload["revocation_generation"]:
+                raise WorkerDelegationRevoked(
+                    "Identity was revoked after Sandbox invocation issuance."
+                )
+            if (
+                parent.status not in {"running", "awaiting_tool_result"}
+                or parent.cancel_requested_at is not None
+                or parent.delegation_revoked_at is not None
+            ):
+                raise WorkerDelegationRevoked(
+                    "Parent execution was cancelled before Sandbox process start."
+                )
+
             transport = httpx.AsyncHTTPTransport(uds=settings.sandbox_socket_path)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://sandbox", timeout=tool.timeout_seconds
             ) as client:
-                response = await client.post("/execute", json={"code": code})
+                response = await client.post(
+                    "/execute", json={"code": code, "envelope": envelope}
+                )
                 response.raise_for_status()
-                result = response.json()
+                result = verify_sandbox_response(response.json(), envelope_payload)
+            invocation.status = "completed"
+            invocation.completed_at = datetime.now(UTC)
+            invocation.output_hash = hashlib.sha256(
+                json.dumps(
+                    result, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode()
+            ).hexdigest()
         else:
             raise ValueError("No executor is registered for this tool.")
         if not isinstance(result, dict):
