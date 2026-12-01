@@ -393,6 +393,17 @@ async def execute_tool_call(
     call = await session.scalar(select(AgentToolCall).where(AgentToolCall.id == call_id))
     if call is None:
         raise RuntimeError("Tool call is not claimed.")
+    if (
+        call.status != "running"
+        or call.lease_owner != worker_id
+        or call.lease_expires_at is None
+        or call.lease_expires_at <= datetime.now(UTC)
+        or (
+            lease_generation is not None
+            and call.lease_generation != lease_generation
+        )
+    ):
+        raise RuntimeError("Worker does not own the active tool-call lease.")
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
