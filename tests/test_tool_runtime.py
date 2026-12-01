@@ -432,7 +432,7 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
     )
     result = SimpleNamespace(all=lambda: [pure, side_effecting])
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=result),
+        scalars=AsyncMock(side_effect=[result, SimpleNamespace(all=lambda: [])]),
         scalar=AsyncMock(side_effect=[None, None, None, None]),
         add=Mock(),
         flush=AsyncMock(),
