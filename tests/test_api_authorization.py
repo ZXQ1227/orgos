@@ -40,6 +40,10 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "POST", "/api/v1/organizations/abc/execution-runs/run/approval"
     ) == "execution.approve"
     assert permission_for_request(
+        "POST",
+        "/api/v1/organizations/abc/tasks/task/execution-runs/run/delegation/revoke",
+    ) == "execution.manage"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/tool-recovery/cases/id/resolve"
     ) == "tool.recovery.manage"
     assert permission_for_request(
