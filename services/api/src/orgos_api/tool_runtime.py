@@ -27,8 +27,8 @@ from orgos_api.tool_recovery import ensure_tool_recovery_case
 from orgos_api.worker_identity import (
     WorkerDelegationError,
     bind_worker_identity,
-    verify_worker_delegation,
     ensure_worker_delegation_active,
+    verify_worker_delegation,
 )
 
 MAX_TOOL_INPUT_BYTES = 32_000
@@ -406,7 +406,9 @@ async def execute_tool_call(
             or call.lease_owner != worker_id
             or (lease_generation is not None and call.lease_generation != lease_generation)
         ):
-            raise RuntimeError("Worker does not own the active tool-call lease.")
+            raise RuntimeError(
+                "Worker does not own the active tool-call lease."
+            )
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "worker_delegation_invalid"
