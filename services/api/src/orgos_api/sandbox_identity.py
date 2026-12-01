@@ -4,6 +4,7 @@ import json
 import time
 from typing import Any
 from uuid import uuid4
+from builtins import min, max
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -72,7 +73,7 @@ def create_sandbox_envelope(
         "invocation_id": invocation_id,
         "nonce": str(uuid4()),
         "iat": now,
-        "exp": now + settings.sandbox_invocation_ttl_seconds,
+        "exp": now + min(max(settings.sandbox_invocation_ttl_seconds, 1), 60),
         "parent_delegation_id": parent_delegation_id,
         "revocation_generation": revocation_generation,
         "audit_correlation_id": invocation_id,
