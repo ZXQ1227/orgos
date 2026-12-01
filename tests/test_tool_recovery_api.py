@@ -120,8 +120,9 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             action_hash="a" * 64,
             idempotency_key=f"run-{uuid4()}",
         )
+        tool_code = f"external_action_{uuid4().hex[:8]}"
         tool = ToolDefinition(
-            code="external_action",
+            code=tool_code,
             name="External Action",
             description="Test external side effect",
             version="1.0.0",
