@@ -38,6 +38,7 @@ def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
         "requires_approval": call.requires_approval,
         "side_effect_mode": call.side_effect_mode,
         "grant_id": str(grant.id),
+        "grant_revision": grant.revision,
         "grant_enabled": grant.enabled,
     })
 
