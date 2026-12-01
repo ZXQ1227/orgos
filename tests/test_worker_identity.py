@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -17,16 +16,6 @@ def delegation_secret(monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(settings, "api_access_token_secret", secret)
     monkeypatch.setattr(settings, "approval_token_secret", None)
     return secret
-
-
-def _run(payload: dict, signature: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        id=uuid4(),
-        organization_id=uuid4(),
-        agent_id=uuid4(),
-        delegation_payload=payload,
-        delegation_signature=signature,
-    )
 
 
 def test_delegation_is_bound_to_one_run_org_and_agent(
