@@ -591,16 +591,17 @@ async def test_recovery_case_and_initial_event_roll_back_atomically(client: Test
                 AgentToolCall.status == "unknown_outcome",
             )
         )
+        tool_call_id = call.id
         await ensure_tool_recovery_case(session, call, "simulated_precommit_crash")
         await session.rollback()
 
     async with factory() as session:
         missing_case = await session.scalar(
-            select(ToolRecoveryCase).where(ToolRecoveryCase.tool_call_id == call.id)
+            select(ToolRecoveryCase).where(ToolRecoveryCase.tool_call_id == tool_call_id)
         )
         assert missing_case is None
         call = await session.scalar(
-            select(AgentToolCall).where(AgentToolCall.organization_id == UUID(org_id))
+            select(AgentToolCall).where(AgentToolCall.id == tool_call_id)
         )
         await ensure_tool_recovery_case(session, call, "post_crash_recovery")
         await session.commit()
@@ -683,6 +684,7 @@ async def test_reopened_case_requires_evidence_from_the_new_episode(
             call.status = "unknown_outcome"
             call.error_code = "second_attempt_timeout"
             await ensure_tool_recovery_case(session, call, "second_attempt_timeout")
+            await ensure_tool_recovery_case(session, call, "duplicate_worker_recovery")
             await session.commit()
 
     await reopen_case()
