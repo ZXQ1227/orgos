@@ -220,6 +220,15 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
     client: TestClient,
 ) -> None:
     org_id, _, case_id = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        initial_case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_id))
+        )
+        initial_call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == initial_case.tool_call_id)
+        )
+        original_idempotency_key = initial_call.idempotency_key
     case = add_evidence(client, org_id, case_id)
     response = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
@@ -261,7 +270,7 @@ async def test_confirmed_not_executed_requeues_and_invalidates_old_approval(
     assert approved_by is None
     assert approval_hash is None
     assert parent_status == "awaiting_tool_approval"
-    assert replay_key.startswith("call-")
+    assert replay_key == original_idempotency_key
     duplicate = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
@@ -292,6 +301,38 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
     assert response.status_code == 200, response.text
     assert response.json()["resolution_action"] == "accept_verified_success"
     assert response.json()["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_unsigned_or_tampered_receipt_cannot_authorize_resolution(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    authorize_org(org_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/evidence",
+        json={
+            "evidence_type": "downstream_lookup",
+            "source": "billing-api",
+            "reference": "request-unsigned",
+            "observed_at": datetime.now(UTC).isoformat(),
+            "summary": "Unsigned evidence must remain an assertion.",
+            "details": {"found": False},
+            "signature": "sha256=" + "0" * 64,
+        },
+    )
+    assert response.status_code == 200, response.text
+    event = response.json()["events"][-1]
+    assert event["payload"]["verification"]["verified"] is False
+    resolved = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": response.json()["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "A forged receipt must not authorize replay.",
+        },
+    )
+    assert resolved.status_code == 409
 
 
 @pytest.mark.asyncio
