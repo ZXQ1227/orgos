@@ -183,7 +183,7 @@ The first Sandbox identity slice is implemented on `security/phase-a3-identity-s
 - The Sandbox independently verifies Ed25519 signature, issuer, audience, claim shape, expiry, tool identity, exact effective permission, UUID fields and input hash before starting code.
 - A persistent SQLite replay ledger in a Sandbox-only named volume atomically consumes invocation ID and nonce before code execution. A duplicate, unavailable replay store, missing public key or invalid envelope fails closed.
 - The response carries invocation ID and input hash. The Tool Worker verifies both and validates the result against the immutable Tool Call output-schema snapshot before persisting it.
-- The Unix socket is restricted to mode 0600 in a mode-0700 directory. The trusted Sandbox supervisor retains only CHOWN/KILL/SETUID/SETGID capabilities; user code runs as UID/GID 65533 in a private mode-0700 working directory. The replay database is root-owned and inaccessible to the code process.
+- The Unix socket is restricted to mode 0600 in a mode-0700 directory. The trusted Sandbox supervisor retains only CHOWN/DAC_OVERRIDE/KILL/SETUID/SETGID capabilities; each concurrent invocation receives a distinct random unprivileged UID/GID and a private mode-0700 working directory. The replay database is root-owned and inaccessible to the code process.
 - Python execution remains disabled by default. This is an identity/replay boundary, not a claim that a container is a complete hostile-kernel-code isolation boundary.
 
 ### Required runtime configuration
