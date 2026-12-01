@@ -202,3 +202,35 @@ def test_delegation_rejects_a_revoked_run_before_signature_use(
 
     with pytest.raises(WorkerDelegationRevoked, match="revoked"):
         verify_worker_delegation(run)
+
+
+def test_worker_delegation_preserves_source_token_and_session_ids(
+    delegation_secret: str,
+) -> None:
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:alice",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["org.write"],
+            "jti": "source-token-123",
+            "sid": "source-session-456",
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    run = SimpleNamespace(
+        id=run_id,
+        organization_id=organization_id,
+        agent_id=agent_id,
+        delegation_payload=payload,
+        delegation_signature=signature,
+    )
+
+    actor = verify_worker_delegation(run)
+
+    assert actor["jti"] == "source-token-123"
+    assert actor["sid"] == "source-session-456"
+    assert actor["delegation"]["jti"] == payload["jti"]
