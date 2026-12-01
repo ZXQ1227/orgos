@@ -119,9 +119,16 @@ async def list_recovery_cases(
 ) -> list[dict]:
     await require_organization(session, organization_id)
     require_scoped_permission(actor, str(organization_id), "tool.recovery.manage")
-    query = select(ToolRecoveryCase).where(
-        ToolRecoveryCase.organization_id == organization_id
+    query = (
+        select(ToolRecoveryCase)
+        .join(AgentToolCall, AgentToolCall.id == ToolRecoveryCase.tool_call_id)
+        .where(
+            ToolRecoveryCase.organization_id == organization_id,
+            AgentToolCall.organization_id == organization_id,
+        )
     )
+    if "*" not in actor["agent_ids"]:
+        query = query.where(AgentToolCall.agent_id.in_(actor["agent_ids"]))
     if status != "all":
         query = query.where(ToolRecoveryCase.status == status)
     rows = await session.scalars(query.order_by(ToolRecoveryCase.opened_at.desc()).limit(200))
@@ -162,7 +169,12 @@ async def add_recovery_evidence(
         raise HTTPException(422, "Unsupported evidence type.")
     details = data.details
     _reject_secret_fields(details)
-    encoded = json.dumps(details, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    try:
+        encoded = json.dumps(
+            details, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Evidence details must be finite JSON data.") from exc
     if len(encoded) > 16_000:
         raise HTTPException(413, "Evidence details exceed the 16 KB limit.")
     case.version += 1
@@ -210,6 +222,12 @@ async def resolve_recovery_case(
 ) -> dict:
     await require_organization(session, organization_id)
     case, call = await _authorized_case(session, organization_id, case_id, actor)
+    call = await session.scalar(
+        select(AgentToolCall).where(
+            AgentToolCall.id == call.id,
+            AgentToolCall.organization_id == organization_id,
+        ).with_for_update()
+    )
     case = await session.scalar(
         select(ToolRecoveryCase).where(
             ToolRecoveryCase.id == case_id,
