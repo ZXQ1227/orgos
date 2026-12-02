@@ -16,17 +16,30 @@ Modular monorepo: web console, API/control plane, domain core, orchestration ada
 | Cache/queue | Redis | Ephemeral coordination, never business truth |
 | Object storage | S3-compatible / MinIO | Immutable artifacts and evaluation data |
 
-## ADR-001: Domain-first modular monolith
-Accepted for Phase 0. Keep business entities and invariants independent from infrastructure. Split services only when scaling, security or ownership requires it.
+## Legacy pre-ADR decisions (ADR-001..004)
 
-## ADR-002: Business state vs execution checkpoint
-Accepted. PostgreSQL owns tasks, approvals, assignments, budgets and audit records. Orchestrator checkpoints store resumable graph execution state and are not the canonical business ledger.
+These entries predate the formal ADR series below and use the legacy short numbering. They remain valid as Phase 0 initial decisions:
 
-## ADR-003: Scoped human approval
-Accepted for the domain policy contract. High/critical-risk actions require an approval grant bound to the exact action hash, scope and expiry. Revoked, consumed, expired or mismatched grants are denied. The application layer must load approval evidence from trusted persistence; an agent-provided boolean is never evidence. Consumption must be atomic with execution or protected by an idempotency record.
+- **ADR-001 (legacy): Domain-first modular monolith** — Accepted. Split services only when scaling, security or ownership requires it.
+- **ADR-002 (legacy): Business state vs execution checkpoint** — Accepted. PostgreSQL is the canonical business ledger; orchestrator checkpoints are not.
+- **ADR-003 (legacy): Scoped human approval** — Accepted. Approval grants bind to exact action hash, scope and expiry; consumption is atomic or idempotency-protected.
+- **ADR-004 (legacy): Governed skills** — **Still Proposed**; not frozen. Requires provenance, automated evaluation and promotion approval before acceptance.
 
-## ADR-004: Governed skills
-Proposed. Skill versions are immutable after release. Candidate changes require provenance, automated evaluation and promotion approval.
+## Formal ADR series (Phase 0) — FROZEN 2026-12-02
+
+Canonical records live in `phase-0/adr/`. All seven are **Accepted** with explicit inter-decision constraints recorded in each file's "Relations and constraints" section.
+
+| ADR | Title | Status | Key constraint carried |
+|---|---|---|---|
+| 0001 | Organization-Centric Identity and Tenancy | Accepted | Deny-by-default org-scoped authorization for all identity classes |
+| 0002 | Runtime Contract and Topology | Accepted | One Org + one Runtime per Execution; explicit many-to-many Runtime Binding |
+| 0003 | Managed VM Backend for macOS Local Runtime | Accepted* | *Conditional on Phase 2 prototype gate; no guest Docker socket to host tools |
+| 0004 | Desktop and Server Responsibility Boundary | Accepted | Desktop/WebView untrusted; server owns identity authority |
+| 0005 | Data Ownership and Runtime Portability | Accepted | No implicit cross-runtime sync; explicit manifests and redaction |
+| 0006 | Security and Execution Trust Boundaries | Accepted | Security gates block Team exposure; revocation rechecked at sensitive boundaries |
+| 0007 | Independent Versioning and Compatibility | Accepted | Independent component versions; unsupported contract versions fail closed |
+
+Constraint backbone: **0001 (identity/tenancy)** grounds **0002 (topology)** and **0006 (trust boundaries)**; **0006** constrains **0003 (VM backend)**, **0004 (desktop boundary)** and **0005 (data portability)**; **0007 (versioning)** cross-cuts contract, VM image and asset-format evolution.
 
 ## Open proof gates
-LangGraph crash recovery; OpenHands sandbox security; tenant boundary strategy; agent delegation limits; runaway-cost prevention; atomic approval consumption.
+LangGraph crash recovery; OpenHands sandbox security; agent delegation limits; runaway-cost prevention; atomic approval consumption; ADR-0003 Phase 2 VM prototype (boot time, footprint, durability, upgrade, crash recovery); legacy ADR-004 governed-skills acceptance.
