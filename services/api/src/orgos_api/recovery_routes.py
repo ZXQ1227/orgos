@@ -306,6 +306,18 @@ async def resolve_recovery_case(
         )
     )
     evidence_records = list(evidence_rows.all())
+    evidence_contributors = {
+        event.actor_id
+        for event in evidence_records
+        if event.event_type == "evidence_added"
+        and event.payload.get("episode") == case.episode
+        and event.actor_id
+    }
+    if actor.get("sub") in evidence_contributors:
+        raise HTTPException(
+            403,
+            "Recovery decision must be made by an actor independent from evidence contributors.",
+        )
     has_external_evidence = any(
         event.event_type == "evidence_added"
         and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
