@@ -1,5 +1,7 @@
 # Phase 2.4.1: Tool Calling Integration
 
+> **Mainline status:** This phase is implemented on the merged main branch. The detailed sections below preserve the original design, constraints, implementation slices, and acceptance criteria. For the current maturity and remaining limitations, see [Current System Status](../engineering/current-system-status.md).
+
 ## Goal
 
 Connect model-selected function calls to the existing Phase 2.4 Tool Runtime without moving authorization or execution into the provider adapter.
