@@ -1,5 +1,7 @@
 # Phase 2.4.1: Tool Calling Integration
 
+> **Mainline status:** This phase is implemented on the merged main branch. The detailed sections below preserve the original design, constraints, implementation slices, and acceptance criteria. For the current maturity and remaining limitations, see [Current System Status](../engineering/current-system-status.md).
+
 ## Goal
 
 Connect model-selected function calls to the existing Phase 2.4 Tool Runtime without moving authorization or execution into the provider adapter.
@@ -11,7 +13,7 @@ The model proposes a call. OrgOS decides whether the call is available, validate
 - Do not replace Tool Registry, AgentToolGrant, Tool Policy, Tool Worker, or Sandbox.
 - Do not let the provider call tools directly or access the database.
 - Do not expose arbitrary Python, shell, browser, filesystem, or network access by default.
-- Do not enable parallel tool execution in the first iteration.
+- Keep provider tool execution sequential in the current implementation; parallel execution is not enabled.
 - Do not treat model-generated tool arguments or tool output as trusted instructions.
 - Do not add a second, provider-specific authorization system.
 
@@ -146,7 +148,7 @@ Emit AgentRun events for:
 
 Event payloads should include run ID, turn index, provider call_id, tool code, AgentToolCall ID, status, duration, and hashes. Do not log API keys, raw secrets, or unbounded tool output. Keep raw conversation content access-controlled; event logs should primarily contain metadata and hashes.
 
-## Implementation slices
+## Implementation slices and delivery history
 
 ### Slice A: Provider protocol and parsing
 - Add typed tool-call/turn result structures.
@@ -171,6 +173,8 @@ Event payloads should include run ID, turn index, provider call_id, tool code, A
 - Add integration tests for calculator auto-call, multi-turn follow-up, approval pause/resume, grant revocation, cancellation, worker restart, loop limits, and token aggregation.
 
 ## Acceptance criteria
+
+The implementation slices and acceptance criteria below document the original delivery plan. Their presence is historical design context, not a statement that the work is still unstarted.
 
 1. A configured OpenAI-compatible Agent can answer a task by autonomously selecting the granted calculator tool.
 2. The model receives the calculator result and can make a second reasoning turn before producing the final deliverable.

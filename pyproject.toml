@@ -16,6 +16,8 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "alembic>=1.14,<2",
   "jsonschema>=4.23,<5",
+  "cryptography>=45,<46",
+  "cryptography>=44,<47",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +29,7 @@ include = ["orgos_api*", "orgos_domain*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["services/api/src", "packages/domain/src"]
+pythonpath = ["services/api/src", "packages/domain/src", "services/sandbox/src"]
 addopts = "-ra"
 asyncio_mode = "auto"
 

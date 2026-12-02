@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -36,10 +37,13 @@ def act_as_test_approver(
 
 
 @pytest.fixture(autouse=True)
-def clean_database() -> Iterator[None]:
-    if not settings.database_url:
-        pytest.skip("DATABASE_URL is required for dispatch integration tests")
-    engine: Engine = create_engine(settings.database_url)
+def clean_database(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(
+        settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
+    )
+    engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
@@ -453,7 +457,7 @@ def test_agent_tool_requires_explicit_grant_and_is_idempotent(
     assert run.status_code == 201
     run_id = run.json()["id"]
 
-    engine = create_engine(settings.database_url)
+    engine = create_engine(os.environ["ORGOS_TEST_DATABASE_URL"])
     with engine.begin() as connection:
         connection.execute(
             text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),
@@ -537,7 +541,7 @@ def test_high_risk_tool_call_waits_for_human_approval(
     assert run.status_code == 201
     run_id = run.json()["id"]
 
-    engine = create_engine(settings.database_url)
+    engine = create_engine(os.environ["ORGOS_TEST_DATABASE_URL"])
     with engine.begin() as connection:
         connection.execute(
             text("UPDATE agent_runs SET status = 'running' WHERE id = :run_id"),

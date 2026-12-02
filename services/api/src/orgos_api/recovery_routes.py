@@ -29,6 +29,7 @@ from orgos_api.tool_schemas import (
     ToolRecoveryEvidenceCreate,
     ToolRecoveryResolve,
 )
+from orgos_api.worker_identity import WorkerDelegationError, assert_worker_identity_active
 
 router = APIRouter(
     prefix="/api/v1/organizations/{organization_id}/tool-recovery",
@@ -109,6 +110,7 @@ async def _authorized_case(
     organization_id: UUID,
     case_id: UUID,
     actor: dict,
+    permission: str,
 ) -> tuple[ToolRecoveryCase, AgentToolCall]:
     case = await session.scalar(
         select(ToolRecoveryCase).where(
@@ -127,7 +129,7 @@ async def _authorized_case(
     if call is None:
         raise HTTPException(404, "Tool call not found.")
     require_scoped_permission(
-        actor, str(organization_id), "tool.recovery.manage", str(call.agent_id)
+        actor, str(organization_id), permission, str(call.agent_id)
     )
     return case, call
 
@@ -140,7 +142,7 @@ async def list_recovery_cases(
     actor: dict = Depends(get_approval_actor),
 ) -> list[dict]:
     await require_organization(session, organization_id)
-    require_scoped_permission(actor, str(organization_id), "tool.recovery.manage")
+    require_scoped_permission(actor, str(organization_id), "tool.recovery.read")
     query = (
         select(ToolRecoveryCase)
         .join(AgentToolCall, AgentToolCall.id == ToolRecoveryCase.tool_call_id)
@@ -165,7 +167,7 @@ async def get_recovery_case(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, _ = await _authorized_case(session, organization_id, case_id, actor)
+    case, _ = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.read")
     return await _case_read(session, case)
 
 
@@ -178,7 +180,7 @@ async def add_recovery_evidence(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case, call = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.evidence")
     call = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.id == call.id,
@@ -268,7 +270,7 @@ async def add_recovery_evidence(
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
+        actor_type=actor.get("actor_type", "human"),
         actor_id=actor["sub"],
         action="tool_recovery.evidence_added",
         aggregate_type="agent_run",
@@ -294,7 +296,7 @@ async def resolve_recovery_case(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case, call = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.resolve")
     call = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.id == call.id,
@@ -332,6 +334,18 @@ async def resolve_recovery_case(
         )
     )
     evidence_records = list(evidence_rows.all())
+    evidence_contributors = {
+        event.actor_id
+        for event in evidence_records
+        if event.event_type == "evidence_added"
+        and event.payload.get("episode") == case.episode
+        and event.actor_id
+    }
+    if actor.get("sub") in evidence_contributors:
+        raise HTTPException(
+            403,
+            "Recovery decision must be made by an actor independent from evidence contributors.",
+        )
     has_external_evidence = any(
         event.event_type == "evidence_added"
         and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
@@ -367,8 +381,10 @@ async def resolve_recovery_case(
     )
     if parent is None:
         raise HTTPException(409, "Parent Agent run no longer exists.")
-
     if data.outcome == "confirmed_succeeded":
+        require_scoped_permission(
+            actor, str(organization_id), "tool.recovery.confirm", str(call.agent_id)
+        )
         if not any(
             event.event_type == "evidence_added"
             and event.payload.get("episode") == case.episode
@@ -430,6 +446,9 @@ async def resolve_recovery_case(
         if parent.cancel_requested_at is None:
             parent.status = "awaiting_tool_result"
     elif data.outcome == "confirmed_not_executed":
+        require_scoped_permission(
+            actor, str(organization_id), "tool.recovery.replay", str(call.agent_id)
+        )
         if not any(
             event.event_type == "evidence_added"
             and event.payload.get("episode") == case.episode
@@ -438,8 +457,18 @@ async def resolve_recovery_case(
             for event in evidence_records
         ):
             raise HTTPException(409, "A signed not_executed receipt is required before replay.")
-        if parent.cancel_requested_at is not None:
-            raise HTTPException(409, "Parent Agent run is cancelled; the tool call cannot be requeued.")
+        try:
+            await assert_worker_identity_active(parent, session)
+        except WorkerDelegationError as exc:
+            raise HTTPException(
+                409, "The initiating identity has been revoked or is no longer active."
+            ) from exc
+        if parent.cancel_requested_at is not None or parent.delegation_revoked_at is not None:
+            raise HTTPException(
+                409,
+                "Parent Agent run is cancelled or its delegation was revoked; "
+                "the tool call cannot be requeued.",
+            )
         tool = await session.get(ToolDefinition, call.tool_code)
         grant = await session.scalar(select(AgentToolGrant).where(
             AgentToolGrant.organization_id == organization_id,
@@ -509,7 +538,7 @@ async def resolve_recovery_case(
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
+        actor_type=actor.get("actor_type", "human"),
         actor_id=actor["sub"],
         action="tool_recovery.decision_recorded",
         aggregate_type="agent_run",

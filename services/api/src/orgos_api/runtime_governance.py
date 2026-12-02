@@ -8,6 +8,11 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import (
+    current_actor_agent_ids,
+    current_actor_identity,
+    require_current_agent_scope,
+)
 from orgos_api.execution_service import ACTIVE_RUNS, add_event, enforce_runtime_policy, month_window
 from orgos_api.models import (
     AgentRun,
@@ -60,8 +65,8 @@ async def update_policy(
     await session.flush()
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="runtime_policy.updated",
         aggregate_type="organization",
         aggregate_id=organization_id,
@@ -73,6 +78,8 @@ async def update_policy(
 
 
 async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
+    if current_actor_agent_ids() is not None:
+        raise HTTPException(403, "Organization-wide usage requires access to all Agents.")
     start, end = month_window()
     records = await session.execute(
         select(
@@ -128,12 +135,19 @@ async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
 async def list_organization_runs(
     session: AsyncSession, organization_id: UUID, limit: int = 100
 ) -> list[AgentRun]:
-    rows = await session.scalars(
-        select(AgentRun)
-        .where(AgentRun.organization_id == organization_id)
-        .order_by(AgentRun.created_at.desc())
-        .limit(limit)
-    )
+    query = select(AgentRun).where(AgentRun.organization_id == organization_id)
+    allowed_agents = current_actor_agent_ids()
+    if allowed_agents is not None:
+        scoped_ids = []
+        for value in allowed_agents:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(AgentRun.agent_id.in_(scoped_ids))
+    rows = await session.scalars(query.order_by(AgentRun.created_at.desc()).limit(limit))
     return list(rows.all())
 
 
@@ -147,6 +161,7 @@ async def cancel_run(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status not in ACTIVE_RUNS:
         raise HTTPException(409, "Only active execution runs can be cancelled")
     if run.cancel_requested_at is not None:
@@ -154,20 +169,20 @@ async def cancel_run(
     now = datetime.now(UTC)
     if run.status == RunStatus.RUNNING.value:
         run.cancel_requested_at = now
-        run.cancel_requested_by = "human:local-dev"
+        run.cancel_requested_by = current_actor_identity()[1]
         run.cancel_reason = reason
         add_event(session, run, "run.cancel_requested", {"reason": reason})
     else:
         run.status = RunStatus.CANCELLED.value
         run.completed_at = now
         run.cancel_requested_at = now
-        run.cancel_requested_by = "human:local-dev"
+        run.cancel_requested_by = current_actor_identity()[1]
         run.cancel_reason = reason
         add_event(session, run, "run.cancelled", {"reason": reason})
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="execution_run.cancel_requested",
         aggregate_type="task",
         aggregate_id=run.task_id,
@@ -188,8 +203,14 @@ async def retry_run(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status not in {RunStatus.FAILED.value, RunStatus.CANCELLED.value}:
         raise HTTPException(409, "Only failed or cancelled runs can be manually retried")
+    if run.delegation_revoked_at is not None:
+        raise HTTPException(
+            409,
+            "A revoked execution cannot be retried; create a new run under a current principal.",
+        )
     await enforce_runtime_policy(session, organization_id)
     task = await session.scalar(
         select(Task).where(Task.id == run.task_id, Task.organization_id == organization_id)
@@ -229,8 +250,8 @@ async def retry_run(
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
-        actor_id="human:local-dev",
+        actor_type=current_actor_identity()[0],
+        actor_id=current_actor_identity()[1],
         action="execution_run.manually_retried",
         aggregate_type="task",
         aggregate_id=task.id,
@@ -245,12 +266,13 @@ async def list_run_events(
     session: AsyncSession, organization_id: UUID, run_id: UUID
 ) -> list[AgentRunEvent]:
     run = await session.scalar(
-        select(AgentRun.id).where(
+        select(AgentRun).where(
             AgentRun.id == run_id, AgentRun.organization_id == organization_id
         )
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     rows = await session.scalars(
         select(AgentRunEvent)
         .where(AgentRunEvent.run_id == run_id, AgentRunEvent.organization_id == organization_id)
@@ -263,12 +285,13 @@ async def list_run_deliverables(
     session: AsyncSession, organization_id: UUID, run_id: UUID
 ) -> list[AgentRunDeliverable]:
     run = await session.scalar(
-        select(AgentRun.id).where(
+        select(AgentRun).where(
             AgentRun.id == run_id, AgentRun.organization_id == organization_id
         )
     )
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     rows = await session.scalars(
         select(AgentRunDeliverable)
         .where(

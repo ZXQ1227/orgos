@@ -57,6 +57,9 @@ services:
       dockerfile: services/api/Dockerfile
     environment:
       APP_ENV: local
+      API_ACCESS_TOKEN_SECRET: ${API_ACCESS_TOKEN_SECRET:-}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
+      WORKER_DELEGATION_TTL_SECONDS: ${WORKER_DELEGATION_TTL_SECONDS:-3600}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
       PLANNER_API_BASE_URL: ${PLANNER_API_BASE_URL:-https://api.openai.com/v1}
       PLANNER_API_KEY: ${PLANNER_API_KEY:-}
@@ -97,22 +100,38 @@ services:
     environment:
       APP_ENV: local
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_ACCESS_TOKEN_SECRET: ${API_ACCESS_TOKEN_SECRET:-}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
+      WORKER_DELEGATION_TTL_SECONDS: ${WORKER_DELEGATION_TTL_SECONDS:-3600}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
       SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
       SANDBOX_PYTHON_ENABLED: ${SANDBOX_PYTHON_ENABLED:-false}
+      SANDBOX_INVOCATION_TTL_SECONDS: ${SANDBOX_INVOCATION_TTL_SECONDS:-60}
+      TOOL_LEASE_SECONDS: ${TOOL_LEASE_SECONDS:-180}
+      TOOL_LEASE_HEARTBEAT_SECONDS: ${TOOL_LEASE_HEARTBEAT_SECONDS:-30}
+      SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
     volumes:
       - sandbox_socket:/run/orgos-sandbox
     depends_on:
+      api:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       sandbox:
         condition: service_healthy
     restart: unless-stopped
 
+  sandbox-state-init:
+    image: busybox:1.36
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /var/lib/orgos-sandbox && chmod 700 /var/lib/orgos-sandbox"]
+    volumes:
+      - sandbox_state:/var/lib/orgos-sandbox
+
   sandbox-socket-init:
     image: busybox:1.36
     user: "0:0"
-    command: ["sh", "-c", "mkdir -p /run/orgos-sandbox && chown -R 65532:65532 /run/orgos-sandbox"]
+    command: ["sh", "-c", "mkdir -p /run/orgos-sandbox && chown -R 0:0 /run/orgos-sandbox && chmod 700 /run/orgos-sandbox"]
     volumes:
       - sandbox_socket:/run/orgos-sandbox
 
@@ -123,6 +142,7 @@ services:
     network_mode: none
     read_only: true
     cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
     pids_limit: 32
@@ -130,8 +150,13 @@ services:
     cpus: 0.50
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      SANDBOX_SIGNING_PUBLIC_KEY: ${SANDBOX_SIGNING_PUBLIC_KEY:-}
+      SANDBOX_EXECUTION_TIMEOUT_SECONDS: ${SANDBOX_EXECUTION_TIMEOUT_SECONDS:-5}
+      SANDBOX_REPLAY_DB_PATH: /var/lib/orgos-sandbox/replay.sqlite3
     volumes:
       - sandbox_socket:/run/orgos-sandbox
+      - sandbox_state:/var/lib/orgos-sandbox
     healthcheck:
       test: ["CMD", "python", "-c", "import os; assert os.path.exists('/run/orgos-sandbox/sandbox.sock')"]
       interval: 2s
@@ -139,6 +164,8 @@ services:
       retries: 20
     depends_on:
       sandbox-socket-init:
+        condition: service_completed_successfully
+      sandbox-state-init:
         condition: service_completed_successfully
     restart: unless-stopped
 
@@ -150,6 +177,9 @@ services:
     environment:
       APP_ENV: local
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_ACCESS_TOKEN_SECRET: ${API_ACCESS_TOKEN_SECRET:-}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
+      WORKER_DELEGATION_TTL_SECONDS: ${WORKER_DELEGATION_TTL_SECONDS:-3600}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
       AGENT_RUNTIME_API_BASE_URL: ${AGENT_RUNTIME_API_BASE_URL:-https://api.openai.com/v1}
       AGENT_RUNTIME_API_KEY: ${AGENT_RUNTIME_API_KEY:-}
@@ -166,3 +196,4 @@ volumes:
   redis_data:
   minio_data:
   sandbox_socket:
+  sandbox_state:

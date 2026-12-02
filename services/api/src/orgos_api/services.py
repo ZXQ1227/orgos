@@ -6,6 +6,7 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.models import AgentInstance, AuditEvent, Department, Goal, Organization, Role, Task
 
 
@@ -23,13 +24,16 @@ async def audit(
     aggregate_type: str,
     aggregate_id: UUID,
     payload: dict | None = None,
-    actor_id: str = "api:unauthenticated",
+    actor_id: str | None = None,
 ) -> None:
+    actor = current_actor_context.get()
+    resolved_actor_id = actor_id or (actor["sub"] if actor else "system:unknown")
+    actor_type = actor.get("actor_type", "human") if actor else "system"
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="anonymous",
-            actor_id=actor_id,
+            actor_type=actor_type,
+            actor_id=resolved_actor_id,
             action=action,
             aggregate_type=aggregate_type,
             aggregate_id=aggregate_id,
@@ -124,6 +128,8 @@ async def create_goal(session: AsyncSession, organization_id: UUID, data: dict) 
 async def create_task(session: AsyncSession, organization_id: UUID, data: dict) -> Task:
     await require_organization(session, organization_id)
     await validate_role(session, organization_id, data.get("owner_role_id"))
+    if data.get("owner_agent_id") is not None:
+        require_current_agent_scope(str(data["owner_agent_id"]))
     await validate_agent(session, organization_id, data.get("owner_agent_id"))
     if data.get("goal_id"):
         goal = await session.scalar(
@@ -160,6 +166,8 @@ async def transition_task(
     )
     if item is None:
         raise HTTPException(status_code=404, detail="Task not found")
+    if item.owner_agent_id is not None:
+        require_current_agent_scope(str(item.owner_agent_id))
     try:
         updated = transition(
             TaskRecord(item.id, item.title, TaskStatus(item.status)), TaskStatus(target)

@@ -12,6 +12,11 @@ from orgos_domain.dispatch import (
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import (
+    current_actor_agent_ids,
+    current_actor_identity,
+    require_current_agent_scope,
+)
 from orgos_api.dispatch_schemas import (
     CapabilityUpdate,
     CapabilityVerifyRequest,
@@ -45,8 +50,8 @@ async def create_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
-            actor_id="human:local-dev",
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
             action="agent.capability_registered",
             aggregate_type="agent_instance",
             aggregate_id=agent_id,
@@ -90,8 +95,8 @@ async def update_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
-            actor_id="human:local-dev",
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
             action="agent.capability_updated",
             aggregate_type="agent_instance",
             aggregate_id=capability.agent_id,
@@ -133,8 +138,8 @@ async def verify_capability(
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
-            actor_id="human:local-dev",
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
             action="agent.capability_verified" if data.verified else "agent.capability_unverified",
             aggregate_type="agent_instance",
             aggregate_id=capability.agent_id,
@@ -182,6 +187,17 @@ async def _candidate_pool(
         )
         .order_by(AgentInstance.display_name)
     )
+    allowed_agents = current_actor_agent_ids()
+    if allowed_agents is not None:
+        scoped_ids = []
+        for value in allowed_agents:
+            try:
+                scoped_ids.append(UUID(value))
+            except ValueError:
+                continue
+        if not scoped_ids:
+            return []
+        query = query.where(AgentInstance.id.in_(scoped_ids))
     rows = (await session.execute(query)).all()
     agent_ids = [agent.id for agent, _ in rows]
     if not agent_ids:
@@ -329,6 +345,7 @@ async def confirm_assignment(
     proposal_id: UUID,
     data: DispatchDecisionRequest,
 ) -> AssignmentProposal:
+    require_current_agent_scope(str(data.agent_id))
     proposal = await session.scalar(
         select(AssignmentProposal)
         .where(
@@ -398,13 +415,13 @@ async def confirm_assignment(
     proposal.status = "assigned"
     proposal.selected_agent_id = agent.id
     proposal.decision_reason = data.reason
-    proposal.decided_by = "human:local-dev"
+    proposal.decided_by = current_actor_identity()[1]
     proposal.decided_at = datetime.now(UTC)
     session.add(
         AuditEvent(
             organization_id=organization_id,
-            actor_type="human",
-            actor_id="human:local-dev",
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
             action="task.assignment_confirmed",
             aggregate_type="task",
             aggregate_id=task.id,
