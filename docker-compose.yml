@@ -61,6 +61,7 @@ services:
       APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
       WORKER_DELEGATION_TTL_SECONDS: ${WORKER_DELEGATION_TTL_SECONDS:-3600}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
+      RECOVERY_EVIDENCE_HMAC_KEYS: ${RECOVERY_EVIDENCE_HMAC_KEYS:-}
       PLANNER_API_BASE_URL: ${PLANNER_API_BASE_URL:-https://api.openai.com/v1}
       PLANNER_API_KEY: ${PLANNER_API_KEY:-}
       PLANNER_MODEL: ${PLANNER_MODEL:-}
@@ -87,6 +88,26 @@ services:
         - python
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      ORGOS_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 20

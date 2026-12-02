@@ -14,6 +14,17 @@ OrgOS is an open-source runtime for building and operating AI-native organizatio
 
 </div>
 
+## Install OrgOS on macOS
+
+Download the latest **OrgOS.dmg** from [GitHub Releases](https://github.com/ZXQ1227/orgos/releases), open it, and drag **OrgOS.app** into Applications.
+
+1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/) if it is not already installed.
+2. Open OrgOS.app. The launcher checks Docker and guides you through optional AI provider settings.
+3. Select **Start OrgOS**. The first launch builds the local services and can take several minutes.
+4. The launcher opens the workbench at http://127.0.0.1:3000.
+
+The macOS app bundles the matching OrgOS runtime source, so users do not need Git, Python, Node.js or a terminal. Docker Desktop is currently required to run the local database, API, worker and sandbox containers. The launcher creates a private local `.env` file with generated database and approval secrets, starts the Compose stack, and opens the workbench. Model configuration is optional and can be added later. The initial CI-built app is ad-hoc signed but not notarized with an Apple Developer ID; macOS may require Control-click → Open on first launch. A signed and notarized public release is a separate release-engineering step.
+
 ---
 
 ## Why OrgOS?
@@ -145,13 +156,7 @@ Local endpoints:
 
 - API: http://localhost:8000
 - OpenAPI: http://localhost:8000/docs
-- Web console: start the development server from `apps/web`
-
-```bash
-cd apps/web
-npm install
-npm run dev
-```
+- Web console: http://localhost:3000 (served by Docker Compose; for hot-reload development run the dev server from `apps/web` with `npm install && npm run dev`)
 
 ### Authentication
 

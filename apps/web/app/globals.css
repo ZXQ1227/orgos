@@ -33,3 +33,16 @@
 .recovery-evidence-form textarea{resize:vertical}
 .recovery-decisions p{font-size:13px;color:var(--muted,#777)}
 @media(max-width:760px){.recovery-layout{grid-template-columns:1fr}.recovery-case-list{max-height:180px;overflow:auto}}
+
+
+/* First-run onboarding checklist */
+.quick-start-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.quick-start-step{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-width:0;padding:13px;border:1px solid #e8eee8;border-radius:8px;background:#fcfdfc}
+.quick-start-step-top{display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px}
+.quick-start-number{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#eef2ee;color:#52665a;font-size:10px;font-weight:700}
+.quick-start-number.done{background:#eaf4ed;color:#32734d}
+.quick-start-step>strong{font-size:11px}
+.quick-start-step>small{font-size:9px;line-height:1.5;color:var(--muted);min-height:27px}
+.quick-start-step .text-button{font-size:10px;padding:3px 0}
+@media(max-width:900px){.quick-start-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.quick-start-grid{grid-template-columns:1fr}}

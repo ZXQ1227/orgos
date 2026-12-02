@@ -197,7 +197,7 @@ export default function Home() {
         </div>
         <div className="nav-label">WORKSPACE</div>
         <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "nav-item active" : "nav-item"} onClick={() => setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-bottom"><span className="status-dot" />本地开发环境 <small>Phase 2.3.1</small></div>
+        <div className="sidebar-bottom"><span className="status-dot" />本机运行环境 <small>OrgOS Runtime</small></div>
       </aside>
 
       <section className="main-panel">
@@ -208,6 +208,26 @@ export default function Home() {
 
           {tab === "overview" && <>
             <SectionTitle eyebrow="COMPANY OVERVIEW" title="经营总览" detail="从目标到任务，掌握这家公司的运行状态。" action={<button className="primary-button compact" onClick={() => setTab("goals")}>＋ 新建目标</button>} />
+            <section className="panel-card" style={{ marginBottom: 16 }}>
+              <div className="panel-heading">
+                <div><h2>快速开始</h2><p>完成以下几步，让你的 AI 公司从组织架构走向实际工作。</p></div>
+                <span className="pill neutral">{[snapshot.roles.length > 0, snapshot.agents.length > 0, snapshot.goals.length > 0, snapshot.tasks.length > 0].filter(Boolean).length}/4 已完成</span>
+              </div>
+              <div className="quick-start-grid">
+                {[
+                  { done: snapshot.roles.length > 0, title: "定义组织与岗位", detail: "建立部门和职责边界", target: "organization" as Tab, action: "设置组织" },
+                  { done: snapshot.agents.length > 0, title: "登记 Agent", detail: "将 Agent 绑定到岗位", target: "agents" as Tab, action: "登记 Agent" },
+                  { done: snapshot.goals.length > 0, title: "创建经营目标", detail: "明确希望交付的业务结果", target: "goals" as Tab, action: "创建目标" },
+                  { done: snapshot.tasks.length > 0, title: "创建第一项任务", detail: "设定负责人和验收标准", target: "tasks" as Tab, action: "创建任务" },
+                ].map((step, index) => (
+                  <div className="quick-start-step" key={step.target}>
+                    <div className="quick-start-step-top"><span className={step.done ? "quick-start-number done" : "quick-start-number"}>{step.done ? "✓" : index + 1}</span><span className={step.done ? "pill completed" : "pill neutral"}>{step.done ? "已完成" : "待完成"}</span></div>
+                    <strong>{step.title}</strong><small>{step.detail}</small>
+                    <button className="text-button" onClick={() => setTab(step.target)}>{step.action} →</button>
+                  </div>
+                ))}
+              </div>
+            </section>
             <div className="metric-grid">
               <div className="metric-card"><span>经营目标</span><strong>{snapshot.goals.length}</strong><small>已登记目标</small></div>
               <div className="metric-card"><span>任务总数</span><strong>{snapshot.tasks.length}</strong><small>{activeTasks} 项正在推进</small></div>

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**"]
+    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
   pull_request:
   workflow_dispatch:
 
@@ -65,6 +65,22 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run build
 
+
+  desktop-package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native launcher and DMG
+        env:
+          ARCH: arm64
+          VERSION: 0.1.0
+        run: bash ./scripts/build-macos-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OrgOS-macos-arm64-dmg
+          path: dist/OrgOS-macos-arm64.dmg
+
   compose-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -86,7 +102,7 @@ jobs:
           echo "SANDBOX_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
           echo "SANDBOX_PYTHON_ENABLED=true" >> "$GITHUB_ENV"
       - name: Build and start local stack
-        run: docker compose up -d --build postgres redis minio api worker sandbox-socket-init sandbox tool-worker
+        run: docker compose up -d --build postgres redis minio api web worker sandbox-socket-init sandbox tool-worker
       - name: Wait for API readiness
         run: |
           for attempt in $(seq 1 30); do
@@ -178,6 +194,17 @@ jobs:
           exit 1
       - name: Verify replay is still rejected after Sandbox restart
         run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e --replay-after-restart
+      - name: Verify web workbench readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs web api
+          exit 1
       - name: Stop local stack
         if: always()
         run: docker compose down -v
