@@ -254,7 +254,38 @@ def add_evidence(
         },
     )
     assert response.status_code == 200, response.text
+    app.dependency_overrides[get_approval_actor] = lambda: {
+        "sub": "user:recovery-approver",
+        "org_ids": [org_id],
+        "agent_ids": ["*"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
+    }
     return response.json()
+
+
+@pytest.mark.asyncio
+async def test_evidence_contributor_cannot_resolve_own_recovery_case(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    authorize_org(org_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "The evidence contributor must not approve their own conclusion.",
+        },
+    )
+    assert response.status_code == 403
+    assert "independent" in response.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
