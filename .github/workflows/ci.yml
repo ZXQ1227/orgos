@@ -158,14 +158,23 @@ jobs:
         
       - name: Restart Sandbox process without deleting replay state
         run: |
+          set -euo pipefail
           docker compose restart sandbox
-          for attempt in $(seq 1 30); do
-            if docker compose exec -T sandbox python -c "import os; assert os.path.exists(\"/run/orgos-sandbox/sandbox.sock\")"; then
+          sandbox_id=$(docker compose ps -q sandbox)
+          test -n "$sandbox_id"
+          for attempt in $(seq 1 60); do
+            health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$sandbox_id")
+            if [ "$health" = "healthy" ]; then
+              docker compose exec -T sandbox python -c "import os,stat; path='/run/orgos-sandbox/sandbox.sock'; assert stat.S_ISSOCK(os.stat(path).st_mode)"
               exit 0
+            fi
+            if [ "$health" = "exited" ] || [ "$health" = "dead" ]; then
+              break
             fi
             sleep 1
           done
-          docker compose logs sandbox
+          docker compose ps
+          docker compose logs --tail=200 sandbox
           exit 1
       - name: Verify replay is still rejected after Sandbox restart
         run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e --replay-after-restart
