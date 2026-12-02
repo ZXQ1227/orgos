@@ -208,8 +208,12 @@ async def seed_unknown_call() -> tuple[str, str, str]:
 
 
 def authorize_org(org_id: str) -> None:
+    authorize_org_as(org_id, "user:recovery-operator")
+
+
+def authorize_org_as(org_id: str, sub: str) -> None:
     app.dependency_overrides[get_approval_actor] = lambda: {
-        "sub": "user:recovery-operator",
+        "sub": sub,
         "org_ids": [org_id],
         "agent_ids": ["*"],
         "permissions": [
@@ -397,6 +401,9 @@ async def test_unsigned_or_tampered_receipt_cannot_authorize_resolution(
     assert response.status_code == 200, response.text
     event = response.json()["events"][-1]
     assert event["payload"]["verification"]["verified"] is False
+    # The resolution decision must come from an operator independent of the
+    # evidence contributors; the unsigned receipt itself authorizes nothing.
+    authorize_org_as(org_id, "user:independent-reviewer")
     resolved = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
