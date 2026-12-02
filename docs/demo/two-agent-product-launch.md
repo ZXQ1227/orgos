@@ -4,7 +4,7 @@ This walkthrough demonstrates one complete, human-governed workflow using the ex
 
 **Goal → AI plan → human approval → tasks → capability-based dispatch → Agent runs → deliverables → operator review**
 
-It uses two specialist Agents and two dependent tasks. It is designed to be run against a local OrgOS instance, not a prerecorded animation.
+It uses two specialist Agents in a sequential, operator-mediated handoff. The second task is created after the first deliverable has been reviewed, so the accepted findings can be included in its task description. It is designed to be run against a local OrgOS instance, not a prerecorded animation.
 
 > **Demo boundary:** The scenario uses illustrative company and task data. Model-generated plans and deliverables are not guaranteed to be correct. Human review remains part of the workflow. The current local-development identity model is not suitable for public multi-tenant deployment.
 
@@ -16,7 +16,7 @@ It uses two specialist Agents and two dependent tasks. It is designed to be run 
 | 2. Agent setup | Agent roster | Register two Agents and verify their capabilities |
 | 3. Goal intake | Goals | Define a concrete launch objective |
 | 4. Planning | AI Planning & Approval | Generate, inspect, edit and approve a task plan |
-| 5. Work creation | Plan application | Convert the approved plan into persisted tasks |
+| 5. Work creation | Plan application | Convert the approved plan into a persisted research task |
 | 6. Dispatch | Dispatch workspace | Compare eligible Agents and confirm assignments |
 | 7. Execution | Execution Console | Create and monitor durable Agent runs |
 | 8. Review | Run Inspector | Inspect events, model turns, costs and deliverables; accept or revise the work |
@@ -107,12 +107,11 @@ The planner proposes work; it does not autonomously start Agent execution. Appro
 
 ### Expected task shape
 
-The model may phrase tasks differently. Keep the plan to two dependent tasks with these responsibilities:
+The model may phrase tasks differently. Keep the generated plan focused on the first research task. The second task will be created after the research deliverable is reviewed, so its description can contain the actual findings rather than guessed context.
 
-| Order | Suggested task | Owner role | Required capability | Dependency |
-|---|---|---|---|---|
-| 1 | Analyze developer audience, pains and alternatives | `research_analyst` | `research.synthesis` | None |
-| 2 | Produce product positioning and launch brief | `product_strategist` | `product.positioning` | Task 1 |
+| Suggested task | Owner role | Required capability | Acceptance |
+|---|---|---|---|
+| Analyze developer audience, pains and alternatives | `research_analyst` | `research.synthesis` | Evidence-backed audience, pain points and alternatives |
 
 Keep both tasks low risk. Ensure acceptance criteria are concrete and verifiable.
 
@@ -153,13 +152,15 @@ Review the research output before continuing. If it is incomplete, use the exist
 
 After the research deliverable is reviewed:
 
-1. Copy the accepted findings into the Product Strategist task context/description using the task editing path available in your current workspace, or create a clearly scoped follow-up task with those findings included.
-2. Confirm that the Product task's dependency is satisfied before execution.
-3. Create the Product Agent run from the Execution Console.
-4. Review and approve it if the runtime requests approval.
-5. Inspect the final launch brief and execution evidence.
+1. Open the Company Workspace task center and create a follow-up task titled **Produce product positioning and launch brief**.
+2. Set its owner role to `product_strategist`, risk to `low`, and required acceptance criteria to a concise positioning statement, target audience, differentiated value proposition, evidence and claim limitations.
+3. Paste the reviewed research findings into the task description. This is the explicit handoff payload.
+4. In the Dispatch Workspace, generate a recommendation and assign the task to Nova · Product after checking its verified `product.positioning` capability.
+5. Create the Product Agent run from the Execution Console.
+6. Review and approve it if the runtime requests approval.
+7. Inspect the final launch brief and execution evidence.
 
-This explicit handoff is intentional. The current product supports task dependencies and separate Agent runs, but this demo does not claim automatic cross-Agent memory or artifact injection unless that behavior is implemented and verified in the current runtime.
+This explicit handoff is intentional. The current product supports task creation, capability-based dispatch and separate Agent runs, but this demo does not claim automatic cross-Agent memory or artifact injection.
 
 ## 8. Review the complete execution record
 
