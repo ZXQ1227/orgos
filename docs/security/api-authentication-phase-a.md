@@ -57,9 +57,9 @@ Do not use a long-lived human password or provider API key as an access token. U
 
 ## Background execution boundary
 
-The HTTP entry point persists a signed, run-scoped delegation envelope when an authenticated principal creates an executable Agent Run. The Agent Worker verifies that envelope before claiming and executing the run. The Tool Worker verifies the parent run delegation before claiming and immediately before executing a Tool Call. The envelope is audience-restricted to `orgos-worker`, binds one organization, one Agent and one run, and expires after the configured `WORKER_DELEGATION_TTL_SECONDS` (default 3600 seconds). See [Worker Identity Delegation](worker-identity-delegation.md). Live identity-provider revocation/introspection and complete recovery/sandbox execution-time authorization remain outstanding.
+The HTTP entry point persists a signed, run-scoped delegation envelope when an authenticated principal creates an executable Agent Run. The Agent Worker verifies that envelope before claiming and executing the run. The Tool Worker verifies the parent run delegation before claiming and immediately before executing a Tool Call. The envelope is audience-restricted to `orgos-worker`, binds one organization, one Agent and one run, and expires after the configured `WORKER_DELEGATION_TTL_SECONDS` (default 3600 seconds). See [Worker Identity Delegation](worker-identity-delegation.md).
 
-Therefore the non-local deployment guard remains in place. Do not mark production authentication complete or enable staging/production until Phase A.2 completes execution-time authorization, revocation policy, and recovery/sandbox identity coverage with negative tests.
+Phase A.2 adds durable per-run delegation revocation at Agent/Tool execution and the current recovery replay boundaries. It does not provide global identity-provider subject/session/token revocation, reliably interrupt an already accepted provider request, undo a completed side effect, or establish a hardened hostile-code Sandbox boundary. The non-local deployment guard therefore remains enabled.
 
 ## Verification requirements
 
@@ -70,3 +70,10 @@ Therefore the non-local deployment guard remains in place. Do not mark productio
 - All new `/api/v1` routes inherit the central authorization dependency.
 - Public health probes remain reachable without credentials.
 - Worker/service identities are not inferred from user-controlled headers.
+
+## Current implementation boundary
+
+- General business HTTP authentication and tenant/route authorization are enforced on main.
+- Resource-level authorization coverage is partial; nested-resource and cross-tenant negative tests continue to expand.
+- Global identity-provider revocation and per-invocation Sandbox identity isolation are in progress in [Draft PR #23](https://github.com/ZXQ1227/orgos/pull/23), not merged into main.
+- Do not expose the API or Sandbox to untrusted networks/users. The deployment guard remains restricted to trusted local development/test environments.
