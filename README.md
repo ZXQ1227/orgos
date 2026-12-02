@@ -69,9 +69,9 @@ OrgOS turns a high-level goal into work that can be assigned, executed, inspecte
                     Agent execution
                              |
                 Governed Tool Runtime
-                  /        |        \
+                  /        |        \\
              Tool grant  Approval  Policy
-                  \        |        /
+                  \\        |        /
                      Tool execution
                              |
               Deliverable / Event / Audit
@@ -87,6 +87,8 @@ OrgOS turns a high-level goal into work that can be assigned, executed, inspecte
 4. **Execute through governed capabilities.** Agents discover and call only tools that are enabled and granted to them. Tool calls pass through validation, policy, approval, and worker execution.
 5. **Observe and intervene.** Inspect runs, events, approvals, tool calls, and deliverables from the operator console.
 6. **Recover with evidence.** Preserve execution identity and idempotency context; treat ambiguous external outcomes as unknown until they can be resolved safely.
+
+> **Visual guide:** See the [OrgOS System Architecture & Execution Lifecycle](docs/architecture/orgos-visual-architecture.md) for detailed Mermaid diagrams of the runtime components, trust boundaries, goal-to-deliverable flow, and current capability maturity.
 
 ## Core design principles
 
@@ -221,6 +223,7 @@ Contributions should follow the repository's [Engineering Standards](docs/engine
 
 ## Documentation
 
+- [Visual system architecture & execution lifecycle](docs/architecture/orgos-visual-architecture.md)
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
 - [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
 - [Agent, Role & Skill specification](docs/architecture/agent-role-skill-spec.md)
