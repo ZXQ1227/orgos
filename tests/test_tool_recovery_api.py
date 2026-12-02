@@ -39,7 +39,7 @@ from orgos_api.tool_runtime import (
     resume_parent_after_tool_call,
 )
 from orgos_api.worker_identity import create_worker_delegation
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
 
 
@@ -227,12 +227,25 @@ def authorize_org_as(org_id: str, sub: str) -> None:
 
 
 def add_evidence(
-    client: TestClient, org_id: str, case_id: str, *, result: dict | None = None
+    client: TestClient,
+    org_id: str,
+    case_id: str,
+    *,
+    result: dict | None = None,
+    observed_at: datetime | None = None,
 ) -> dict:
     authorize_org(org_id)
     secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
     settings.recovery_evidence_hmac_keys = json.dumps({f"{org_id}:billing-api": secret})
-    observed_at = datetime.now(UTC)
+    observed_at = observed_at or datetime.now(UTC)
+    with create_engine(settings.database_url).connect() as connection:
+        identity = connection.execute(text(
+            "SELECT calls.id, calls.tool_code, calls.tool_version, calls.idempotency_key, calls.input_hash "
+            "FROM agent_tool_calls AS calls JOIN tool_recovery_cases AS cases "
+            "ON cases.tool_call_id = calls.id WHERE cases.id = :case_id"
+        ), {"case_id": case_id}).mappings().one()
+    receipt_id = "request-991"
+    receipt_outcome = "succeeded" if result is not None else "not_executed"
     details = (
         {"request_id": "request-991", "http_status": 200, "found": True, "result": result}
         if result is not None
@@ -240,6 +253,9 @@ def add_evidence(
     )
     payload = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=UUID(case_id), episode=1,
+        tool_call_id=UUID(str(identity["id"])), tool_code=identity["tool_code"],
+        tool_version=identity["tool_version"], idempotency_key=identity["idempotency_key"],
+        input_hash=identity["input_hash"], receipt_id=receipt_id, outcome=receipt_outcome,
         evidence_type="downstream_lookup", source="billing-api",
         reference="request-991", observed_at=observed_at,
         summary="Provider lookup confirms request was not accepted.", details=details,
@@ -254,6 +270,8 @@ def add_evidence(
             "observed_at": observed_at.isoformat(),
             "summary": "Provider lookup confirms request was not accepted.",
             "details": details,
+            "receipt_id": receipt_id,
+            "outcome": receipt_outcome,
             "signature": signature,
         },
     )
@@ -378,6 +396,35 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
     assert response.status_code == 200, response.text
     assert response.json()["resolution_action"] == "accept_verified_success"
     assert response.json()["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_duplicate_signed_receipt_is_idempotent(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    observed_at = datetime.now(UTC)
+    first = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    event_count = len(first["events"])
+    second = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    assert second["version"] == first["version"]
+    assert len(second["events"]) == event_count
+    assert second["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_not_executed_receipt_cannot_confirm_success(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_succeeded",
+            "reason": "A non-execution receipt must not confirm success.",
+            "verified_result": {"receipt_id": "receipt-42", "status": "issued"},
+        },
+    )
+    assert response.status_code == 409
+    assert "succeeded receipt" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -643,6 +690,9 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
     details = {"receipt_id": "calc-receipt-42", "result": actual_result}
     signed = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=case_id, episode=1,
+        tool_call_id=call_id, tool_code=executed.tool_code,
+        tool_version=executed.tool_version, idempotency_key=executed.idempotency_key,
+        input_hash=executed.input_hash, receipt_id="calc-receipt-42", outcome="succeeded",
         evidence_type="transaction_receipt", source="calculator-receipt",
         reference="calc-receipt-42", observed_at=observed_at,
         summary="The calculator executor returned a completed result.", details=details,
@@ -658,6 +708,8 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
             "observed_at": observed_at.isoformat(),
             "summary": "The calculator executor returned a completed result.",
             "details": details,
+            "receipt_id": "calc-receipt-42",
+            "outcome": "succeeded",
             "signature": signature,
         },
     )

@@ -103,6 +103,8 @@ class ToolRecoveryEvidenceCreate(BaseModel):
     observed_at: datetime | None = None
     summary: str = Field(min_length=3, max_length=2000)
     details: dict[str, Any] = Field(default_factory=dict)
+    receipt_id: str | None = Field(default=None, min_length=1, max_length=200)
+    outcome: str | None = Field(default=None, pattern="^(succeeded|not_executed|unknown)$")
     signature: str | None = Field(default=None, pattern="^sha256=[a-f0-9]{64}$")
 
 

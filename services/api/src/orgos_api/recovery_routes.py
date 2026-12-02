@@ -204,12 +204,49 @@ async def add_recovery_evidence(
     _reject_secret_fields(details)
     try:
         encoded = json.dumps(
-            details, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            details, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "Evidence details must be finite JSON data.") from exc
     if len(encoded) > 16_000:
         raise HTTPException(413, "Evidence details exceed the 16 KB limit.")
+    details_hash = hashlib.sha256(encoded).hexdigest()
+    verification = verify_signed_evidence(
+        organization_id=organization_id,
+        case_id=case.id,
+        episode=case.episode,
+        tool_call_id=call.id,
+        tool_code=call.tool_code,
+        tool_version=call.tool_version,
+        idempotency_key=call.idempotency_key,
+        input_hash=call.input_hash,
+        receipt_id=data.receipt_id,
+        outcome=data.outcome,
+        evidence_type=data.evidence_type,
+        source=data.source,
+        reference=data.reference,
+        observed_at=data.observed_at,
+        summary=data.summary,
+        details=details,
+        signature=data.signature,
+    )
+    if verification["verified"] and data.receipt_id:
+        duplicate = next((
+            event for event in (await session.scalars(
+                select(ToolRecoveryEvent).where(ToolRecoveryEvent.case_id == case.id)
+            )).all()
+            if event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("receipt_id") == data.receipt_id
+        ), None)
+        if duplicate is not None:
+            if (
+                duplicate.payload.get("details_hash") == details_hash
+                and duplicate.payload.get("signature") == data.signature
+                and duplicate.payload.get("outcome") == data.outcome
+            ):
+                return await _case_read(session, case)
+            raise HTTPException(409, "Receipt ID was already used with different evidence.")
     case.version += 1
     await append_tool_recovery_event(
         session,
@@ -220,24 +257,15 @@ async def add_recovery_evidence(
             "evidence_type": data.evidence_type,
             "source": data.source,
             "reference": data.reference,
+            "receipt_id": data.receipt_id,
+            "outcome": data.outcome,
             "observed_at": data.observed_at.isoformat() if data.observed_at else None,
             "summary": data.summary,
             "details": details,
-            "details_hash": hashlib.sha256(encoded).hexdigest(),
+            "details_hash": details_hash,
             "episode": case.episode,
             "signature": data.signature,
-            "verification": verify_signed_evidence(
-                organization_id=organization_id,
-                case_id=case.id,
-                episode=case.episode,
-                evidence_type=data.evidence_type,
-                source=data.source,
-                reference=data.reference,
-                observed_at=data.observed_at,
-                summary=data.summary,
-                details=details,
-                signature=data.signature,
-            ),
+            "verification": verification,
         },
     )
     session.add(AuditEvent(
@@ -323,6 +351,7 @@ async def resolve_recovery_case(
         and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
         and event.payload.get("verification", {}).get("verified") is True
+        and event.payload.get("outcome") in {"succeeded", "not_executed", "unknown"}
         for event in evidence_records
     )
     if not has_external_evidence:
@@ -356,6 +385,14 @@ async def resolve_recovery_case(
         require_scoped_permission(
             actor, str(organization_id), "tool.recovery.confirm", str(call.agent_id)
         )
+        if not any(
+            event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and event.payload.get("outcome") == "succeeded"
+            for event in evidence_records
+        ):
+            raise HTTPException(409, "A signed succeeded receipt is required to confirm success.")
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
         if not isinstance(call.output_schema_snapshot, dict) or not call.output_schema_snapshot:
@@ -371,6 +408,7 @@ async def resolve_recovery_case(
         try:
             encoded = json.dumps(
                 data.verified_result,
+                sort_keys=True,
                 ensure_ascii=False,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -411,6 +449,14 @@ async def resolve_recovery_case(
         require_scoped_permission(
             actor, str(organization_id), "tool.recovery.replay", str(call.agent_id)
         )
+        if not any(
+            event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and event.payload.get("outcome") == "not_executed"
+            for event in evidence_records
+        ):
+            raise HTTPException(409, "A signed not_executed receipt is required before replay.")
         try:
             await assert_worker_identity_active(parent, session)
         except WorkerDelegationError as exc:
