@@ -7,8 +7,11 @@ from contextlib import contextmanager
 from typing import Any
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException
+
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
+from orgos_api.identity_revocation import assert_identity_active
 
 
 class WorkerDelegationError(ValueError):
@@ -52,15 +55,22 @@ def create_worker_delegation(
         or ("*" not in agent_ids and str(agent_id) not in agent_ids)
     ):
         raise WorkerDelegationError("The initiating principal cannot be delegated.")
+    effective_permissions = (
+        {"org.read", "org.write", "tool.invoke"}
+        if "*" in permissions or "org.admin" in permissions
+        else set(permissions).intersection({"org.read", "org.write", "tool.invoke"})
+    )
     payload = {
         "iss": "orgos",
         "aud": "orgos-worker",
         "sub": actor["sub"],
+        "source_jti": actor.get("jti"),
+        "source_sid": actor.get("sid"),
         "actor_type": actor_type,
         "org_id": str(organization_id),
         "agent_id": str(agent_id),
         "run_id": str(run_id),
-        "permissions": sorted(set(permissions)),
+        "permissions": sorted(effective_permissions),
         "iat": now,
         "exp": min(
             now + settings.worker_delegation_ttl_seconds,
@@ -68,6 +78,10 @@ def create_worker_delegation(
         ),
         "jti": str(uuid4()),
     }
+    if not isinstance(payload["source_jti"], str):
+        payload.pop("source_jti")
+    if not isinstance(payload["source_sid"], str):
+        payload.pop("source_sid")
     signature = hmac.new(
         _delegation_secret(), _canonical_payload(payload), hashlib.sha256
     ).hexdigest()
@@ -96,6 +110,8 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
         or not isinstance(payload.get("sub"), str)
         or not payload["sub"].strip()
         or payload.get("actor_type") not in {"human", "service"}
+        or ("source_jti" in payload and not isinstance(payload["source_jti"], str))
+        or ("source_sid" in payload and not isinstance(payload["source_sid"], str))
         or not isinstance(payload.get("permissions"), list)
         or not all(isinstance(item, str) and item for item in payload["permissions"])
         or not isinstance(payload.get("iat"), int)
@@ -106,7 +122,10 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
     ):
         raise WorkerDelegationError("Worker identity delegation is expired or out of scope.")
     return {
+        "iss": payload["iss"],
         "sub": payload["sub"],
+        "jti": payload.get("source_jti"),
+        "sid": payload.get("source_sid"),
         "actor_type": payload["actor_type"],
         "org_ids": [payload["org_id"]],
         "agent_ids": [payload["agent_id"]],
@@ -142,3 +161,18 @@ def ensure_worker_delegation_active(actor: dict[str, Any]) -> None:
     expires_at = delegation.get("expires_at") if isinstance(delegation, dict) else None
     if not isinstance(expires_at, int) or expires_at <= int(time.time()):
         raise WorkerDelegationError("Worker identity delegation has expired.")
+
+
+
+async def assert_worker_identity_active(run: Any, session) -> dict[str, Any]:
+    """Verify delegation and current source-principal revocation before privileged work."""
+    actor = verify_worker_delegation(run)
+    try:
+        await assert_identity_active(actor, session, run.organization_id)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            raise WorkerDelegationRevoked(
+                "The source identity, session, or API credential was revoked."
+            ) from exc
+        raise
+    return actor

@@ -42,6 +42,11 @@ def _delegated_parent(call: SimpleNamespace) -> SimpleNamespace:
         organization_id=call.organization_id,
         agent_id=call.agent_id,
         status="awaiting_tool_result",
+        task_id=uuid4(),
+        attempt_count=1,
+        next_attempt_at=None,
+        lease_owner="worker",
+        lease_expires_at="lease",
         cancel_requested_at=None,
         delegation_payload=payload,
         delegation_signature=signature,
@@ -82,26 +87,21 @@ async def test_resume_parent_appends_provider_tool_result_once() -> None:
         id=call_id,
         run_id=run_id,
         organization_id=organization_id,
+        agent_id=uuid4(),
         status="completed",
         result_json={"value": 42},
         error_code=None,
         error_message=None,
     )
-    parent = SimpleNamespace(
-        id=run_id,
-        status="awaiting_tool_result",
-        cancel_requested_at=None,
-        attempt_count=1,
-        next_attempt_at=None,
-        lease_owner="worker",
-        lease_expires_at="lease",
-    )
+    parent = _delegated_parent(call)
     linked = SimpleNamespace(payload={
         "tool_call_id": str(call_id),
         "provider_call_id": provider_call_id,
     })
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, linked, None]),
+        scalar=AsyncMock(side_effect=[call, parent, SimpleNamespace(generation=0), None, linked, None]),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
     )
@@ -132,21 +132,18 @@ async def test_resume_parent_does_not_duplicate_existing_tool_result() -> None:
         id=call_id,
         run_id=uuid4(),
         organization_id=uuid4(),
+        agent_id=uuid4(),
         status="completed",
     )
-    parent = SimpleNamespace(
-        status="awaiting_tool_result",
-        cancel_requested_at=None,
-        next_attempt_at=None,
-        lease_owner=None,
-        lease_expires_at=None,
-    )
+    parent = _delegated_parent(call)
     linked = SimpleNamespace(payload={
         "tool_call_id": str(call_id),
         "provider_call_id": "call_provider_123",
     })
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, linked, uuid4()]),
+        scalar=AsyncMock(side_effect=[call, parent, SimpleNamespace(generation=0), None, linked, uuid4()]),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
     )
@@ -202,8 +199,10 @@ async def test_execute_tool_call_checks_version_and_runs_calculator() -> None:
         },
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        scalar=AsyncMock(side_effect=[call, parent, object(), SimpleNamespace(generation=0), None]),
         get=AsyncMock(return_value=tool),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
         refresh=AsyncMock(),
@@ -242,8 +241,10 @@ async def test_execute_tool_call_rejects_output_outside_call_schema_snapshot() -
         },
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, object()]),
-        get=AsyncMock(return_value=tool), add=Mock(), commit=AsyncMock(), refresh=AsyncMock(),
+        scalar=AsyncMock(side_effect=[call, parent, object(), SimpleNamespace(generation=0), None]),
+        get=AsyncMock(return_value=tool),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(), add=Mock(), commit=AsyncMock(), refresh=AsyncMock(),
     )
 
     result = await execute_tool_call(session, call.id)
@@ -285,8 +286,10 @@ async def test_execute_tool_call_fails_closed_when_tool_version_changes() -> Non
         input_schema={"type": "object"},
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        scalar=AsyncMock(side_effect=[call, parent, object(), SimpleNamespace(generation=0), None]),
         get=AsyncMock(return_value=tool),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
         refresh=AsyncMock(),
@@ -335,8 +338,10 @@ async def test_execute_tool_call_rejects_expired_approval() -> None:
         },
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[call, parent, object()]),
+        scalar=AsyncMock(side_effect=[call, parent, object(), SimpleNamespace(generation=0), None]),
         get=AsyncMock(return_value=tool),
+        get_bind=Mock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))),
+        execute=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
         refresh=AsyncMock(),
@@ -427,7 +432,7 @@ async def test_recover_interrupted_tool_calls_requeues_only_pure_tools() -> None
     )
     result = SimpleNamespace(all=lambda: [pure, side_effecting])
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=result),
+        scalars=AsyncMock(side_effect=[result, SimpleNamespace(all=lambda: [])]),
         scalar=AsyncMock(side_effect=[None, None, None, None]),
         add=Mock(),
         flush=AsyncMock(),

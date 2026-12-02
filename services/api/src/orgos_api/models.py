@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -524,5 +525,93 @@ class ToolRecoveryEvent(Base):
     previous_event_hash: Mapped[str | None] = mapped_column(String(64))
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IdentityRevocation(Base):
+    """Durable revocation marker. Raw bearer tokens are never persisted."""
+
+    __tablename__ = "identity_revocations"
+    __table_args__ = (
+        CheckConstraint(
+            "revocation_type IN ('subject', 'session', 'token', 'service_principal')",
+            name="ck_identity_revocations_type",
+        ),
+        UniqueConstraint("request_key", name="uq_identity_revocations_request_key"),
+        Index(
+            "ix_identity_revocations_lookup",
+            "revocation_type",
+            "issuer",
+            "subject_id",
+            "identifier_hash",
+        ),
+        Index("ix_identity_revocations_org", "organization_id", "revoked_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    revocation_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(160), default="orgos", nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    identifier_hash: Mapped[str | None] = mapped_column(String(64))
+    organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE")
+    )
+    request_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    revoked_by_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    revoked_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    revoked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IdentitySubjectLock(Base):
+    """Stable lock row used to serialize authorization with subject revocation."""
+
+    __tablename__ = "identity_subject_locks"
+
+    issuer: Mapped[str] = mapped_column(String(160), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class SandboxInvocation(Base):
+    __tablename__ = "sandbox_invocations"
+    __table_args__ = (
+        UniqueConstraint("invocation_id"),
+        UniqueConstraint("nonce_hash"),
+        Index("ix_sandbox_invocations_org_created", "organization_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    invocation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    nonce_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_call_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_tool_calls.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    revocation_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="issued", server_default="issued", nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    output_hash: Mapped[str | None] = mapped_column(String(64))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

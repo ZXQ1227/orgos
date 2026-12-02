@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     agent_runtime_input_price_per_1m_micros: int | None = None
     agent_runtime_output_price_per_1m_micros: int | None = None
     sandbox_socket_path: str = "/run/orgos-sandbox/sandbox.sock"
+    sandbox_signing_private_key: str | None = None
+    sandbox_invocation_ttl_seconds: int = 60
     sandbox_python_enabled: bool = False
     tool_lease_seconds: int = 180
     tool_lease_heartbeat_seconds: int = 30
