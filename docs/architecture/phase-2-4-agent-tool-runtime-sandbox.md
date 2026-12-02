@@ -4,6 +4,8 @@
 
 Introduce a governed tool plane around AgentRun. A tool must be registered, explicitly granted to an Agent, validated against a JSON Schema, authorized against a live parent run, optionally approved by a human, and executed by a dedicated worker. Every call has an idempotency key, input/output hashes, lifecycle events and audit records.
 
+> This document began as the Phase 2.4 architecture baseline. The implementation has since advanced through tool calling, runtime reliability, recovery, and security phases. Use [Current System Status](../engineering/current-system-status.md) for the merged mainline maturity of each capability.
+
 ## Architecture
 
 ```text
@@ -70,17 +72,17 @@ To enable the experimental Python tool on a trusted local machine only:
 4. Grant it explicitly to a specific Agent.
 5. Approve each invocation.
 
-## Current limitations
+## Current mainline behavior and limitations
 
-- Authentication and tenant authorization are not implemented; actor identity is the local development placeholder.
-- OpenAI-compatible provider function-calling loop is not yet connected to this registry. The API and Tool Console currently support controlled invocation and integration testing; autonomous model-selected tool calls are a follow-on step.
-- Only calculator and experimental Python sandbox have executors. No browser, filesystem workspace, shell, network, database mutation or external side-effect tools are registered.
-- Tool-call approval is a separate approval from the parent AgentRun approval.
-- The current sandbox is single-service process isolation, not per-call microVM isolation.
-- No tool-call cancellation endpoint or durable tool-call lease recovery yet.
+- Business HTTP routes under `/api/v1` now require signed bearer-token authentication and enforce organization scope and route permissions. Resource-level authorization remains partial; see [Phase A API authentication](../security/api-authentication-phase-a.md).
+- OpenAI-compatible provider function calling is implemented in the later Phase 2.4.1 slice. Provider-discovered tools are projected from enabled registry entries and Agent grants, then dispatched through the existing Tool Runtime. The initial orchestration is sequential and bounded; see [Tool Calling Integration](phase-2-4-1-tool-calling-integration.md).
+- Tool execution and recovery have advanced beyond the initial registry slice. Worker leases/fencing, unknown-outcome handling, evidence-based operator recovery, immutable output-contract snapshots, and replay safeguards are documented in [Phase 2.4.2](phase-2-4-2-runtime-reliability-security.md), [Phase 2.4.3](phase-2-4-3-tool-recovery-operator-intervention.md), and [Phase 2.4.3.1](phase-2-4-3-1-recovery-verification-replay-safety.md).
+- The current mainline executor set remains limited to the calculator and experimental Python sandbox. Do not infer browser, shell, filesystem, network, or arbitrary external-side-effect integrations from the generic Tool interface.
+- Tool-call approval remains separate from the parent AgentRun approval.
+- The sandbox is constrained container execution, not per-invocation microVM isolation or a hardened hostile-code boundary. Keep Python disabled by default and do not use it for untrusted multi-tenant code.
+- Per-run worker delegation revocation is enforced on the current Agent/Tool execution and recovery replay paths. Global subject/session/token revocation and per-invocation Sandbox identity isolation are being developed in [Draft PR #23](https://github.com/ZXQ1227/orgos/pull/23) and are not part of mainline until merged and verified.
+- The non-local deployment guard remains enabled. Do not expose the API or sandbox to untrusted networks or users.
 
 ## Migration and verification
 
-Migration: `0006_agent_tool_runtime`.
-
-CI validates migration upgrade/schema parity, Python tests, web production build, Compose config, and starts the sandbox plus API and workers. A successful CI run is required before merge.
+The initial Tool Runtime migration was `0006_agent_tool_runtime`; subsequent migrations extend execution, approval, reliability, recovery, and security state. CI validates migration upgrade/schema parity, Python tests, web production build, Compose configuration, and the local service smoke test. A successful CI run is required before merge.
