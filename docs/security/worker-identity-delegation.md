@@ -17,7 +17,7 @@ When an authenticated principal creates an executable run, the API persists a si
 - run ID, issue time, expiry, and unique delegation ID (`jti`)
 - HMAC-SHA256 signature using `API_ACCESS_TOKEN_SECRET`, with `APPROVAL_TOKEN_SECRET` retained as a compatibility fallback
 
-The payload is immutable for the lifetime of the run. The signature is checked against the run's actual ID, organization ID, and Agent ID before the execution worker claims a run, before execution begins, before the Tool Worker claims a Tool Call, and again immediately before Tool execution. A separate persisted revocation state can invalidate the delegation without modifying its signed payload.
+The payload is immutable for the lifetime of the run. The signature is checked against the run's actual ID, organization ID, and Agent ID before the execution worker claims a run, before execution begins, before the Tool Worker claims a Tool Call, and again immediately before Tool execution. A separate persisted revocation state can invalidate the signed payload without modifying its signature.
 
 The default delegation lifetime is 3600 seconds and is configurable through `WORKER_DELEGATION_TTL_SECONDS`. Delegations are not refreshed or silently extended. Expired, missing, malformed, tampered, or out-of-scope delegations fail closed.
 
@@ -39,7 +39,7 @@ For queued, retry-waiting, and approval-waiting runs, revocation transitions the
 
 Tool claim and execution re-check the parent delegation. Parent resumption and confirmed-not-executed recovery replay are blocked after revocation. A completed Tool's external side effect cannot be undone by revocation.
 
-This is per-run delegation revocation, not global user/session revocation. The current self-contained API bearer-token verifier still has no live identity-provider introspection or subject-wide revocation list.
+This is per-run delegation revocation, not global user/session revocation.
 
 ## Legacy records
 
@@ -47,11 +47,17 @@ The new delegation columns are nullable to permit a safe schema migration. Exist
 
 ## Security boundary and remaining work
 
-This is a signed, database-persisted, run-scoped delegation for the current trusted API/worker deployment. It is not a general-purpose OAuth token exchange, does not provide live identity-provider revocation/introspection, and does not make the current Sandbox a hostile multi-tenant isolation boundary.
+This is a signed, database-persisted, run-scoped delegation for the current trusted API/worker deployment. It is not a general-purpose OAuth token exchange and does not, by itself, establish production readiness.
 
-Phase A.2 now enforces per-run revocation at Agent and Tool execution boundaries and blocks the current recovery replay path after revocation. Global subject/session revocation, provider-request interruption, and Sandbox identity isolation remain open. Production deployment remains blocked by the existing non-local deployment guard.
+On merged mainline:
+- Signed run-scoped delegation is verified at Agent and Tool execution boundaries.
+- Per-run revocation is persisted, attributed, audited, and blocks queued execution and the current recovery replay path.
+- An already accepted external provider request cannot be reliably interrupted; its result is discarded when it returns.
+- A completed external side effect cannot be undone by revocation.
 
+Still open on mainline:
+- Global subject/session/token revocation and live identity-provider revocation checks.
+- Full resource-level authorization coverage and deterministic negative testing across every cross-tenant resource path.
+- Per-invocation Sandbox identity isolation and complete recovery authorization closure.
 
-## Phase A.2 boundary
-
-Phase A.2 enforces per-run revocation and execution-time checks for the Agent Worker, Tool Worker, and the current recovery replay path. It does not stop an already accepted external provider request, undo a completed side effect, or implement global identity-provider revocation. Sandbox isolation remains experimental and production deployment remains blocked.
+These items are being advanced in [Draft PR #23](https://github.com/ZXQ1227/orgos/pull/23), which is not merged into main. The Python sandbox remains experimental and is not a hardened hostile multi-tenant isolation boundary. Production deployment remains blocked by the non-local deployment guard.

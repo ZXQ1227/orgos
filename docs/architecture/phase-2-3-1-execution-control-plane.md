@@ -4,6 +4,8 @@
 
 This phase adds an operator-facing execution control plane and server-enforced runtime policy around Phase 2.3 AgentRun.
 
+> This document records the Phase 2.3.1 design and delivery slice. The implementation has since advanced. For the merged repository baseline, use [Current System Status](../engineering/current-system-status.md); later Tool Runtime and security phases supersede the original limitations below.
+
 ## Console
 
 Route: `/execution`
@@ -51,11 +53,11 @@ The page polls the API every 10 seconds. It is an operator console, not an autho
 
 Existing task-scoped run creation and approval endpoints remain available.
 
-## Important limitations
+## Current limitations
 
-- Authentication and tenant authorization are still not implemented. Keep the stack bound to localhost; do not expose it to untrusted networks.
-- Cancellation is cooperative after the provider returns; no provider request interruption or worker lease heartbeat yet.
+- Authentication and tenant authorization are now enforced centrally for business HTTP routes under `/api/v1`; resource-level authorization remains partial. See [Phase A API authentication](../security/api-authentication-phase-a.md) and [Current System Status](../engineering/current-system-status.md).
+- Cancellation of a running provider turn is cooperative: an already accepted provider request is not interrupted mid-flight; its result is discarded after the request returns.
 - Provider prices are manually configured snapshots, not fetched dynamically. Confirm the provider's current published pricing before setting them.
 - No billing reconciliation, credits, currency conversion, per-Agent quotas, budget alerts or scheduled budget reset job. Monthly periods are calculated from UTC calendar months.
 - No streaming token events or live logs; event visibility is persisted after discrete state transitions.
-- Tool execution and sandboxing remain disabled.
+- Tool execution and sandboxing are delivered by later Phase 2.4 slices; see [Agent Tool Runtime and Sandbox](phase-2-4-agent-tool-runtime-sandbox.md).
