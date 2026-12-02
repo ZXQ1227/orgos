@@ -12,6 +12,12 @@ from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import (
+    current_actor_context,
+    current_actor_identity,
+    require_current_agent_scope,
+)
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.models import (
@@ -28,6 +34,13 @@ from orgos_api.models import (
 )
 from orgos_api.tool_discovery import discover_agent_provider_tools
 from orgos_api.tool_runtime import create_tool_call
+from orgos_api.worker_identity import (
+    WorkerDelegationError,
+    WorkerDelegationRevoked,
+    assert_worker_identity_active,
+    bind_worker_identity,
+    create_worker_delegation,
+)
 
 ACTIVE_RUNS = [
     "awaiting_approval", "awaiting_tool_approval", "awaiting_tool_result",
@@ -136,6 +149,44 @@ def add_event(session: AsyncSession, run: AgentRun, kind: str, payload: dict | N
     ))
 
 
+async def _mark_run_cancelled(
+    session: AsyncSession, run_id: UUID, worker_id: str | None = None
+) -> AgentRun | None:
+    run = await session.scalar(
+        select(AgentRun).where(AgentRun.id == run_id).with_for_update()
+    )
+    if run is None:
+        return None
+    if worker_id is not None and run.lease_owner not in {None, worker_id}:
+        return run
+    if run.status not in {
+        RunStatus.COMPLETED.value,
+        RunStatus.FAILED.value,
+        RunStatus.CANCELLED.value,
+        RunStatus.REJECTED.value,
+    }:
+        run.status = RunStatus.CANCELLED.value
+        run.completed_at = datetime.now(UTC)
+        revoked = run.delegation_revoked_at is not None
+        run.error_code = (
+            "worker_delegation_revoked" if revoked else "execution_cancelled"
+        )
+        run.error_message = (
+            "The initiating execution delegation was revoked."
+            if revoked
+            else run.cancel_reason or "Execution cancellation was requested."
+        )
+        run.lease_owner = None
+        run.lease_expires_at = None
+        add_event(
+            session, run, "run.cancelled",
+            {"reason": "delegation_revoked" if revoked else "cancel_requested"},
+        )
+        await session.commit()
+        await session.refresh(run)
+    return run
+
+
 async def persist_attempt_usage(
     session: AsyncSession, run: AgentRun, agent: AgentInstance
 ) -> None:
@@ -202,6 +253,8 @@ async def create_run(
     ).with_for_update())
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     idempotency_key = key or str(uuid4())
     existing = await session.scalar(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.idempotency_key == idempotency_key
@@ -228,19 +281,43 @@ async def create_run(
         raise HTTPException(409, ineligible)
     approval_required, max_attempts, _ = policy_for_risk(task.risk_level)
     status = RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(401, "A verified initiating principal is required for execution.")
+    run_id = uuid4()
+    try:
+        delegation_payload, delegation_signature = create_worker_delegation(
+            actor, run_id, organization_id, agent.id
+        )
+    except WorkerDelegationError as exc:
+        raise HTTPException(503, "Worker identity delegation is not available.") from exc
     run = AgentRun(
-        organization_id=organization_id, task_id=task.id, agent_id=agent.id, status=status,
-        risk_level=task.risk_level, action_hash=action_hash(task, agent),
-        idempotency_key=idempotency_key, max_attempts=max_attempts,
+        id=run_id,
+        organization_id=organization_id,
+        task_id=task.id,
+        agent_id=agent.id,
+        status=status,
+        risk_level=task.risk_level,
+        action_hash=action_hash(task, agent),
+        idempotency_key=idempotency_key,
+        delegation_payload=delegation_payload,
+        delegation_signature=delegation_signature,
+        max_attempts=max_attempts,
     )
     session.add(run)
     await session.flush()
     add_event(session, run, "run.created", {"status": status, "approval_required": approval_required})
-    session.add(AuditEvent(
-        organization_id=organization_id, actor_type="human", actor_id="human:local-dev",
-        action="execution_run.created", aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
-    ))
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.created",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "agent_id": str(agent.id), "status": status},
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
@@ -254,6 +331,7 @@ async def approve_run(
     ).with_for_update())
     if run is None:
         raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
     if run.status != RunStatus.AWAITING_APPROVAL.value:
         raise HTTPException(409, "Run is not awaiting approval")
     if approved:
@@ -265,16 +343,77 @@ async def approve_run(
     ineligible = await eligibility_error(session, task, agent)
     if ineligible:
         raise HTTPException(409, ineligible)
-    run.approved_by = "human:local-dev"
+    run.approved_by = current_actor_identity()[1]
     run.approved_at = datetime.now(UTC)
     run.approval_reason = reason
     run.status = RunStatus.QUEUED.value if approved else RunStatus.REJECTED.value
     add_event(session, run, "run.approved" if approved else "run.rejected", {"reason": reason})
+    session.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_type=current_actor_identity()[0],
+            actor_id=current_actor_identity()[1],
+            action="execution_run.approved" if approved else "execution_run.rejected",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
+        )
+    )
+    await session.commit()
+    await session.refresh(run)
+    return run
+
+
+async def revoke_run_delegation(
+    session: AsyncSession, organization_id: UUID, run_id: UUID, reason: str
+) -> AgentRun:
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == run_id,
+            AgentRun.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if run is None:
+        raise HTTPException(404, "Execution run not found")
+    require_current_agent_scope(str(run.agent_id))
+    if run.delegation_revoked_at is not None:
+        return run
+
+    now = datetime.now(UTC)
+    actor_type, actor_id = current_actor_identity()
+    run.delegation_revoked_at = now
+    run.delegation_revoked_by = actor_id
+    run.delegation_revocation_reason = reason
+    if run.status not in {
+        RunStatus.COMPLETED.value,
+        RunStatus.FAILED.value,
+        RunStatus.CANCELLED.value,
+        RunStatus.REJECTED.value,
+    }:
+        run.cancel_requested_at = run.cancel_requested_at or now
+        run.cancel_requested_by = actor_id
+        run.cancel_reason = reason
+        if run.status != RunStatus.RUNNING.value:
+            run.status = RunStatus.CANCELLED.value
+            run.completed_at = now
+            run.lease_owner = None
+            run.lease_expires_at = None
+        add_event(
+            session, run, "run.cancel_requested",
+            {"reason": "delegation_revoked", "actor_id": actor_id},
+        )
+    add_event(
+        session, run, "run.delegation_revoked",
+        {"actor_id": actor_id, "reason": reason},
+    )
     session.add(AuditEvent(
-        organization_id=organization_id, actor_type="human", actor_id="human:local-dev",
-        action="execution_run.approved" if approved else "execution_run.rejected",
-        aggregate_type="task", aggregate_id=task.id,
-        payload={"run_id": str(run.id), "action_hash": run.action_hash, "reason": reason},
+        organization_id=organization_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        action="execution_run.delegation_revoked",
+        aggregate_type="task",
+        aggregate_id=run.task_id,
+        payload={"run_id": str(run.id), "agent_id": str(run.agent_id), "reason": reason},
     ))
     await session.commit()
     await session.refresh(run)
@@ -287,6 +426,8 @@ async def list_runs(session: AsyncSession, organization_id: UUID, task_id: UUID)
     )
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.owner_agent_id is not None:
+        require_current_agent_scope(str(task.owner_agent_id))
     rows = await session.scalars(select(AgentRun).where(
         AgentRun.organization_id == organization_id, AgentRun.task_id == task_id
     ).order_by(AgentRun.created_at.desc()))
@@ -301,6 +442,22 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         (AgentRun.status == RunStatus.RUNNING.value) & (AgentRun.lease_expires_at < now),
     )).order_by(AgentRun.created_at).with_for_update(skip_locked=True).limit(1))
     if run is None:
+        return None
+    if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
+        await _mark_run_cancelled(session, run.id)
+        return None
+    try:
+        await assert_worker_identity_active(run, session)
+    except WorkerDelegationRevoked:
+        await _mark_run_cancelled(session, run.id)
+        return None
+    except WorkerDelegationError:
+        run.status = RunStatus.FAILED.value
+        run.error_code = "worker_delegation_invalid"
+        run.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        run.completed_at = now
+        add_event(session, run, "run.failed", {"code": run.error_code})
+        await session.commit()
         return None
     policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
     estimated = policy.max_run_cost_micros if policy else None
@@ -474,9 +631,59 @@ async def _load_provider_messages(
 
 
 async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> AgentRun:
+    run = await session.scalar(select(AgentRun).where(AgentRun.id == run_id))
+    if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
+        raise RuntimeError("Worker does not own execution lease")
+    try:
+        actor = await assert_worker_identity_active(run, session)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
+    except WorkerDelegationRevoked:
+        return await _mark_run_cancelled(session, run_id, worker_id)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation is missing, invalid, or expired.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal no longer has permission to execute this Agent Run.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    with bind_worker_identity(actor):
+        return await _execute_run_with_delegated_identity(session, run_id, worker_id)
+
+
+async def _execute_run_with_delegated_identity(
+    session: AsyncSession, run_id: UUID, worker_id: str
+) -> AgentRun:
     run = await session.scalar(select(AgentRun).where(AgentRun.id == run_id).with_for_update())
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         raise RuntimeError("Worker does not own execution lease")
+    if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
+        return await _mark_run_cancelled(session, run_id, worker_id)
+    try:
+        actor = await assert_worker_identity_active(run, session)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
+    except WorkerDelegationRevoked:
+        return await _mark_run_cancelled(session, run_id, worker_id)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation is missing, invalid, or expired.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal no longer has permission to execute this Agent Run.", False,
+        )
+        return await session.get(AgentRun, run_id)
     task = await session.get(Task, run.task_id)
     agent = await session.get(AgentInstance, run.agent_id)
     role = await session.get(Role, agent.role_id) if agent else None
@@ -543,6 +750,27 @@ async def execute_run(session: AsyncSession, run_id: UUID, worker_id: str) -> Ag
     ).with_for_update())
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return run
+    if run.cancel_requested_at is not None or run.delegation_revoked_at is not None:
+        return await _mark_run_cancelled(session, run_id, worker_id)
+    try:
+        actor = await assert_worker_identity_active(run, session)
+        require_scoped_permission(
+            actor, str(run.organization_id), "org.write", str(run.agent_id)
+        )
+    except WorkerDelegationRevoked:
+        return await _mark_run_cancelled(session, run_id, worker_id)
+    except WorkerDelegationError:
+        await record_failure(
+            session, run_id, worker_id, "worker_delegation_invalid",
+            "The initiating identity delegation expired during provider execution.", False,
+        )
+        return await session.get(AgentRun, run_id)
+    except HTTPException:
+        await record_failure(
+            session, run_id, worker_id, "worker_authorization_denied",
+            "The initiating principal is not authorized to continue this Agent Run.", False,
+        )
+        return await session.get(AgentRun, run_id)
 
     cost = calculate_cost_micros(
         provider_result.input_tokens, provider_result.output_tokens

@@ -15,7 +15,9 @@ from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentToolCall,
+    AuditEvent,
     Base,
+    Task,
     ToolDefinition,
 )
 from orgos_api.tool_runtime import (
@@ -23,15 +25,19 @@ from orgos_api.tool_runtime import (
     execute_tool_call,
     resume_parent_after_tool_call,
 )
+from orgos_api.worker_identity import verify_worker_delegation
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)
-def clean_database() -> Iterator[None]:
-    if not settings.database_url:
-        pytest.skip("DATABASE_URL is required for execution orchestration integration tests")
-    engine: Engine = create_engine(settings.database_url)
+def clean_database(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(
+        settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
+    )
+    engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
@@ -179,6 +185,13 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     )
     assert run_response.status_code == 201, run_response.text
     run_id = UUID(run_response.json()["id"])
+    async with get_session_factory()() as session:
+        persisted_run = await session.get(AgentRun, run_id)
+        assert persisted_run is not None
+        delegated_actor = verify_worker_delegation(persisted_run)
+        assert delegated_actor["sub"] == "user:test-suite"
+        assert delegated_actor["org_ids"] == [organization_id]
+        assert delegated_actor["agent_ids"] == [agent_id]
 
     provider_requests: list[dict] = []
 
@@ -210,6 +223,7 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
             }
         else:
             assert len(provider_requests) == 2
+
             assert payload["messages"][-1]["role"] == "tool"
             assert payload["messages"][-1]["tool_call_id"] == "call_calculator_001"
             assert payload["messages"][-1]["content"] == '{"value":42}'
@@ -240,10 +254,12 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         assert first.attempt_count == 1
 
     async with factory() as session:
-        tool_call = await claim_tool_call(session)
+        tool_call = await claim_tool_call(session, "orchestration-test-tool-worker")
         assert tool_call is not None
         assert tool_call.tool_code == "calculator"
-        completed = await execute_tool_call(session, tool_call.id)
+        completed = await execute_tool_call(
+            session, tool_call.id, "orchestration-test-tool-worker", tool_call.lease_generation
+        )
         assert completed.status == "completed"
         assert completed.result_json == {"value": 42}
         assert await resume_parent_after_tool_call(session, completed.id) is True
@@ -279,6 +295,15 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
         tool_call = calls[0]
         assert tool_call.input_hash
         assert tool_call.output_hash
+        completion_audit = await session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.aggregate_id == run_id,
+                AuditEvent.action == "tool_call.completed",
+            )
+        )
+        assert completion_audit is not None
+        assert completion_audit.actor_type == "human"
+        assert completion_audit.actor_id == "user:test-suite"
 
     timeline = client.get(
         f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/events"
@@ -306,3 +331,39 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     assert "tool_call.created" in audit_actions
     assert "tool_call.completed" in audit_actions
     assert len(provider_requests) == 2
+
+
+    # A subsequent queued run is revoked before a worker can claim it.
+    async with factory() as session:
+        task_record = await session.get(Task, UUID(task_id))
+        assert task_record is not None
+        task_record.status = "ready"
+        await session.commit()
+
+    queued_run = client.post(
+        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs",
+        json={"idempotency_key": "calculator-revocation-0001"},
+    )
+    assert queued_run.status_code == 201, queued_run.text
+    revoked_run_id = UUID(queued_run.json()["id"])
+    revoked_response = client.post(
+        f"/api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/"
+        f"{revoked_run_id}/delegation/revoke",
+        json={"reason": "Operator revoked this queued execution."},
+    )
+    assert revoked_response.status_code == 200, revoked_response.text
+    assert revoked_response.json()["status"] == "cancelled"
+    retry_response = client.post(
+        f"/api/v1/organizations/{organization_id}/execution-runs/{revoked_run_id}/retry",
+        json={"reason": "Attempt to retry a revoked run."},
+    )
+    assert retry_response.status_code == 409, retry_response.text
+
+    async with factory() as session:
+        revoked_run = await session.get(AgentRun, revoked_run_id)
+        assert revoked_run is not None
+        assert revoked_run.delegation_revoked_at is not None
+        assert revoked_run.delegation_revoked_by == "user:test-suite"
+        assert revoked_run.cancel_requested_at is not None
+        assert await claim_next_run(session, "revocation-test-worker") is None
+

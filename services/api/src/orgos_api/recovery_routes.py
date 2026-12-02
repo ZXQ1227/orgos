@@ -29,6 +29,7 @@ from orgos_api.tool_schemas import (
     ToolRecoveryEvidenceCreate,
     ToolRecoveryResolve,
 )
+from orgos_api.worker_identity import WorkerDelegationError, assert_worker_identity_active
 
 router = APIRouter(
     prefix="/api/v1/organizations/{organization_id}/tool-recovery",
@@ -109,6 +110,7 @@ async def _authorized_case(
     organization_id: UUID,
     case_id: UUID,
     actor: dict,
+    permission: str,
 ) -> tuple[ToolRecoveryCase, AgentToolCall]:
     case = await session.scalar(
         select(ToolRecoveryCase).where(
@@ -127,7 +129,7 @@ async def _authorized_case(
     if call is None:
         raise HTTPException(404, "Tool call not found.")
     require_scoped_permission(
-        actor, str(organization_id), "tool.recovery.manage", str(call.agent_id)
+        actor, str(organization_id), permission, str(call.agent_id)
     )
     return case, call
 
@@ -140,7 +142,7 @@ async def list_recovery_cases(
     actor: dict = Depends(get_approval_actor),
 ) -> list[dict]:
     await require_organization(session, organization_id)
-    require_scoped_permission(actor, str(organization_id), "tool.recovery.manage")
+    require_scoped_permission(actor, str(organization_id), "tool.recovery.read")
     query = (
         select(ToolRecoveryCase)
         .join(AgentToolCall, AgentToolCall.id == ToolRecoveryCase.tool_call_id)
@@ -165,7 +167,7 @@ async def get_recovery_case(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, _ = await _authorized_case(session, organization_id, case_id, actor)
+    case, _ = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.read")
     return await _case_read(session, case)
 
 
@@ -178,7 +180,7 @@ async def add_recovery_evidence(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case, call = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.evidence")
     call = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.id == call.id,
@@ -202,12 +204,49 @@ async def add_recovery_evidence(
     _reject_secret_fields(details)
     try:
         encoded = json.dumps(
-            details, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            details, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "Evidence details must be finite JSON data.") from exc
     if len(encoded) > 16_000:
         raise HTTPException(413, "Evidence details exceed the 16 KB limit.")
+    details_hash = hashlib.sha256(encoded).hexdigest()
+    verification = verify_signed_evidence(
+        organization_id=organization_id,
+        case_id=case.id,
+        episode=case.episode,
+        tool_call_id=call.id,
+        tool_code=call.tool_code,
+        tool_version=call.tool_version,
+        idempotency_key=call.idempotency_key,
+        input_hash=call.input_hash,
+        receipt_id=data.receipt_id,
+        outcome=data.outcome,
+        evidence_type=data.evidence_type,
+        source=data.source,
+        reference=data.reference,
+        observed_at=data.observed_at,
+        summary=data.summary,
+        details=details,
+        signature=data.signature,
+    )
+    if verification["verified"] and data.receipt_id:
+        duplicate = next((
+            event for event in (await session.scalars(
+                select(ToolRecoveryEvent).where(ToolRecoveryEvent.case_id == case.id)
+            )).all()
+            if event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("receipt_id") == data.receipt_id
+        ), None)
+        if duplicate is not None:
+            if (
+                duplicate.payload.get("details_hash") == details_hash
+                and duplicate.payload.get("signature") == data.signature
+                and duplicate.payload.get("outcome") == data.outcome
+            ):
+                return await _case_read(session, case)
+            raise HTTPException(409, "Receipt ID was already used with different evidence.")
     case.version += 1
     await append_tool_recovery_event(
         session,
@@ -218,29 +257,20 @@ async def add_recovery_evidence(
             "evidence_type": data.evidence_type,
             "source": data.source,
             "reference": data.reference,
+            "receipt_id": data.receipt_id,
+            "outcome": data.outcome,
             "observed_at": data.observed_at.isoformat() if data.observed_at else None,
             "summary": data.summary,
             "details": details,
-            "details_hash": hashlib.sha256(encoded).hexdigest(),
+            "details_hash": details_hash,
             "episode": case.episode,
             "signature": data.signature,
-            "verification": verify_signed_evidence(
-                organization_id=organization_id,
-                case_id=case.id,
-                episode=case.episode,
-                evidence_type=data.evidence_type,
-                source=data.source,
-                reference=data.reference,
-                observed_at=data.observed_at,
-                summary=data.summary,
-                details=details,
-                signature=data.signature,
-            ),
+            "verification": verification,
         },
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
+        actor_type=actor.get("actor_type", "human"),
         actor_id=actor["sub"],
         action="tool_recovery.evidence_added",
         aggregate_type="agent_run",
@@ -266,7 +296,7 @@ async def resolve_recovery_case(
     actor: dict = Depends(get_approval_actor),
 ) -> dict:
     await require_organization(session, organization_id)
-    case, call = await _authorized_case(session, organization_id, case_id, actor)
+    case, call = await _authorized_case(session, organization_id, case_id, actor, "tool.recovery.resolve")
     call = await session.scalar(
         select(AgentToolCall).where(
             AgentToolCall.id == call.id,
@@ -304,11 +334,24 @@ async def resolve_recovery_case(
         )
     )
     evidence_records = list(evidence_rows.all())
+    evidence_contributors = {
+        event.actor_id
+        for event in evidence_records
+        if event.event_type == "evidence_added"
+        and event.payload.get("episode") == case.episode
+        and event.actor_id
+    }
+    if actor.get("sub") in evidence_contributors:
+        raise HTTPException(
+            403,
+            "Recovery decision must be made by an actor independent from evidence contributors.",
+        )
     has_external_evidence = any(
         event.event_type == "evidence_added"
         and event.payload.get("evidence_type") in _EXTERNAL_EVIDENCE_TYPES
         and event.payload.get("episode") == case.episode
         and event.payload.get("verification", {}).get("verified") is True
+        and event.payload.get("outcome") in {"succeeded", "not_executed", "unknown"}
         for event in evidence_records
     )
     if not has_external_evidence:
@@ -338,8 +381,18 @@ async def resolve_recovery_case(
     )
     if parent is None:
         raise HTTPException(409, "Parent Agent run no longer exists.")
-
     if data.outcome == "confirmed_succeeded":
+        require_scoped_permission(
+            actor, str(organization_id), "tool.recovery.confirm", str(call.agent_id)
+        )
+        if not any(
+            event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and event.payload.get("outcome") == "succeeded"
+            for event in evidence_records
+        ):
+            raise HTTPException(409, "A signed succeeded receipt is required to confirm success.")
         if data.verified_result is None:
             raise HTTPException(422, "A verified result payload is required for confirmed success.")
         if not isinstance(call.output_schema_snapshot, dict) or not call.output_schema_snapshot:
@@ -355,6 +408,7 @@ async def resolve_recovery_case(
         try:
             encoded = json.dumps(
                 data.verified_result,
+                sort_keys=True,
                 ensure_ascii=False,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -392,8 +446,29 @@ async def resolve_recovery_case(
         if parent.cancel_requested_at is None:
             parent.status = "awaiting_tool_result"
     elif data.outcome == "confirmed_not_executed":
-        if parent.cancel_requested_at is not None:
-            raise HTTPException(409, "Parent Agent run is cancelled; the tool call cannot be requeued.")
+        require_scoped_permission(
+            actor, str(organization_id), "tool.recovery.replay", str(call.agent_id)
+        )
+        if not any(
+            event.event_type == "evidence_added"
+            and event.payload.get("episode") == case.episode
+            and event.payload.get("verification", {}).get("verified") is True
+            and event.payload.get("outcome") == "not_executed"
+            for event in evidence_records
+        ):
+            raise HTTPException(409, "A signed not_executed receipt is required before replay.")
+        try:
+            await assert_worker_identity_active(parent, session)
+        except WorkerDelegationError as exc:
+            raise HTTPException(
+                409, "The initiating identity has been revoked or is no longer active."
+            ) from exc
+        if parent.cancel_requested_at is not None or parent.delegation_revoked_at is not None:
+            raise HTTPException(
+                409,
+                "Parent Agent run is cancelled or its delegation was revoked; "
+                "the tool call cannot be requeued.",
+            )
         tool = await session.get(ToolDefinition, call.tool_code)
         grant = await session.scalar(select(AgentToolGrant).where(
             AgentToolGrant.organization_id == organization_id,
@@ -463,7 +538,7 @@ async def resolve_recovery_case(
     )
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type="human",
+        actor_type=actor.get("actor_type", "human"),
         actor_id=actor["sub"],
         action="tool_recovery.decision_recorded",
         aggregate_type="agent_run",

@@ -8,6 +8,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const headers = new Headers();
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
+  const authorization = request.headers.get("authorization");
+  if (authorization) headers.set("authorization", authorization);
   const body = ["GET", "HEAD"].includes(request.method) ? undefined : await request.text();
 
   try {

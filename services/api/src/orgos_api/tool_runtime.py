@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -12,19 +13,40 @@ from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_context, current_actor_identity
+from orgos_api.approval_auth import require_scoped_permission
 from orgos_api.config import settings
+from orgos_api.identity_revocation import identifier_digest, lock_identity_subject
 from orgos_api.models import (
     AgentRun,
     AgentRunEvent,
     AgentToolCall,
     AgentToolGrant,
     AuditEvent,
+    SandboxInvocation,
     ToolDefinition,
 )
+from orgos_api.sandbox_identity import (
+    create_sandbox_envelope,
+    verify_sandbox_response,
+)
 from orgos_api.tool_recovery import ensure_tool_recovery_case
+from orgos_api.worker_identity import (
+    WorkerDelegationError,
+    WorkerDelegationRevoked,
+    assert_worker_identity_active,
+    bind_worker_identity,
+    ensure_worker_delegation_active,
+)
 
 MAX_TOOL_INPUT_BYTES = 32_000
 MAX_TOOL_OUTPUT_BYTES = 64_000
+
+
+def _crash_at_test_point(point: str) -> None:
+    """Hard-crash a Worker only at explicit CI test failpoints."""
+    if settings.app_env == "test" and os.getenv("ORGOS_TEST_CRASH_POINT") == point:
+        os._exit(91)
 
 
 def _approval_scope_hash(call: AgentToolCall, grant: AgentToolGrant) -> str:
@@ -106,8 +128,21 @@ async def create_tool_call(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found.")
-    if run.status != "running" or run.cancel_requested_at is not None:
-        raise HTTPException(409, "Tools can only be invoked by an active, non-cancelling Agent run.")
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(401, "A verified principal is required to invoke a Tool.")
+    try:
+        actor = await assert_worker_identity_active(run, session)
+    except WorkerDelegationError as exc:
+        raise HTTPException(409, "The initiating identity is no longer active.") from exc
+    ensure_worker_delegation_active(actor)
+    require_scoped_permission(actor, str(organization_id), "tool.invoke", str(run.agent_id))
+    if (
+        run.status != "running"
+        or run.cancel_requested_at is not None
+        or run.delegation_revoked_at is not None
+    ):
+        raise HTTPException(409, "Tools can only be invoked by an active, authorized Agent run.")
     try:
         encoded = json.dumps(
             input_data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -308,12 +343,47 @@ async def claim_tool_call(
         select(AgentRun).where(
             AgentRun.id == call.run_id,
             AgentRun.organization_id == call.organization_id,
-        )
+        ).with_for_update()
     )
+    try:
+        if run is not None:
+            await assert_worker_identity_active(run, session)
+        else:
+            raise WorkerDelegationError("Parent execution run is missing.")
+    except WorkerDelegationRevoked:
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_cancelled",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        session.add(AuditEvent(
+            organization_id=call.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="tool_call.cancelled",
+            aggregate_type="agent_run",
+            aggregate_id=call.run_id,
+            payload={"tool_call_id": str(call.id), "reason": "worker_delegation_revoked"},
+        ))
+        await session.commit()
+        return None
+    except WorkerDelegationError:
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        await session.commit()
+        return None
     if (
         run is None
         or run.status not in {"running", "awaiting_tool_result"}
         or run.cancel_requested_at is not None
+        or run.delegation_revoked_at is not None
     ):
         call.status = "cancelled"
         call.completed_at = datetime.now(UTC)
@@ -363,6 +433,93 @@ async def execute_tool_call(
     worker_id: str | None = None,
     lease_generation: int | None = None,
 ) -> AgentToolCall:
+    if worker_id is None:
+        return await _execute_tool_call(session, call_id, worker_id, lease_generation)
+    call = await session.scalar(select(AgentToolCall).where(AgentToolCall.id == call_id))
+    if call is None:
+        raise RuntimeError("Tool call is not claimed.")
+    if (
+        call.status != "running"
+        or call.lease_owner != worker_id
+        or call.lease_expires_at is None
+        or call.lease_expires_at <= datetime.now(UTC)
+        or (
+            lease_generation is not None
+            and call.lease_generation != lease_generation
+        )
+    ):
+        raise RuntimeError("Worker does not own the active tool-call lease.")
+    parent = await session.scalar(select(AgentRun).where(
+        AgentRun.id == call.run_id,
+        AgentRun.organization_id == call.organization_id,
+    ).with_for_update())
+    try:
+        if parent is None:
+            raise WorkerDelegationError("Parent execution run is missing.")
+        actor = await assert_worker_identity_active(parent, session)
+    except WorkerDelegationRevoked as exc:
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or (lease_generation is not None and call.lease_generation != lease_generation)
+        ):
+            raise RuntimeError(
+                "Worker does not own the active tool-call lease."
+            ) from exc
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_cancelled",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        session.add(AuditEvent(
+            organization_id=call.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="tool_call.cancelled",
+            aggregate_type="agent_run",
+            aggregate_id=call.run_id,
+            payload={"tool_call_id": str(call.id), "reason": "worker_delegation_revoked"},
+        ))
+        await session.commit()
+        await session.refresh(call)
+        return call
+    except WorkerDelegationError as exc:
+        if (
+            call.status != "running"
+            or call.lease_owner != worker_id
+            or (lease_generation is not None and call.lease_generation != lease_generation)
+        ):
+            raise RuntimeError(
+                "Worker does not own the active tool-call lease."
+            ) from exc
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is missing, invalid, or expired."
+        session.add(AgentRunEvent(
+            organization_id=call.organization_id,
+            run_id=call.run_id,
+            event_type="tool.call_failed",
+            payload={"tool_call_id": str(call.id), "error_code": call.error_code},
+        ))
+        await session.commit()
+        await session.refresh(call)
+        return call
+    with bind_worker_identity(actor):
+        return await _execute_tool_call(session, call_id, worker_id, lease_generation)
+
+
+async def _execute_tool_call(
+    session: AsyncSession,
+    call_id: UUID,
+    worker_id: str | None = None,
+    lease_generation: int | None = None,
+) -> AgentToolCall:
     call = await session.scalar(
         select(AgentToolCall).where(AgentToolCall.id == call_id)
     )
@@ -382,17 +539,23 @@ async def execute_tool_call(
     parent = await session.scalar(select(AgentRun).where(
         AgentRun.id == call.run_id,
         AgentRun.organization_id == call.organization_id,
-    ))
+    ).with_for_update())
     grant = await session.scalar(select(AgentToolGrant).where(
         AgentToolGrant.organization_id == call.organization_id,
         AgentToolGrant.agent_id == call.agent_id,
         AgentToolGrant.tool_code == call.tool_code,
         AgentToolGrant.enabled.is_(True),
     ))
+    sandbox_invocation = None
     try:
+        if parent is None:
+            raise WorkerDelegationError("Parent execution run is missing.")
+        actor = await assert_worker_identity_active(parent, session)
+        require_scoped_permission(
+            actor, str(call.organization_id), "tool.invoke", str(call.agent_id)
+        )
         if (
-            parent is None
-            or parent.status not in {"running", "awaiting_tool_result"}
+            parent.status not in {"running", "awaiting_tool_result"}
             or parent.cancel_requested_at is not None
         ):
             raise ValueError("Parent Agent run is no longer active.")
@@ -434,13 +597,76 @@ async def execute_tool_call(
             code = call.input_json.get("code")
             if not isinstance(code, str) or not code.strip():
                 raise ValueError("code must be a non-empty string.")
+            subject_lock = await lock_identity_subject(
+                session, actor.get("iss", "orgos"), actor["sub"], exclusive=False
+            )
+            envelope, envelope_payload = create_sandbox_envelope(
+                actor, call, code, subject_lock.generation
+            )
+            invocation = SandboxInvocation(
+                invocation_id=envelope_payload["invocation_id"],
+                nonce_hash=identifier_digest(envelope_payload["nonce"]),
+                organization_id=call.organization_id,
+                agent_id=call.agent_id,
+                run_id=call.run_id,
+                tool_call_id=call.id,
+                tool_code=call.tool_code,
+                tool_version=call.tool_version,
+                input_hash=envelope_payload["input_hash"],
+                revocation_generation=subject_lock.generation,
+                status="issued",
+                expires_at=datetime.fromtimestamp(envelope_payload["exp"], UTC),
+            )
+            sandbox_invocation = invocation
+            session.add(invocation)
+            await session.commit()
+            _crash_at_test_point("after_sandbox_invocation_issued")
+
+            # Reacquire the parent and identity lock after the durable issuance record.
+            # If revocation committed in the gap, the generation check rejects execution.
+            parent = await session.scalar(
+                select(AgentRun).where(
+                    AgentRun.id == call.run_id,
+                    AgentRun.organization_id == call.organization_id,
+                ).with_for_update()
+            )
+            if parent is None:
+                raise WorkerDelegationError("Parent execution run is missing.")
+            actor = await assert_worker_identity_active(parent, session)
+            current_lock = await lock_identity_subject(
+                session, actor.get("iss", "orgos"), actor["sub"], exclusive=False
+            )
+            if current_lock.generation != envelope_payload["revocation_generation"]:
+                raise WorkerDelegationRevoked(
+                    "Identity was revoked after Sandbox invocation issuance."
+                )
+            if (
+                parent.status not in {"running", "awaiting_tool_result"}
+                or parent.cancel_requested_at is not None
+                or parent.delegation_revoked_at is not None
+            ):
+                raise WorkerDelegationRevoked(
+                    "Parent execution was cancelled before Sandbox process start."
+                )
+
             transport = httpx.AsyncHTTPTransport(uds=settings.sandbox_socket_path)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://sandbox", timeout=tool.timeout_seconds
             ) as client:
-                response = await client.post("/execute", json={"code": code})
+                response = await client.post(
+                    "/execute", json={"code": code, "envelope": envelope}
+                )
                 response.raise_for_status()
-                result = response.json()
+                result = verify_sandbox_response(response.json(), envelope_payload)
+            _crash_at_test_point("after_sandbox_response")
+            invocation.status = "completed"
+            invocation.completed_at = datetime.now(UTC)
+            invocation.output_hash = hashlib.sha256(
+                json.dumps(
+                    result, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode()
+            ).hexdigest()
         else:
             raise ValueError("No executor is registered for this tool.")
         if not isinstance(result, dict):
@@ -457,12 +683,39 @@ async def execute_tool_call(
         call.completed_at = datetime.now(UTC)
         call.error_code = None
         call.error_message = None
+    except WorkerDelegationRevoked:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
+        call.status = "cancelled"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_revoked"
+        call.error_message = "The initiating execution delegation was revoked."
+    except WorkerDelegationError:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_delegation_invalid"
+        call.error_message = "The initiating identity delegation is invalid or expired."
+    except HTTPException:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "rejected"
+            sandbox_invocation.completed_at = datetime.now(UTC)
+        call.status = "failed"
+        call.completed_at = datetime.now(UTC)
+        call.error_code = "worker_authorization_denied"
+        call.error_message = "The delegated principal is not authorized to invoke this Tool."
     except (
         httpx.TimeoutException,
         httpx.ReadError,
         httpx.WriteError,
         httpx.RemoteProtocolError,
     ) as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "unknown_outcome"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "unknown_outcome"
         call.completed_at = datetime.now(UTC)
         call.error_code = (
@@ -476,6 +729,11 @@ async def execute_tool_call(
         )
         await ensure_tool_recovery_case(session, call, call.error_code)
     except httpx.HTTPStatusError as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = (
+                "unknown_outcome" if exc.response.status_code >= 500 else "rejected"
+            )
+            sandbox_invocation.completed_at = datetime.now(UTC)
         if exc.response.status_code >= 500:
             call.status = "unknown_outcome"
             call.completed_at = datetime.now(UTC)
@@ -501,6 +759,9 @@ async def execute_tool_call(
         TypeError,
         httpx.HTTPError,
     ) as exc:
+        if sandbox_invocation is not None and sandbox_invocation.status == "issued":
+            sandbox_invocation.status = "failed"
+            sandbox_invocation.completed_at = datetime.now(UTC)
         call.status = "failed"
         call.completed_at = datetime.now(UTC)
         call.error_code = "tool_execution_failed"
@@ -533,10 +794,11 @@ async def execute_tool_call(
             "error_code": call.error_code,
         },
     ))
+    actor_type, actor_id = current_actor_identity()
     session.add(AuditEvent(
         organization_id=call.organization_id,
-        actor_type="system",
-        actor_id="orgos:tool-worker",
+        actor_type=actor_type,
+        actor_id=actor_id,
         action=f"tool_call.{call.status}",
         aggregate_type="agent_run",
         aggregate_id=call.run_id,
@@ -568,7 +830,35 @@ async def resume_parent_after_tool_call(
             AgentRun.organization_id == call.organization_id,
         ).with_for_update()
     )
-    if parent is None or parent.cancel_requested_at is not None:
+    if (
+        parent is None
+        or parent.cancel_requested_at is not None
+        or getattr(parent, "delegation_revoked_at", None) is not None
+    ):
+        return False
+    try:
+        await assert_worker_identity_active(parent, session)
+    except WorkerDelegationError:
+        parent.status = "cancelled"
+        parent.completed_at = datetime.now(UTC)
+        parent.error_code = "identity_revoked"
+        parent.error_message = "The initiating identity was revoked before Agent continuation."
+        session.add(AgentRunEvent(
+            organization_id=parent.organization_id,
+            run_id=parent.id,
+            event_type="run.cancelled",
+            payload={"reason": "identity_revoked_after_tool_completion"},
+        ))
+        session.add(AuditEvent(
+            organization_id=parent.organization_id,
+            actor_type="system",
+            actor_id="system:tool-worker",
+            action="execution_run.cancelled",
+            aggregate_type="task",
+            aggregate_id=parent.task_id,
+            payload={"run_id": str(parent.id), "reason": "identity_revoked"},
+        ))
+        await session.commit()
         return False
     linked = await session.scalar(
         select(AgentRunEvent).where(
@@ -687,6 +977,18 @@ async def recover_interrupted_tool_calls(session: AsyncSession) -> int:
             await ensure_tool_recovery_case(
                 session, call, "tool_worker_interrupted"
             )
+            # A committed invocation record proves issuance, not receipt of its
+            # result. If the Worker lease expires, the Sandbox may have run even
+            # when the Worker never committed the response. Preserve that ambiguity.
+            invocations = await session.scalars(
+                select(SandboxInvocation).where(
+                    SandboxInvocation.tool_call_id == call.id,
+                    SandboxInvocation.status == "issued",
+                ).with_for_update()
+            )
+            for invocation in invocations.all():
+                invocation.status = "unknown_outcome"
+                invocation.completed_at = now
             session.add(AgentRunEvent(
                 organization_id=call.organization_id,
                 run_id=call.run_id,

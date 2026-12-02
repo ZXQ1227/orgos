@@ -2,11 +2,13 @@
 
 ## Scope
 
-This phase hardens the existing Phase 2.4.1 Tool Runtime in three areas:
+This phase hardens the Phase 2.4.1 Tool Runtime in three areas:
 
 1. Worker lease renewal, fencing, and recovery.
 2. Signed human approval identity, organization/Agent permission boundaries, and immutable approval evidence.
 3. Explicit retry-safety semantics, stable idempotency keys, bounded execution time, and unknown-outcome handling.
+
+> This is a historical phase specification. Later Phase A work expanded API authentication, tenant authorization, worker identity delegation, and per-run revocation. See [Current System Status](../engineering/current-system-status.md) for the merged mainline baseline.
 
 ## Worker lease protocol
 
@@ -35,28 +37,9 @@ Tool definitions and ToolCall snapshots expose side_effect_mode:
 
 ## Approval identity and permission boundaries
 
-The following write operations require a signed HS256 JWT:
+The initial Tool Runtime phase protected selected write operations using signed HS256 JWTs. The current mainline applies centralized signed bearer-token authentication and route permission mapping to all business HTTP routes under `/api/v1`; see [Phase A API Authentication](../security/api-authentication-phase-a.md).
 
-- Tool-call approval/rejection: tool.approve; high/critical risk additionally requires tool.approve.high.
-- Agent tool grant/revocation: tool.grant.
-- Tool registry enable/disable: tool.registry.manage.
-
-Required JWT claims:
-
-    {
-      "iss": "orgos",
-      "aud": "orgos-api",
-      "sub": "user:alice",
-      "exp": 1790000000,
-      "org_ids": ["<organization-uuid>"],
-      "agent_ids": ["<agent-uuid>"],
-      "permissions": ["tool.approve", "tool.approve.high"]
-    }
-
-- agent_ids: ["*"] grants the permission across all Agents in the listed organizations.
-- Tokens are sent as Authorization: Bearer <JWT>; the UI holds the token only in page memory.
-- Configure APPROVAL_TOKEN_SECRET with a high-entropy secret. If missing, protected writes fail closed with HTTP 503.
-- The token issuer/identity service is external to this repository. This phase validates signed claims; it does not create user accounts, login, MFA, key rotation, or a full organization IAM service.
+The token issuer/identity service remains external to this repository. OrgOS validates signed claims; it does not create user accounts, login, MFA, or mint access tokens. Key IDs and overlapping key rotation are not yet implemented.
 
 ## Immutable approval evidence
 
@@ -71,12 +54,14 @@ Approval records bind the following snapshot into approval_scope_hash:
 
 At execution time, the runtime recomputes the hash and checks it against the approval record. Approval expires after 15 minutes. Revoking or re-issuing a grant increments its revision and invalidates earlier approvals. Audit events record the actor ID and scope hash.
 
-## Explicit remaining boundaries
+## Current boundaries
 
-- General OrgOS APIs are not yet uniformly authenticated or tenant-authorized. This phase protects the approval, grant mutation, and registry mutation routes only. Keep the service behind a trusted network boundary until the broader API authentication layer is complete.
+- Organization scope and route permissions are enforced centrally for business HTTP routes. Resource-level authorization is partial and cross-tenant negative coverage continues to expand.
+- Signed run-scoped worker delegation and per-run revocation are enforced on current Agent/Tool execution and recovery replay paths.
+- Global subject/session/token revocation, complete Sandbox identity isolation, and further execution-boundary race verification are being advanced in [Draft PR #23](https://github.com/ZXQ1227/orgos/pull/23); these changes are not part of main until merged.
 - Tool executor adapters must implement their own downstream idempotency contract before a tool can safely use side_effect_mode=idempotent.
 - Lease fencing prevents stale database writes; it cannot cancel an external side effect already in flight.
-- The Python sandbox remains experimental and is not a hardened hostile-code security boundary.
+- The Python sandbox remains experimental and is not a hardened hostile-code security boundary. The non-local deployment guard remains enabled.
 
 ## Migrations
 

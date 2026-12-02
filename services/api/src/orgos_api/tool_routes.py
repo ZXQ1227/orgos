@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import require_current_agent_scope
 from orgos_api.approval_auth import get_approval_actor, require_scoped_permission
 from orgos_api.config import settings
 from orgos_api.dependencies import get_session
@@ -151,11 +152,12 @@ async def list_tool_calls(
     organization_id: UUID, run_id: UUID, session: AsyncSession = Depends(get_session)
 ) -> list[AgentToolCall]:
     await require_organization(session, organization_id)
-    run = await session.scalar(select(AgentRun.id).where(
+    run = await session.scalar(select(AgentRun).where(
         AgentRun.id == run_id, AgentRun.organization_id == organization_id
     ))
     if run is None:
         raise HTTPException(404, "Execution run not found.")
+    require_current_agent_scope(str(run.agent_id))
     rows = await session.scalars(select(AgentToolCall).where(
         AgentToolCall.run_id == run_id,
         AgentToolCall.organization_id == organization_id,
@@ -237,13 +239,14 @@ async def list_tool_call_audit_events(
     session: AsyncSession = Depends(get_session),
 ) -> list[AuditEvent]:
     await require_organization(session, organization_id)
-    call = await session.scalar(select(AgentToolCall.id).where(
+    call = await session.scalar(select(AgentToolCall).where(
         AgentToolCall.id == call_id,
         AgentToolCall.run_id == run_id,
         AgentToolCall.organization_id == organization_id,
     ))
     if call is None:
         raise HTTPException(404, "Tool call not found.")
+    require_current_agent_scope(str(call.agent_id))
     rows = await session.scalars(select(AuditEvent).where(
         AuditEvent.organization_id == organization_id,
         AuditEvent.aggregate_type == "agent_run",

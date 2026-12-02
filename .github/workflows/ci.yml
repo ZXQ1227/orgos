@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-3-desktop-onboarding"]
+    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
   pull_request:
   workflow_dispatch:
 
@@ -21,18 +21,19 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_DB: orgos
+          POSTGRES_DB: orgos_test
           POSTGRES_USER: orgos
           POSTGRES_PASSWORD: orgos-local-only
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U orgos -d orgos"
+          --health-cmd "pg_isready -U orgos -d orgos_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
     env:
-      DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos
+      DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos_test
+      ORGOS_TEST_DATABASE_URL: postgresql+psycopg://orgos:orgos-local-only@localhost:5432/orgos_test
       AGENT_RUNTIME_API_KEY: ${{ secrets.AGENT_RUNTIME_API_KEY }}
       ORGOS_LIVE_PROVIDER_MODEL: ${{ vars.ORGOS_LIVE_PROVIDER_MODEL }}
     steps:
@@ -83,10 +84,23 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      API_ACCESS_TOKEN_SECRET: ci-api-access-token-secret-at-least-32-characters
+      TOOL_LEASE_SECONDS: 5
+      TOOL_LEASE_HEARTBEAT_SECONDS: 1
+      SANDBOX_EXECUTION_TIMEOUT_SECONDS: 20
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
         run: docker compose config --quiet
+      - name: Generate ephemeral Sandbox signing keys
+        run: |
+          openssl genpkey -algorithm ED25519 -out /tmp/orgos-sandbox-private.pem
+          private_key=$(openssl pkey -in /tmp/orgos-sandbox-private.pem -outform DER | tail -c 32 | base64 -w0 | tr "+/" "-_" | tr -d "=")
+          public_key=$(openssl pkey -in /tmp/orgos-sandbox-private.pem -pubout -outform DER | tail -c 32 | base64 -w0 | tr "+/" "-_" | tr -d "=")
+          echo "SANDBOX_SIGNING_PRIVATE_KEY=$private_key" >> "$GITHUB_ENV"
+          echo "SANDBOX_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+          echo "SANDBOX_PYTHON_ENABLED=true" >> "$GITHUB_ENV"
       - name: Build and start local stack
         run: docker compose up -d --build postgres redis minio api web worker sandbox-socket-init sandbox tool-worker
       - name: Wait for API readiness
@@ -102,11 +116,84 @@ jobs:
           exit 1
       - name: Verify migrated tool registry
         run: |
+          token=$(python - <<'PY'
+          import base64, hashlib, hmac, json, os, time
+          def segment(value):
+              raw = json.dumps(value, separators=(",", ":")).encode()
+              return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+          header = segment({"alg": "HS256", "typ": "JWT"})
+          payload = segment({
+              "iss": "orgos", "aud": "orgos-api", "sub": "ci:compose-smoke",
+              "exp": int(time.time()) + 300, "org_ids": ["*"],
+              "agent_ids": ["*"], "permissions": ["*"], "actor_type": "service",
+          })
+          signed = f"{header}.{payload}".encode()
+          signature = hmac.new(os.environ["API_ACCESS_TOKEN_SECRET"].encode(), signed, hashlib.sha256).digest()
+          print(f"{header}.{payload}." + base64.urlsafe_b64encode(signature).decode().rstrip("="))
+          PY
+          )
           org_id=$(curl --fail --silent --show-error -X POST http://127.0.0.1:8000/api/v1/organizations \
-            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
             -d '{"name":"CI Tool Runtime","slug":"ci-tool-runtime"}' | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
           curl --fail --silent --show-error "http://127.0.0.1:8000/api/v1/organizations/$org_id/tool-registry" \
+            -H "Authorization: Bearer $token" \
             | python -c "import json,sys; tools={x['code']:x for x in json.load(sys.stdin)}; assert tools['calculator']['enabled']; assert not tools['python_sandbox']['enabled']"
+      - name: Execute signed Sandbox Worker E2E and adversarial probes
+        run: |
+          docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e || {
+            docker compose logs --tail=200 tool-worker sandbox
+            exit 1
+          }
+      - name: Crash real Tool Worker at Sandbox issuance and response commit boundaries
+        run: |
+          set -euo pipefail
+          docker compose stop worker tool-worker
+          run_crash_probe() {
+            local crash_point="$1"
+            local call_id
+            local recovery_json
+            local invocation_id
+            call_id=$(docker compose run --rm --no-deps tool-worker python -m orgos_api.worker_crash_e2e --seed | python -c "import json,sys; print(json.load(sys.stdin)['call_id'])")
+            set +e
+            timeout 30s docker compose run --rm --no-deps -e APP_ENV=test -e ORGOS_TEST_CRASH_POINT="$crash_point" tool-worker
+            local crash_status=$?
+            set -e
+            test "$crash_status" -eq 91
+            sleep 6
+            docker compose up -d tool-worker
+            recovery_json=$(docker compose exec -T tool-worker python -m orgos_api.worker_crash_e2e --assert-recovered "$call_id")
+            invocation_id=$(echo "$recovery_json" | python -c "import json,sys; print(json.load(sys.stdin)['invocation_id'])")
+            if [ "$crash_point" = "after_sandbox_response" ]; then
+              docker compose exec -T sandbox python -c "import sqlite3,sys; db=sqlite3.connect('/var/lib/orgos-sandbox/replay.sqlite3'); assert db.execute('SELECT COUNT(*) FROM consumed_invocations WHERE invocation_id = ?', (sys.argv[1],)).fetchone()[0] == 1" "$invocation_id"
+            fi
+            docker compose stop tool-worker
+          }
+          run_crash_probe after_sandbox_invocation_issued
+          run_crash_probe after_sandbox_response
+          docker compose up -d tool-worker
+        
+      - name: Restart Sandbox process without deleting replay state
+        run: |
+          set -euo pipefail
+          docker compose restart sandbox
+          sandbox_id=$(docker compose ps -q sandbox)
+          test -n "$sandbox_id"
+          for attempt in $(seq 1 60); do
+            health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$sandbox_id")
+            if [ "$health" = "healthy" ]; then
+              docker compose exec -T sandbox python -c "import os,stat; path='/run/orgos-sandbox/sandbox.sock'; assert stat.S_ISSOCK(os.stat(path).st_mode)"
+              exit 0
+            fi
+            if [ "$health" = "exited" ] || [ "$health" = "dead" ]; then
+              break
+            fi
+            sleep 1
+          done
+          docker compose ps
+          docker compose logs --tail=200 sandbox
+          exit 1
+      - name: Verify replay is still rejected after Sandbox restart
+        run: docker compose exec -T tool-worker python -m orgos_api.sandbox_e2e --replay-after-restart
       - name: Verify web workbench readiness
         run: |
           for attempt in $(seq 1 30); do

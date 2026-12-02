@@ -4,11 +4,12 @@ import hmac
 import json
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from orgos_api.api_authorization import current_actor_context
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
@@ -23,6 +24,7 @@ from orgos_api.models import (
     Base,
     Organization,
     Role,
+    SandboxInvocation,
     Task,
     ToolDefinition,
     ToolRecoveryCase,
@@ -30,16 +32,29 @@ from orgos_api.models import (
 )
 from orgos_api.recovery_evidence import canonical_evidence_payload
 from orgos_api.tool_recovery import ensure_tool_recovery_case
-from orgos_api.tool_runtime import create_tool_call, execute_tool_call, resume_parent_after_tool_call
-from sqlalchemy import create_engine, select
+from orgos_api.tool_runtime import (
+    create_tool_call,
+    execute_tool_call,
+    recover_interrupted_tool_calls,
+    resume_parent_after_tool_call,
+)
+from orgos_api.worker_identity import create_worker_delegation
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
 
 
 @pytest.fixture(autouse=True)
-def clean_database() -> Iterator[None]:
-    if not settings.database_url:
-        pytest.skip("DATABASE_URL is required for tool recovery integration tests")
-    engine: Engine = create_engine(settings.database_url)
+def worker_delegation_signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        settings,
+        "api_access_token_secret",
+        "recovery-test-delegation-secret-at-least-32-bytes",
+    )
+
+
+@pytest.fixture(autouse=True)
+def clean_database(test_database_url: str) -> Iterator[None]:
+    engine: Engine = create_engine(test_database_url)
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
@@ -55,7 +70,13 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         "sub": "user:recovery-operator",
         "org_ids": [],
         "agent_ids": ["*"],
-        "permissions": ["tool.recovery.manage"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
     }
     monkeypatch.setitem(app.dependency_overrides, get_approval_actor, lambda: actor)
     with TestClient(app) as test_client:
@@ -100,8 +121,9 @@ async def seed_unknown_call() -> tuple[str, str, str]:
             action_hash="a" * 64,
             idempotency_key=f"run-{uuid4()}",
         )
+        tool_code = f"external_action_{uuid4().hex[:8]}"
         tool = ToolDefinition(
-            code="external_action",
+            code=tool_code,
             name="External Action",
             description="Test external side effect",
             version="1.0.0",
@@ -124,6 +146,20 @@ async def seed_unknown_call() -> tuple[str, str, str]:
         )
         session.add_all([run, tool])
         await session.flush()
+        delegation_payload, delegation_signature = create_worker_delegation(
+            {
+                "sub": "user:recovery-initiator",
+                "actor_type": "human",
+                "org_ids": [str(org.id)],
+                "agent_ids": [str(agent.id)],
+                "permissions": ["tool.invoke"],
+            },
+            run.id,
+            org.id,
+            agent.id,
+        )
+        run.delegation_payload = delegation_payload
+        run.delegation_signature = delegation_signature
         grant = AgentToolGrant(
             organization_id=org.id,
             agent_id=agent.id,
@@ -172,21 +208,44 @@ async def seed_unknown_call() -> tuple[str, str, str]:
 
 
 def authorize_org(org_id: str) -> None:
+    authorize_org_as(org_id, "user:recovery-operator")
+
+
+def authorize_org_as(org_id: str, sub: str) -> None:
     app.dependency_overrides[get_approval_actor] = lambda: {
-        "sub": "user:recovery-operator",
+        "sub": sub,
         "org_ids": [org_id],
         "agent_ids": ["*"],
-        "permissions": ["tool.recovery.manage"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
     }
 
 
 def add_evidence(
-    client: TestClient, org_id: str, case_id: str, *, result: dict | None = None
+    client: TestClient,
+    org_id: str,
+    case_id: str,
+    *,
+    result: dict | None = None,
+    observed_at: datetime | None = None,
 ) -> dict:
     authorize_org(org_id)
     secret = "test-only-downstream-hmac-secret-with-32-bytes-minimum"
     settings.recovery_evidence_hmac_keys = json.dumps({f"{org_id}:billing-api": secret})
-    observed_at = datetime.now(UTC)
+    observed_at = observed_at or datetime.now(UTC)
+    with create_engine(settings.database_url).connect() as connection:
+        identity = connection.execute(text(
+            "SELECT calls.id, calls.tool_code, calls.tool_version, calls.idempotency_key, calls.input_hash "
+            "FROM agent_tool_calls AS calls JOIN tool_recovery_cases AS cases "
+            "ON cases.tool_call_id = calls.id WHERE cases.id = :case_id"
+        ), {"case_id": case_id}).mappings().one()
+    receipt_id = "request-991"
+    receipt_outcome = "succeeded" if result is not None else "not_executed"
     details = (
         {"request_id": "request-991", "http_status": 200, "found": True, "result": result}
         if result is not None
@@ -194,6 +253,9 @@ def add_evidence(
     )
     payload = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=UUID(case_id), episode=1,
+        tool_call_id=UUID(str(identity["id"])), tool_code=identity["tool_code"],
+        tool_version=identity["tool_version"], idempotency_key=identity["idempotency_key"],
+        input_hash=identity["input_hash"], receipt_id=receipt_id, outcome=receipt_outcome,
         evidence_type="downstream_lookup", source="billing-api",
         reference="request-991", observed_at=observed_at,
         summary="Provider lookup confirms request was not accepted.", details=details,
@@ -208,11 +270,44 @@ def add_evidence(
             "observed_at": observed_at.isoformat(),
             "summary": "Provider lookup confirms request was not accepted.",
             "details": details,
+            "receipt_id": receipt_id,
+            "outcome": receipt_outcome,
             "signature": signature,
         },
     )
     assert response.status_code == 200, response.text
+    app.dependency_overrides[get_approval_actor] = lambda: {
+        "sub": "user:recovery-approver",
+        "org_ids": [org_id],
+        "agent_ids": ["*"],
+        "permissions": [
+            "tool.recovery.read",
+            "tool.recovery.evidence",
+            "tool.recovery.resolve",
+            "tool.recovery.confirm",
+            "tool.recovery.replay",
+        ],
+    }
     return response.json()
+
+
+@pytest.mark.asyncio
+async def test_evidence_contributor_cannot_resolve_own_recovery_case(
+    client: TestClient,
+) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    authorize_org(org_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_not_executed",
+            "reason": "The evidence contributor must not approve their own conclusion.",
+        },
+    )
+    assert response.status_code == 403
+    assert "independent" in response.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
@@ -304,6 +399,35 @@ async def test_confirmed_success_requires_verified_result_and_records_output_has
 
 
 @pytest.mark.asyncio
+async def test_duplicate_signed_receipt_is_idempotent(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    observed_at = datetime.now(UTC)
+    first = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    event_count = len(first["events"])
+    second = add_evidence(client, org_id, case_id, observed_at=observed_at)
+    assert second["version"] == first["version"]
+    assert len(second["events"]) == event_count
+    assert second["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_not_executed_receipt_cannot_confirm_success(client: TestClient) -> None:
+    org_id, _, case_id = await seed_unknown_call()
+    case = add_evidence(client, org_id, case_id)
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
+        json={
+            "expected_version": case["version"],
+            "outcome": "confirmed_succeeded",
+            "reason": "A non-execution receipt must not confirm success.",
+            "verified_result": {"receipt_id": "receipt-42", "status": "issued"},
+        },
+    )
+    assert response.status_code == 409
+    assert "succeeded receipt" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_unsigned_or_tampered_receipt_cannot_authorize_resolution(
     client: TestClient,
 ) -> None:
@@ -324,6 +448,9 @@ async def test_unsigned_or_tampered_receipt_cannot_authorize_resolution(
     assert response.status_code == 200, response.text
     event = response.json()["events"][-1]
     assert event["payload"]["verification"]["verified"] is False
+    # The resolution decision must come from an operator independent of the
+    # evidence contributors; the unsigned receipt itself authorizes nothing.
+    authorize_org_as(org_id, "user:independent-reviewer")
     resolved = client.post(
         f"/api/v1/organizations/{org_id}/tool-recovery/cases/{case_id}/resolve",
         json={
@@ -515,10 +642,20 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
             revision=1, reason="Live recovery E2E test grant",
         ))
         await session.commit()
-        call = await create_tool_call(
-            session, UUID(org_id), run.id, "calculator",
-            provider_call.arguments, f"live-e2e-{uuid4().hex}",
-        )
+        actor_token = current_actor_context.set({
+            "sub": "user:recovery-e2e",
+            "actor_type": "human",
+            "org_ids": [org_id],
+            "agent_ids": [agent_id],
+            "permissions": ["tool.invoke"],
+        })
+        try:
+            call = await create_tool_call(
+                session, UUID(org_id), run.id, "calculator",
+                provider_call.arguments, f"live-e2e-{uuid4().hex}",
+            )
+        finally:
+            current_actor_context.reset(actor_token)
         call.status = "running"
         await session.commit()
         executed = await execute_tool_call(session, call.id)
@@ -553,6 +690,9 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
     details = {"receipt_id": "calc-receipt-42", "result": actual_result}
     signed = canonical_evidence_payload(
         organization_id=UUID(org_id), case_id=case_id, episode=1,
+        tool_call_id=call_id, tool_code=executed.tool_code,
+        tool_version=executed.tool_version, idempotency_key=executed.idempotency_key,
+        input_hash=executed.input_hash, receipt_id="calc-receipt-42", outcome="succeeded",
         evidence_type="transaction_receipt", source="calculator-receipt",
         reference="calc-receipt-42", observed_at=observed_at,
         summary="The calculator executor returned a completed result.", details=details,
@@ -568,6 +708,8 @@ async def test_live_provider_tool_recovery_end_to_end(client: TestClient) -> Non
             "observed_at": observed_at.isoformat(),
             "summary": "The calculator executor returned a completed result.",
             "details": details,
+            "receipt_id": "calc-receipt-42",
+            "outcome": "succeeded",
             "signature": signature,
         },
     )
@@ -741,3 +883,149 @@ async def test_reopened_case_requires_evidence_from_the_new_episode(
         },
     )
     assert stale_evidence.status_code == 409
+
+
+
+@pytest.mark.asyncio
+async def test_cross_tenant_resource_id_guessing_is_not_found(client: TestClient) -> None:
+    tenant_a, _, case_a = await seed_unknown_call()
+    tenant_b, agent_b, case_b = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_b))
+        )
+        call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == case.tool_call_id)
+        )
+        foreign_run_id = str(call.run_id)
+        foreign_call_id = str(call.id)
+
+    authorize_org(tenant_a)
+    own_case = client.get(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_a}"
+    )
+    assert own_case.status_code == 200, own_case.text
+
+    guessed_case = client.get(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}"
+    )
+    assert guessed_case.status_code == 404
+
+    guessed_resolve = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}/resolve",
+        json={
+            "expected_version": 1,
+            "outcome": "inconclusive",
+            "reason": "Cross-tenant resource ID guessing probe.",
+        },
+    )
+    assert guessed_resolve.status_code == 404
+
+    guessed_evidence = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-recovery/cases/{case_b}/evidence",
+        json={
+            "evidence_type": "downstream_lookup",
+            "source": "billing-api",
+            "reference": "foreign-request",
+            "observed_at": datetime.now(UTC).isoformat(),
+            "summary": "Cross-tenant evidence injection probe.",
+            "details": {"request_id": "foreign-request", "http_status": 404, "found": False},
+            "signature": "sha256=" + ("0" * 64),
+        },
+    )
+    assert guessed_evidence.status_code == 404
+
+    guessed_tool_list = client.get(
+        f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}/tool-calls"
+    )
+    assert guessed_tool_list.status_code == 404
+
+    guessed_grants = client.get(
+        f"/api/v1/organizations/{tenant_a}/agents/{agent_b}/tool-grants"
+    )
+    assert guessed_grants.status_code == 404
+
+    guessed_tool_audit = client.get(
+        f"/api/v1/organizations/{tenant_a}/execution-runs/{foreign_run_id}"
+        f"/tool-calls/{foreign_call_id}/audit-events"
+    )
+    assert guessed_tool_audit.status_code == 404
+
+    guessed_approval = client.post(
+        f"/api/v1/organizations/{tenant_a}/tool-calls/{foreign_call_id}/approval",
+        json={"approved": True, "reason": "Cross-tenant approval probe."},
+    )
+    assert guessed_approval.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_expired_worker_lease_after_possible_side_effect_is_never_auto_replayed(
+    client: TestClient,
+) -> None:
+    organization_id, _, case_id = await seed_unknown_call()
+    factory = get_session_factory()
+    async with factory() as session:
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(ToolRecoveryCase.id == UUID(case_id))
+        )
+        call = await session.scalar(
+            select(AgentToolCall).where(AgentToolCall.id == case.tool_call_id)
+        )
+        await session.delete(case)
+        call.status = "running"
+        call.started_at = datetime.now(UTC) - timedelta(minutes=2)
+        call.completed_at = None
+        call.lease_owner = "crashed-worker:pid-17"
+        call.lease_generation = 17
+        call.lease_heartbeat_at = datetime.now(UTC) - timedelta(minutes=2)
+        call.lease_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        call.error_code = None
+        call.error_message = None
+        original_idempotency_key = call.idempotency_key
+        invocation = SandboxInvocation(
+            invocation_id=str(uuid4()),
+            nonce_hash=hashlib.sha256(uuid4().bytes).hexdigest(),
+            organization_id=call.organization_id,
+            agent_id=call.agent_id,
+            run_id=call.run_id,
+            tool_call_id=call.id,
+            tool_code=call.tool_code,
+            tool_version=call.tool_version,
+            input_hash=call.input_hash,
+            revocation_generation=0,
+            status="issued",
+            expires_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+        session.add(invocation)
+        await session.commit()
+
+    async with factory() as session:
+        recovered = await recover_interrupted_tool_calls(session)
+        assert recovered == 1
+
+    async with factory() as session:
+        call = await session.scalar(
+            select(AgentToolCall).where(
+                AgentToolCall.organization_id == UUID(organization_id),
+                AgentToolCall.idempotency_key == original_idempotency_key,
+            )
+        )
+        case = await session.scalar(
+            select(ToolRecoveryCase).where(
+                ToolRecoveryCase.organization_id == UUID(organization_id),
+                ToolRecoveryCase.tool_call_id == call.id,
+            )
+        )
+        invocation = await session.scalar(
+            select(SandboxInvocation).where(SandboxInvocation.tool_call_id == call.id)
+        )
+        assert call.status == "unknown_outcome"
+        assert call.lease_owner is None
+        assert call.lease_expires_at is None
+        assert call.error_code == "tool_worker_interrupted"
+        assert case is not None and case.status == "open"
+        assert call.idempotency_key == original_idempotency_key
+        assert invocation.status == "unknown_outcome"
+        assert await recover_interrupted_tool_calls(session) == 0
+        assert call.status != "queued"
