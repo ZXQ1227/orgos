@@ -9,6 +9,7 @@ from orgos_api.worker_identity import (
     WorkerDelegationRevoked,
     create_worker_delegation,
     verify_worker_delegation,
+    verify_worker_delegation_provenance,
 )
 
 
@@ -262,3 +263,67 @@ def test_wildcard_source_permissions_are_attenuated_for_worker(
     actor = verify_worker_delegation(run)
 
     assert actor["permissions"] == ["org.read", "org.write", "tool.invoke"]
+
+
+
+def test_historical_provenance_accepts_expired_but_validly_signed_delegation(
+    delegation_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orgos_api.worker_identity as worker_identity
+
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:alice",
+            "actor_type": "human",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["org.read"],
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    run = SimpleNamespace(
+        id=run_id,
+        organization_id=organization_id,
+        agent_id=agent_id,
+        delegation_payload=payload,
+        delegation_signature=signature,
+    )
+    monkeypatch.setattr(worker_identity.time, "time", lambda: payload["exp"] + 3600)
+
+    actor = verify_worker_delegation_provenance(run)
+
+    assert actor["sub"] == "user:alice"
+    assert actor["actor_type"] == "human"
+    with pytest.raises(WorkerDelegationError, match="expired"):
+        verify_worker_delegation(run)
+
+
+def test_historical_provenance_rejects_revoked_delegation(
+    delegation_secret: str,
+) -> None:
+    run_id, organization_id, agent_id = uuid4(), uuid4(), uuid4()
+    payload, signature = create_worker_delegation(
+        {
+            "sub": "user:alice",
+            "org_ids": ["*"],
+            "agent_ids": ["*"],
+            "permissions": ["org.read"],
+        },
+        run_id,
+        organization_id,
+        agent_id,
+    )
+    run = SimpleNamespace(
+        id=run_id,
+        organization_id=organization_id,
+        agent_id=agent_id,
+        delegation_payload=payload,
+        delegation_signature=signature,
+        delegation_revoked_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(WorkerDelegationRevoked, match="revoked"):
+        verify_worker_delegation_provenance(run)
