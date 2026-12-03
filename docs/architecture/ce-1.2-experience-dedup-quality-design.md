@@ -111,6 +111,28 @@ Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing o
 
 Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
 
+### Current extractor compatibility and v2 semantic split
+
+Code inspection of `ce1-deterministic-v1` establishes an important compatibility fact: its current fingerprint input already includes `organization_id`, `owner_issuer`, `owner_subject_id`, `source_agent_id`, `experience_type`, and the entire `details_json`. It does not include `owner_actor_type`. Its content hash includes title, summary, and all details. Therefore the v2 contract above is a deliberate new namespace, not a description of the existing v1 implementation. Do not reinterpret or rewrite stored v1 hashes.
+
+For the current execution/failure extractor, the proposed v2 boundary is:
+
+| Data | Canonical Pattern | Run Occurrence |
+| --- | --- | --- |
+| `experience_type` | Included | Repeated as a reference/context field only |
+| terminal outcome (`completed`, `failed`, `cancelled`, `rejected`) | Included | Also recorded as the observed outcome |
+| distinct tool codes | Sorted, deduplicated set included | Exact observed list/count may be retained separately |
+| event type sequence | Not included in raw order | Allowlisted sequence or bounded histogram retained as observation |
+| attempt count | Excluded | Included |
+| retry event count | Excluded | Included |
+| failed tool event count | Excluded | Included |
+| Run/job/Agent IDs, timestamps, evidence IDs | Excluded | Stored only in their existing occurrence/evidence identity fields |
+| title and summary | Deterministic presentation derived from canonical pattern, not fingerprint inputs | Not used as identity |
+
+The v2 canonical content hash must cover only the normalized pattern payload. The occurrence observation hash must cover only its allowlisted observation payload. The Experience row must no longer treat run-varying counters as canonical `details_json`; the occurrence schema needs an explicit bounded `observation_json` plus `observation_hash` (or an equivalently immutable structured representation) before v2 writes are enabled. Do not store raw event payloads, prompts, tool inputs/outputs, or deliverable bodies in either structure.
+
+Because the current extractor's `details_json` is observation-heavy, a safe rollout requires an additive migration and dual-read period: preserve v1 Experience content and hashes; add versioned fingerprint metadata and occurrence observation fields; write v2 only after deterministic normalization and golden vectors exist; never merge legacy v1 rows automatically. Existing v1 Evidence references remain attached to their original Occurrences.
+
 ### Conflict and retry semantics
 
 - A matching canonical identity with matching semantic content resolves to the existing Experience and appends a new Occurrence plus its Evidence.
