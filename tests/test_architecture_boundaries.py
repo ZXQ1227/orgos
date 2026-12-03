@@ -45,6 +45,22 @@ def test_destructive_integration_fixtures_require_validated_test_database() -> N
                     ), (
                         f"{source} destructive DB fixture must depend on validated test_database_url"
                     )
+                    yield_node = next(
+                        (item for item in ast.walk(fixture) if isinstance(item, ast.Yield)),
+                        None,
+                    )
+                    assert yield_node is not None, (
+                        f"{source} destructive DB fixture must yield before test execution"
+                    )
+                    assert all(
+                        node.lineno < yield_node.lineno
+                        for node in ast.walk(fixture)
+                        if isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr in {"drop_all", "truncate"}
+                    ), (
+                        f"{source} must not destroy the shared database during fixture teardown"
+                    )
 
 
 def test_web_api_proxy_forwards_authorization_header() -> None:
