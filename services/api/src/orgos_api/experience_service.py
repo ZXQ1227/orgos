@@ -408,11 +408,16 @@ async def process_extraction_job(
 
         # Reacquire the source Run lock only at the commit boundary. This lets
         # Run revocation complete while deterministic extraction is in progress.
-        run = await session.scalar(select(AgentRun).where(
-            AgentRun.id == job.source_run_id,
-            AgentRun.organization_id == job.organization_id,
-            AgentRun.agent_id == job.source_agent_id,
-        ).with_for_update())
+        run = await session.scalar(
+            select(AgentRun)
+            .where(
+                AgentRun.id == job.source_run_id,
+                AgentRun.organization_id == job.organization_id,
+                AgentRun.agent_id == job.source_agent_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if run is None or run.status not in TERMINAL_RUN_STATUSES:
             raise WorkerDelegationRevoked("Source Run is no longer available.")
         if run.delegation_revoked_at is not None:
@@ -481,6 +486,17 @@ async def process_extraction_job(
         await session.commit()
         return True
 
+    # Acquire the fenced Job transition before inserting child rows. The
+    # conditional UPDATE locks the Job row while the short persistence
+    # transaction writes Experiences and evidence, preventing FK key-share
+    # locks from making an expired lease appear unavailable to SKIP LOCKED.
+    # The status update and all output rows still commit or roll back together.
+    if not await _finalize_job_with_fencing(
+        session, job, worker_id, lease_generation
+    ):
+        await session.rollback()
+        return False
+
     for record in records:
         experience = Experience(
             organization_id=job.organization_id,
@@ -513,11 +529,6 @@ async def process_extraction_job(
             event_type="experience.record_created",
             payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
         ))
-    if not await _finalize_job_with_fencing(
-        session, job, worker_id, lease_generation
-    ):
-        await session.rollback()
-        return False
     session.add(AgentRunEvent(
         organization_id=job.organization_id,
         run_id=run.id,
