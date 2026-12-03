@@ -5,8 +5,10 @@ import Darwin
 
 final class SupervisorSocketIntegrationTests: XCTestCase {
     func testRealUnixSocketRequestResponseRoundTrip() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("orgos-ipc-\(UUID().uuidString)", isDirectory: true)
+        // sockaddr_un.sun_path is short on macOS (104 bytes). Foundation's
+        // per-user temporary directory can exceed that limit on hosted CI runners.
+        let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("oi-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -29,8 +31,10 @@ final class SupervisorSocketIntegrationTests: XCTestCase {
     }
 
     func testSocketRejectsMalformedRequestAndRemainsAvailable() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("orgos-ipc-\(UUID().uuidString)", isDirectory: true)
+        // sockaddr_un.sun_path is short on macOS (104 bytes). Foundation's
+        // per-user temporary directory can exceed that limit on hosted CI runners.
+        let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("oi-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
