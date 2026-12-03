@@ -3,13 +3,13 @@ import Foundation
 public protocol RuntimeBackend: Sendable {
     var identifier: String { get }
     func inspect() async throws -> RuntimeObservedState
-    func start() async throws
-    func stop() async throws
+    func start(deadline: Date?) async throws
+    func stop(deadline: Date?) async throws
     func health() async throws -> [ComponentHealth]
 }
 
-/// P2.1 deliberately ships no production Runtime backend. This adapter makes
-/// the missing implementation explicit instead of reporting fake success.
+/// P2.1 intentionally has no production backend. The Supervisor owns lifecycle
+/// policy; a backend owns process/VM-specific execution and must honor deadlines.
 public struct UnconfiguredRuntimeBackend: RuntimeBackend {
     public let identifier = "unconfigured"
 
@@ -19,11 +19,11 @@ public struct UnconfiguredRuntimeBackend: RuntimeBackend {
         .notInstalled
     }
 
-    public func start() async throws {
+    public func start(deadline: Date?) async throws {
         throw RuntimeBackendError.notConfigured
     }
 
-    public func stop() async throws {
+    public func stop(deadline: Date?) async throws {
         throw RuntimeBackendError.notConfigured
     }
 
@@ -34,11 +34,14 @@ public struct UnconfiguredRuntimeBackend: RuntimeBackend {
 
 public enum RuntimeBackendError: LocalizedError {
     case notConfigured
+    case deadlineExceeded
 
     public var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Runtime Backend 尚未配置。P2.1 只提供 Supervisor 控制面。"
+            return "Runtime Backend 尚未配置。Supervisor 只提供控制面。"
+        case .deadlineExceeded:
+            return "Runtime Backend operation deadline exceeded."
         }
     }
 }
