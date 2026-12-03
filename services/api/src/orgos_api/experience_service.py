@@ -366,14 +366,14 @@ async def process_extraction_job(
         return False
     if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
         return False
-    # Serialize extraction with revoke_run_delegation(), which takes the same
-    # AgentRun row lock before setting delegation_revoked_at. The lock is held
-    # through Experience/Evidence/Event commit, defining the revocation boundary.
+    # Revocation is rechecked under a short Run lock immediately before commit.
+    # Read source metadata without holding the Run lock across extraction.
+    # The Run row is locked again at the commit boundary before persisting output.
     run = await session.scalar(select(AgentRun).where(
         AgentRun.id == job.source_run_id,
         AgentRun.organization_id == job.organization_id,
         AgentRun.agent_id == job.source_agent_id,
-    ).with_for_update())
+    ))
     if run is None or run.status not in TERMINAL_RUN_STATUSES or run.delegation_revoked_at is not None:
         finalized = await _finalize_job_failure_with_fencing(
             session,
@@ -403,9 +403,24 @@ async def process_extraction_job(
             or provenance["sub"] != job.owner_subject_id
         ):
             raise WorkerDelegationError("Source owner mismatch.")
-        await assert_identity_active(provenance, session, job.organization_id)
         from orgos_api.experience_extractor import extract_experiences
         records = await extract_experiences(session, run, job)
+
+        # Reacquire the source Run lock only at the commit boundary. This lets
+        # Run revocation complete while deterministic extraction is in progress.
+        run = await session.scalar(select(AgentRun).where(
+            AgentRun.id == job.source_run_id,
+            AgentRun.organization_id == job.organization_id,
+            AgentRun.agent_id == job.source_agent_id,
+        ).with_for_update())
+        if run is None or run.status not in TERMINAL_RUN_STATUSES:
+            raise WorkerDelegationRevoked("Source Run is no longer available.")
+        if run.delegation_revoked_at is not None:
+            raise WorkerDelegationRevoked("Source Run delegation was revoked.")
+
+        # Identity revocation is likewise checked at the commit boundary, so
+        # its shared subject lock is held only for the short persistence phase.
+        await assert_identity_active(provenance, session, job.organization_id)
         if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
             raise RuntimeError("Experience extraction lease expired before commit.")
     except Exception as exc:
@@ -428,6 +443,8 @@ async def process_extraction_job(
         error_code = (
             "source_identity_inactive"
             if isinstance(exc, HTTPException) and exc.status_code in {401, 403}
+            else "source_run_revoked"
+            if isinstance(exc, WorkerDelegationRevoked)
             else "source_provenance_invalid"
             if isinstance(exc, WorkerDelegationError)
             else "experience_extraction_failed"
