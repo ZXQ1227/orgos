@@ -94,8 +94,26 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Resolve the live database name by its constrained columns. This mirrors
+    # the upgrade path and avoids assuming how the active naming convention
+    # materialized the explicitly requested constraint name.
+    occurrence_constraint = next(
+        (
+            constraint["name"]
+            for constraint in sa.inspect(op.get_bind()).get_unique_constraints(
+                "experience_evidence_refs"
+            )
+            if constraint["column_names"]
+            == ["occurrence_id", "source_type", "source_id"]
+        ),
+        None,
+    )
+    if occurrence_constraint is None:
+        raise RuntimeError(
+            "Expected occurrence-scoped Evidence uniqueness constraint not found"
+        )
     op.drop_constraint(
-        "uq_experience_evidence_occurrence_source",
+        occurrence_constraint,
         "experience_evidence_refs",
         type_="unique",
     )
