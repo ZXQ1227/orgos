@@ -131,7 +131,7 @@ async def create_extraction_job(
             payload={"run_id": str(run.id), "agent_id": str(run.agent_id)},
         ))
         await session.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await session.rollback()
         key_owner = await session.scalar(
             select(ExperienceExtractionJob).where(
