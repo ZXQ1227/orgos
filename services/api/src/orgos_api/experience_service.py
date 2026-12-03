@@ -1,0 +1,341 @@
+"""Application service for owner-scoped CE-1 experience extraction."""
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.api_authorization import current_actor_context
+from orgos_api.identity_revocation import assert_identity_active
+from orgos_api.models import (
+    AgentRun, AgentRunEvent, AuditEvent, Experience, ExperienceEvidenceRef,
+    ExperienceExtractionJob, Task,
+)
+from orgos_api.worker_identity import (
+    WorkerDelegationError, verify_worker_delegation_provenance,
+)
+
+EXTRACTOR_VERSION = "ce1-deterministic-v1"
+TERMINAL_RUN_STATUSES = {"completed", "failed"}
+
+
+def _current_human() -> dict:
+    actor = current_actor_context.get()
+    if actor is None or actor.get("actor_type", "human") != "human":
+        raise HTTPException(403, "Personal experiences require a human principal.")
+    return actor
+
+
+async def create_extraction_job(
+    session: AsyncSession,
+    organization_id: UUID,
+    task_id: UUID,
+    run_id: UUID,
+    idempotency_key: str,
+) -> ExperienceExtractionJob:
+    actor = _current_human()
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == run_id,
+            AgentRun.task_id == task_id,
+            AgentRun.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if run is None:
+        raise HTTPException(404, "Execution run not found.")
+    if run.status not in TERMINAL_RUN_STATUSES:
+        raise HTTPException(409, "Experience extraction requires a completed or failed Run.")
+    try:
+        provenance = verify_worker_delegation_provenance(run)
+    except WorkerDelegationError as exc:
+        raise HTTPException(409, "Run provenance is unavailable or revoked.") from exc
+    if (
+        provenance["actor_type"] != "human"
+        or provenance["sub"] != actor["sub"]
+        or provenance["iss"] != actor.get("iss", "orgos")
+    ):
+        raise HTTPException(404, "Execution run not found.")
+    await assert_identity_active(provenance, session, organization_id)
+
+    existing = await session.scalar(
+        select(ExperienceExtractionJob).where(
+            ExperienceExtractionJob.organization_id == organization_id,
+            ExperienceExtractionJob.source_run_id == run_id,
+            ExperienceExtractionJob.extractor_version == EXTRACTOR_VERSION,
+        )
+    )
+    if existing is not None:
+        if existing.idempotency_key != idempotency_key:
+            raise HTTPException(409, "This Run already has an extraction job.")
+        return existing
+
+    task = await session.scalar(
+        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
+    )
+    if task is None:
+        raise HTTPException(404, "Execution run not found.")
+    now = datetime.now(UTC)
+    job = ExperienceExtractionJob(
+        id=uuid4(),
+        organization_id=organization_id,
+        source_run_id=run.id,
+        source_agent_id=run.agent_id,
+        owner_issuer=provenance["iss"],
+        owner_subject_id=provenance["sub"],
+        owner_actor_type="human",
+        requested_by=actor["sub"],
+        extractor_version=EXTRACTOR_VERSION,
+        idempotency_key=idempotency_key,
+        status="queued",
+        next_attempt_at=now,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(AgentRunEvent(
+        organization_id=organization_id,
+        run_id=run.id,
+        event_type="experience.extraction_requested",
+        payload={"job_id": str(job.id), "extractor_version": EXTRACTOR_VERSION},
+    ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="experience.extraction.requested",
+        aggregate_type="experience_extraction_job",
+        aggregate_id=job.id,
+        payload={"run_id": str(run.id), "agent_id": str(run.agent_id)},
+    ))
+    await session.commit()
+    await session.refresh(job)
+    return job
+
+
+async def get_owned_job(
+    session: AsyncSession, organization_id: UUID, job_id: UUID
+) -> ExperienceExtractionJob:
+    actor = _current_human()
+    job = await session.scalar(select(ExperienceExtractionJob).where(
+        ExperienceExtractionJob.id == job_id,
+        ExperienceExtractionJob.organization_id == organization_id,
+        ExperienceExtractionJob.owner_issuer == actor.get("iss", "orgos"),
+        ExperienceExtractionJob.owner_subject_id == actor["sub"],
+    ))
+    if job is None:
+        raise HTTPException(404, "Experience extraction job not found.")
+    return job
+
+
+async def list_owned_experiences(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    agent_id: UUID | None = None,
+    status: str | None = None,
+    experience_type: str | None = None,
+    limit: int = 50,
+) -> list[Experience]:
+    actor = _current_human()
+    query = select(Experience).where(
+        Experience.organization_id == organization_id,
+        Experience.owner_issuer == actor.get("iss", "orgos"),
+        Experience.owner_subject_id == actor["sub"],
+    )
+    if agent_id is not None:
+        query = query.where(Experience.source_agent_id == agent_id)
+    if status is not None:
+        query = query.where(Experience.status == status)
+    if experience_type is not None:
+        query = query.where(Experience.experience_type == experience_type)
+    rows = await session.scalars(query.order_by(Experience.created_at.desc()).limit(limit))
+    return list(rows.all())
+
+
+async def get_owned_experience(
+    session: AsyncSession, organization_id: UUID, experience_id: UUID
+) -> Experience:
+    actor = _current_human()
+    item = await session.scalar(select(Experience).where(
+        Experience.id == experience_id,
+        Experience.organization_id == organization_id,
+        Experience.owner_issuer == actor.get("iss", "orgos"),
+        Experience.owner_subject_id == actor["sub"],
+    ))
+    if item is None:
+        raise HTTPException(404, "Experience not found.")
+    return item
+
+
+async def decide_experience(
+    session: AsyncSession,
+    organization_id: UUID,
+    experience_id: UUID,
+    decision: str,
+    reason: str | None,
+    expected_version: int,
+) -> Experience:
+    actor = _current_human()
+    item = await session.scalar(select(Experience).where(
+        Experience.id == experience_id,
+        Experience.organization_id == organization_id,
+        Experience.owner_issuer == actor.get("iss", "orgos"),
+        Experience.owner_subject_id == actor["sub"],
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Experience not found.")
+    if item.version != expected_version:
+        raise HTTPException(409, "Experience version conflict.")
+    if item.status != "pending_review":
+        raise HTTPException(409, "Only pending experiences can be reviewed.")
+    item.status = "accepted" if decision == "accept" else "rejected"
+    item.version += 1
+    item.updated_at = datetime.now(UTC)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action=f"experience.{item.status}",
+        aggregate_type="experience",
+        aggregate_id=item.id,
+        payload={"reason": reason, "version": item.version},
+    ))
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+async def process_extraction_job(
+    session: AsyncSession, job_id: UUID, worker_id: str, lease_generation: int
+) -> bool:
+    job = await session.scalar(select(ExperienceExtractionJob).where(
+        ExperienceExtractionJob.id == job_id
+    ).with_for_update())
+    if (
+        job is None or job.status != "running" or job.lease_owner != worker_id
+        or job.lease_generation != lease_generation
+        or job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC)
+    ):
+        return False
+    run = await session.scalar(select(AgentRun).where(
+        AgentRun.id == job.source_run_id,
+        AgentRun.organization_id == job.organization_id,
+        AgentRun.agent_id == job.source_agent_id,
+    ))
+    if run is None or run.status not in TERMINAL_RUN_STATUSES or run.delegation_revoked_at is not None:
+        job.status = "failed"
+        job.error_code = "source_unavailable"
+        job.error_message = "The source Run is unavailable or revoked."
+        job.completed_at = datetime.now(UTC)
+        job.lease_owner = None
+        job.lease_expires_at = None
+        await session.commit()
+        return True
+    try:
+        provenance = verify_worker_delegation_provenance(run)
+        if (
+            provenance["actor_type"] != "human"
+            or provenance["iss"] != job.owner_issuer
+            or provenance["sub"] != job.owner_subject_id
+        ):
+            raise WorkerDelegationError("Source owner mismatch.")
+        await assert_identity_active(provenance, session, job.organization_id)
+        from orgos_api.experience_extractor import extract_experiences
+        records = await extract_experiences(session, run, job)
+    except Exception as exc:
+        job.attempt_count += 1
+        job.error_code = "experience_extraction_failed"
+        job.error_message = type(exc).__name__
+        job.lease_owner = None
+        job.lease_expires_at = None
+        if job.attempt_count >= job.max_attempts:
+            job.status = "failed"
+            job.completed_at = datetime.now(UTC)
+            event_type = "experience.extraction_failed"
+        else:
+            job.status = "queued"
+            job.next_attempt_at = datetime.now(UTC) + timedelta(seconds=min(300, 2 ** job.attempt_count * 5))
+            event_type = "experience.extraction_retry_scheduled"
+        session.add(AgentRunEvent(
+            organization_id=job.organization_id,
+            run_id=job.source_run_id,
+            event_type=event_type,
+            payload={"job_id": str(job.id), "error_code": job.error_code},
+        ))
+        await session.commit()
+        return True
+
+    for record in records:
+        experience = Experience(
+            organization_id=job.organization_id,
+            extraction_job_id=job.id,
+            source_run_id=run.id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type="human",
+            experience_type=record["experience_type"],
+            title=record["title"],
+            summary=record["summary"],
+            details_json=record["details_json"],
+            confidence=record["confidence"],
+            fingerprint=record["fingerprint"],
+            content_hash=record["content_hash"],
+            extractor_version=job.extractor_version,
+        )
+        session.add(experience)
+        await session.flush()
+        for ref in record["evidence"]:
+            session.add(ExperienceEvidenceRef(
+                organization_id=job.organization_id,
+                experience_id=experience.id,
+                **ref,
+            ))
+        session.add(AgentRunEvent(
+            organization_id=job.organization_id,
+            run_id=run.id,
+            event_type="experience.record_created",
+            payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
+        ))
+    job.status = "completed"
+    job.attempt_count += 1
+    job.completed_at = datetime.now(UTC)
+    job.lease_owner = None
+    job.lease_expires_at = None
+    session.add(AgentRunEvent(
+        organization_id=job.organization_id,
+        run_id=run.id,
+        event_type="experience.extraction_completed",
+        payload={"job_id": str(job.id), "record_count": len(records)},
+    ))
+    await session.commit()
+    return True
+
+
+async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seconds: int = 120):
+    now = datetime.now(UTC)
+    job = await session.scalar(select(ExperienceExtractionJob).where(
+        (
+            (ExperienceExtractionJob.status == "queued")
+            & ((ExperienceExtractionJob.next_attempt_at.is_(None)) | (ExperienceExtractionJob.next_attempt_at <= now))
+        )
+        | (
+            (ExperienceExtractionJob.status == "running")
+            & (ExperienceExtractionJob.lease_expires_at < now)
+        )
+    ).order_by(ExperienceExtractionJob.created_at).with_for_update(skip_locked=True).limit(1))
+    if job is None:
+        return None
+    job.status = "running"
+    job.lease_owner = worker_id
+    job.lease_generation += 1
+    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    job.started_at = job.started_at or now
+    session.add(AgentRunEvent(
+        organization_id=job.organization_id,
+        run_id=job.source_run_id,
+        event_type="experience.extraction_started",
+        payload={"job_id": str(job.id), "lease_generation": job.lease_generation},
+    ))
+    await session.commit()
+    return job.id, job.lease_generation
