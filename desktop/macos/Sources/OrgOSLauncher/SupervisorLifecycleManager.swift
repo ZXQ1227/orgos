@@ -31,13 +31,18 @@ final class SupervisorLifecycleManager {
 
         let installedHelper = root.appendingPathComponent("bin/orgos-runtime-supervisor")
         let stagedHelper = root.appendingPathComponent("bin/orgos-runtime-supervisor.new")
-        try? fileManager.removeItem(at: stagedHelper)
-        try fileManager.copyItem(at: helper, to: stagedHelper)
-        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagedHelper.path)
-        if fileManager.fileExists(atPath: installedHelper.path) {
-            _ = try fileManager.replaceItemAt(installedHelper, withItemAt: stagedHelper)
-        } else {
-            try fileManager.moveItem(at: stagedHelper, to: installedHelper)
+        let oldData = try? Data(contentsOf: installedHelper)
+        let newData = try Data(contentsOf: helper)
+        let helperChanged = oldData != newData
+        if helperChanged {
+            try? fileManager.removeItem(at: stagedHelper)
+            try newData.write(to: stagedHelper, options: .atomic)
+            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagedHelper.path)
+            if fileManager.fileExists(atPath: installedHelper.path) {
+                _ = try fileManager.replaceItemAt(installedHelper, withItemAt: stagedHelper)
+            } else {
+                try fileManager.moveItem(at: stagedHelper, to: installedHelper)
+            }
         }
 
         try fileManager.createDirectory(at: launchAgents, withIntermediateDirectories: true)
@@ -58,6 +63,10 @@ final class SupervisorLifecycleManager {
         let domain = "gui/\(getuid())"
         if (try? runLaunchctl(["print", "\(domain)/\(label)"])) == nil {
             _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
+        } else if helperChanged {
+            // The on-disk executable has changed, but launchd may still have the
+            // old process mapped. Restart only on an actual binary change.
+            _ = try runLaunchctl(["kickstart", "-k", "\(domain)/\(label)"])
         }
     }
 
@@ -81,9 +90,18 @@ final class SupervisorLifecycleManager {
     func status() async throws -> SupervisorResponse {
         let client = SupervisorIPCClient(socketURL: socketURL, timeout: 3)
         let request = SupervisorRequest(operation: "GetStatus")
-        return try await Task.detached(priority: .utility) {
-            try client.send(request)
-        }.value
+        var lastError: Error?
+        for _ in 0..<20 {
+            do {
+                return try await Task.detached(priority: .utility) {
+                    try client.send(request)
+                }.value
+            } catch {
+                lastError = error
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        throw lastError ?? SupervisorLifecycleError.launchctl("Supervisor IPC did not become ready.")
     }
 
     private func bundledHelperURL() throws -> URL {
