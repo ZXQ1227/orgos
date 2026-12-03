@@ -56,8 +56,37 @@ wait_for_pid() {
     output="$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null || true)"
     pid="$(printf '%s\n' "$output" | awk '/^[[:space:]]*pid = / {print $3; exit}')"
     if [[ -n "$pid" && "$pid" != "$previous_pid" && -S "$SOCKET" ]]; then
-      printf '%s' "$pid"
-      return 0
+      if python3 - "$SOCKET" <<'PY'
+import json, socket, sys, uuid
+client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+client.settimeout(1)
+try:
+    client.connect(sys.argv[1])
+    request_id = str(uuid.uuid4())
+    client.sendall((json.dumps({
+        "protocolVersion": 1,
+        "requestID": request_id,
+        "operation": "GetStatus",
+        "runtimeID": "local"
+    }) + "\\n").encode())
+    data = b""
+    while b"\\n" not in data and len(data) < 65536:
+        chunk = client.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    response = json.loads(data.split(b"\\n", 1)[0])
+    if response.get("requestID") != request_id or response.get("success") is not True:
+        raise SystemExit(1)
+except Exception:
+    raise SystemExit(1)
+finally:
+    client.close()
+PY
+      then
+        printf '%s' "$pid"
+        return 0
+      fi
     fi
     sleep 0.25
   done
