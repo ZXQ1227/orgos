@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "orgos-runtime-supervisor", targets: ["OrgOSRuntimeSupervisor"])
     ],
     targets: [
-        .executableTarget(name: "OrgOSLauncher"),
+        .executableTarget(name: "OrgOSLauncher", dependencies: ["OrgOSSupervisorCore"]),
         .target(name: "OrgOSSupervisorCore"),
         .executableTarget(
             name: "OrgOSRuntimeSupervisor",
