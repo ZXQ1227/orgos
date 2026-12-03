@@ -1,0 +1,109 @@
+import Foundation
+import OrgOSSupervisorCore
+
+/// Owns only the user LaunchAgent registration and IPC connection.
+/// It never owns or terminates the Supervisor process when the UI closes.
+@MainActor
+final class SupervisorLifecycleManager {
+    private let fileManager = FileManager.default
+    private let label = "com.orgos.runtime-supervisor"
+    private var root: URL {
+        fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OrgOS", isDirectory: true)
+    }
+    private var socketURL: URL { root.appendingPathComponent("run/runtime-supervisor.sock") }
+    private var launchAgents: URL {
+        fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+    }
+    private var plistURL: URL { launchAgents.appendingPathComponent("\(label).plist") }
+
+    func ensureLoaded() async throws {
+        let helper = try bundledHelperURL()
+        try fileManager.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        try fileManager.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        try fileManager.createDirectory(at: root.appendingPathComponent("runtime"), withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        try fileManager.createDirectory(at: root.appendingPathComponent("logs/supervisor"), withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+
+        let installedHelper = root.appendingPathComponent("bin/orgos-runtime-supervisor")
+        if !fileManager.fileExists(atPath: installedHelper.path) {
+            try fileManager.copyItem(at: helper, to: installedHelper)
+            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installedHelper.path)
+        }
+
+        try fileManager.createDirectory(at: launchAgents, withIntermediateDirectories: true)
+        if !fileManager.fileExists(atPath: plistURL.path) {
+            let programArguments = [installedHelper.path]
+            let plist: [String: Any] = [
+                "Label": label,
+                "ProgramArguments": programArguments,
+                "RunAtLoad": true,
+                "KeepAlive": true,
+                "ProcessType": "Background",
+                "ThrottleInterval": 5,
+                "StandardOutPath": root.appendingPathComponent("logs/supervisor/stdout.log").path,
+                "StandardErrorPath": root.appendingPathComponent("logs/supervisor/stderr.log").path
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: plistURL, options: .atomic)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        }
+
+        let domain = "gui/\(getuid())"
+        if (try? runLaunchctl(["print", "\(domain)/\(label)"])) == nil {
+            _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
+        }
+    }
+
+    func status() async throws -> SupervisorResponse {
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 3)
+        let request = SupervisorRequest(operation: "GetStatus")
+        return try await Task.detached(priority: .utility) {
+            try client.send(request)
+        }.value
+    }
+
+    private func bundledHelperURL() throws -> URL {
+        guard let resourceURL = Bundle.main.resourceURL else {
+            throw SupervisorLifecycleError.helperMissing
+        }
+        let url = resourceURL.appendingPathComponent("orgos-runtime-supervisor")
+        guard fileManager.isExecutableFile(atPath: url.path) else {
+            throw SupervisorLifecycleError.helperMissing
+        }
+        return url
+    }
+
+    @discardableResult
+    private func runLaunchctl(_ arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        guard process.terminationStatus == 0 else {
+            throw SupervisorLifecycleError.launchctl(text.isEmpty ? "launchctl exited \(process.terminationStatus)" : text)
+        }
+        return text
+    }
+}
+
+private enum SupervisorLifecycleError: LocalizedError {
+    case helperMissing
+    case launchctl(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .helperMissing: return "OrgOS Runtime Supervisor helper is missing from the application bundle."
+        case .launchctl(let detail): return "Could not register OrgOS Runtime Supervisor: \(detail)"
+        }
+    }
+}
