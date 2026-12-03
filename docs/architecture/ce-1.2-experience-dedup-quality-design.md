@@ -155,3 +155,18 @@ Every migration must have a tested downgrade. Do not combine schema backfill, de
 - Extraction confidence is not presented as calibrated quality.
 - No Skill is created, published, installed, or enabled by this phase.
 - PostgreSQL migration, downgrade, concurrency, revocation-race, and evidence-integrity tests pass.
+
+## 9. CE-1.2.1 implementation status
+
+### Occurrence Foundation
+
+Implemented in migration `0024_experience_occurrences`:
+
+- Adds the append-only-by-contract `experience_occurrences` record with organization, canonical Experience, extraction job, source Run, source Agent, fingerprint, observation time, and creation time.
+- Backfills exactly one initial occurrence for every existing Experience, preserving the Experience creation timestamp as both `observed_at` and the occurrence creation timestamp.
+- Enforces one occurrence per canonical Experience per source Run.
+- Adds organization/Run and extraction-job/fingerprint lookup indexes.
+- The migration does not yet move Evidence ownership, change extraction writes, or enable cross-Run canonical deduplication. Those remain separate follow-up steps.
+
+The first implementation migration deliberately leaves the current Evidence read path unchanged. Before Evidence is switched to Occurrence ownership, the next migration must add and backfill `occurrence_id`, validate every reference, and only then enforce non-null ownership. Runtime writes must create the occurrence and its Evidence in the same transaction.
+
