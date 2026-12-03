@@ -2,8 +2,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-import pytest
 from fastapi import HTTPException
+import pytest
+
+from orgos_api import HTTPException
 
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.experience_service import archive_experience
