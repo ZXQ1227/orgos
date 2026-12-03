@@ -428,7 +428,8 @@ async def process_extraction_job(
             else "experience_extraction_failed"
         )
         terminal_failure = permanent_failure or job.attempt_count >= job.max_attempts
-        next_attempt_at = None if terminal_failure else func.clock_timestamp() + timedelta(
+        retry_db_now = await session.scalar(select(func.clock_timestamp()))
+        next_attempt_at = None if terminal_failure else retry_db_now + timedelta(
             seconds=min(300, 2 ** job.attempt_count * 5)
         )
         finalized = await _finalize_job_failure_with_fencing(
@@ -524,11 +525,12 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
     ).order_by(ExperienceExtractionJob.created_at).with_for_update(skip_locked=True).limit(1))
     if job is None:
         return None
+    db_now = await session.scalar(select(func.clock_timestamp()))
     if job.attempt_count >= job.max_attempts:
         job.status = "failed"
         job.error_code = "max_attempts_exceeded"
         job.error_message = "The extraction job exhausted its retry budget."
-        job.completed_at = func.clock_timestamp()
+        job.completed_at = db_now
         job.lease_owner = None
         job.lease_expires_at = None
         session.add(AgentRunEvent(
@@ -543,8 +545,8 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
     job.attempt_count += 1
     job.lease_owner = worker_id
     job.lease_generation += 1
-    job.lease_expires_at = func.clock_timestamp() + timedelta(seconds=lease_seconds)
-    job.started_at = job.started_at or func.clock_timestamp()
+    job.lease_expires_at = db_now + timedelta(seconds=lease_seconds)
+    job.started_at = job.started_at or db_now
     session.add(AgentRunEvent(
         organization_id=job.organization_id,
         run_id=job.source_run_id,
