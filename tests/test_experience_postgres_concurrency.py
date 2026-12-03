@@ -423,3 +423,69 @@ async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
             )
             await cleanup.commit()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_exhausted_job_emits_one_failure_event_under_concurrent_claims(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            job.attempt_count = job.max_attempts
+            await setup.commit()
+
+        async def claim(worker_id: str):
+            async with session_factory() as session:
+                return await claim_extraction_job(session, worker_id)
+
+        results = await asyncio.gather(
+            claim("worker-exhaustion-a"),
+            claim("worker-exhaustion-b"),
+        )
+        assert results == [None, None]
+
+        async with session_factory() as verify:
+            job = await verify.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            assert job.status == "failed"
+            assert job.error_code == "max_attempts_exceeded"
+            assert job.lease_owner is None
+            assert job.lease_expires_at is None
+            event_count = await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.run_id == job.source_run_id,
+                    AgentRunEvent.event_type == "experience.extraction_failed",
+                )
+            )
+            assert event_count == 1
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
