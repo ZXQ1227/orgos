@@ -6,7 +6,10 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from orgos_api.experience_service import claim_extraction_job
+from orgos_api.experience_service import (
+    _finalize_job_with_fencing,
+    claim_extraction_job,
+)
 from orgos_api.identity_revocation import assert_identity_active, revoke_identity
 from orgos_api.models import (
     AgentInstance,
@@ -472,6 +475,141 @@ async def test_postgres_exhausted_job_emits_one_failure_event_under_concurrent_c
                 delete(ExperienceExtractionJob).where(
                     ExperienceExtractionJob.organization_id == organization_id
                 )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_back(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            job.status = "running"
+            job.attempt_count = 1
+            job.lease_owner = "worker-old"
+            job.lease_generation = 4
+            job.lease_expires_at = await setup.scalar(
+                select(func.clock_timestamp() + timedelta(seconds=0.25))
+            )
+            await setup.commit()
+
+        old_worker = session_factory()
+        try:
+            # Mirror the processing transaction: read the Job without FOR UPDATE,
+            # then stage records while retaining the transaction.
+            old_job = await old_worker.scalar(
+                select(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.id == job_id
+                )
+            )
+            assert old_job is not None
+            experience = Experience(
+                organization_id=organization_id,
+                extraction_job_id=job_id,
+                source_run_id=old_job.source_run_id,
+                source_agent_id=old_job.source_agent_id,
+                owner_issuer=old_job.owner_issuer,
+                owner_subject_id=old_job.owner_subject_id,
+                owner_actor_type="human",
+                experience_type="execution_pattern",
+                title="Stale worker result",
+                summary="Must be rolled back after lease takeover",
+                details_json={"pattern": "stale"},
+                confidence=0.9,
+                status="pending_review",
+                fingerprint="d" * 64,
+                content_hash="e" * 64,
+                extractor_version=old_job.extractor_version,
+            )
+            old_worker.add(experience)
+            await old_worker.flush()
+            old_worker.add(ExperienceEvidenceRef(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                source_type="agent_run",
+                source_id=old_job.source_run_id,
+                source_hash="f" * 64,
+            ))
+            old_worker.add(AgentRunEvent(
+                organization_id=organization_id,
+                run_id=old_job.source_run_id,
+                event_type="experience.record_created",
+                payload={"experience_id": str(experience.id)},
+            ))
+            await old_worker.flush()
+
+            await asyncio.sleep(0.35)
+            async with session_factory() as replacement:
+                claim = await claim_extraction_job(replacement, "worker-new")
+
+            assert claim == (job_id, 5)
+            finalized = await _finalize_job_with_fencing(
+                old_worker, old_job, "worker-old", 4
+            )
+            assert finalized is False
+            await old_worker.rollback()
+        finally:
+            await old_worker.close()
+
+        async with session_factory() as verify:
+            persisted_job = await verify.get(ExperienceExtractionJob, job_id)
+            assert persisted_job is not None
+            assert persisted_job.status == "running"
+            assert persisted_job.lease_owner == "worker-new"
+            assert persisted_job.lease_generation == 5
+            assert await verify.scalar(
+                select(func.count()).select_from(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.record_created",
+                )
+            ) == 0
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
             )
             await cleanup.execute(
                 delete(AgentRunEvent).where(
