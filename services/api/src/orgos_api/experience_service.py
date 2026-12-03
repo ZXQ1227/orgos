@@ -330,6 +330,26 @@ async def _finalize_job_failure_with_fencing(
     return result.scalar_one_or_none() is not None
 
 
+
+async def _owns_live_lease(
+    session: AsyncSession,
+    job_id: UUID,
+    worker_id: str,
+    lease_generation: int,
+) -> bool:
+    """Check lease ownership against PostgreSQL wall-clock time."""
+    return await session.scalar(
+        select(ExperienceExtractionJob.id).where(
+            ExperienceExtractionJob.id == job_id,
+            ExperienceExtractionJob.status == "running",
+            ExperienceExtractionJob.lease_owner == worker_id,
+            ExperienceExtractionJob.lease_generation == lease_generation,
+            ExperienceExtractionJob.lease_expires_at.is_not(None),
+            ExperienceExtractionJob.lease_expires_at > func.clock_timestamp(),
+        )
+    ) is not None
+
+
 async def process_extraction_job(
     session: AsyncSession, job_id: UUID, worker_id: str, lease_generation: int
 ) -> bool:
@@ -339,8 +359,9 @@ async def process_extraction_job(
     if (
         job is None or job.status != "running" or job.lease_owner != worker_id
         or job.lease_generation != lease_generation
-        or job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC)
     ):
+        return False
+    if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
         return False
     # Serialize extraction with revoke_run_delegation(), which takes the same
     # AgentRun row lock before setting delegation_revoked_at. The lock is held
@@ -382,7 +403,7 @@ async def process_extraction_job(
         await assert_identity_active(provenance, session, job.organization_id)
         from orgos_api.experience_extractor import extract_experiences
         records = await extract_experiences(session, run, job)
-        if job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC):
+        if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
             raise RuntimeError("Experience extraction lease expired before commit.")
     except Exception as exc:
         await session.rollback()
@@ -392,9 +413,9 @@ async def process_extraction_job(
         if (
             job is None or job.status != "running" or job.lease_owner != worker_id
             or job.lease_generation != lease_generation
-            or job.lease_expires_at is None
-            or job.lease_expires_at <= datetime.now(UTC)
         ):
+            return False
+        if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
             return False
         permanent_failure = isinstance(
             exc, (WorkerDelegationError, WorkerDelegationRevoked)
@@ -486,19 +507,20 @@ async def process_extraction_job(
 
 async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seconds: int = 120):
     now = datetime.now(UTC)
+    db_now = await session.scalar(select(func.clock_timestamp()))
     job = await session.scalar(select(ExperienceExtractionJob).where(
         (
             (ExperienceExtractionJob.status == "queued")
             & (
                 (ExperienceExtractionJob.next_attempt_at.is_(None))
-                | (ExperienceExtractionJob.next_attempt_at <= now)
+                | (ExperienceExtractionJob.next_attempt_at <= func.clock_timestamp())
             )
         )
         | (
             (ExperienceExtractionJob.status == "running")
             & (
                 ExperienceExtractionJob.lease_expires_at.is_(None)
-                | (ExperienceExtractionJob.lease_expires_at <= now)
+                | (ExperienceExtractionJob.lease_expires_at <= func.clock_timestamp())
             )
         )
     ).order_by(ExperienceExtractionJob.created_at).with_for_update(skip_locked=True).limit(1))
@@ -508,7 +530,7 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
         job.status = "failed"
         job.error_code = "max_attempts_exceeded"
         job.error_message = "The extraction job exhausted its retry budget."
-        job.completed_at = now
+        job.completed_at = db_now
         job.lease_owner = None
         job.lease_expires_at = None
         session.add(AgentRunEvent(
@@ -523,8 +545,8 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
     job.attempt_count += 1
     job.lease_owner = worker_id
     job.lease_generation += 1
-    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
-    job.started_at = job.started_at or now
+    job.lease_expires_at = func.clock_timestamp() + timedelta(seconds=lease_seconds)
+    job.started_at = job.started_at or db_now
     session.add(AgentRunEvent(
         organization_id=job.organization_id,
         run_id=job.source_run_id,
