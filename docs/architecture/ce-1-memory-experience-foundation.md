@@ -1,0 +1,106 @@
+# CE-1: Memory & Experience Foundation
+
+## Status
+
+- Status: foundation schema landed on the implementation branch; API and worker are not implemented yet.
+- Scope: first-party, human-owned experiences extracted from completed Agent Runs.
+- Owner model: `owner_issuer + owner_subject_id + source_agent_id`.
+- Evidence policy: reference-only. Store source identifiers and hashes, never copied source payloads.
+- Migration: `0023_experience_foundation`, following `0022_sandbox_output_contract`.
+
+## Why this phase exists
+
+OrgOS already persists Agent Runs, Run Events, Deliverables, Tool Calls, signed worker delegation, identity revocation, and Audit Events. The existing `AgentCapability` table is a capability label/proficiency record, not a memory store, experience model, or versioned Skill package.
+
+CE-1 introduces the smallest durable layer that can turn an execution into a reviewable learning artifact without changing runtime behavior or granting new permissions.
+
+## Data model
+
+### ExperienceExtractionJob
+
+A durable asynchronous request to extract experience from one Run. The organization-scoped idempotency key and unique (organization, source run, extractor version) constraint prevent duplicate extraction. Worker lease owner, expiry, and monotonically increasing lease generation are reserved for fencing stale workers.
+
+### Experience
+
+A structured learning artifact. The owner is derived from the signed Run delegation, never accepted from the request body. CE-1 accepts only human-originated delegations. Service-originated work is excluded from personal memory until an organization-level ownership and consent model is designed.
+
+Experience statuses are review states, not execution permissions:
+
+- `pending_review`
+- `accepted`
+- `rejected`
+- `archived`
+
+Accepting an Experience does not create, install, publish, or enable a Skill.
+
+### ExperienceEvidenceRef
+
+Evidence is reference-only. Each row stores source type, source ID, optional event type, and SHA-256 source hash. The polymorphic source ID is intentionally not a foreign key to several unrelated tables; the service must resolve the source by type and verify organization/run scope before returning evidence.
+
+## Security and privacy invariants
+
+1. Organization ID is the tenant boundary; there is no separate Tenant table in the current schema.
+2. There is no User table. Human ownership uses the verified delegation issuer and subject.
+3. The request actor must be authenticated, active, in scope, and match the original Run subject. The Run delegation must be cryptographically verified and not revoked.
+4. Historical provenance verification must validate signature and Run/Organization/Agent binding without requiring the delegation's original expiry to remain in the future. This must be implemented as a distinct verifier, not by weakening the active execution verifier.
+5. Organization administration does not grant access to a user's private Experience.
+6. Cross-organization object lookups should return 404 to avoid confirming resource existence.
+7. No raw prompt, provider message, tool input/output, or deliverable body is copied into an Experience. Evidence references and hashes are sufficient for this phase.
+8. The extractor consumes a strict allowlist of structured event metadata. Provider message events are excluded.
+
+## Transaction and event behavior
+
+The job state transition, Experience rows, evidence references, Run Event, and Audit Event must commit in one database transaction. CE-1 reuses the current Run Event and Audit Event stores; it does not add a generic event bus or claim that Run Events have the Recovery hash-chain guarantees.
+
+Proposed event types:
+
+- `experience.extraction_requested`
+- `experience.extraction_started`
+- `experience.record_created`
+- `experience.extraction_completed`
+- `experience.extraction_failed`
+- `experience.extraction_cancelled`
+
+Proposed audit actions:
+
+- `experience.extraction.requested`
+- `experience.extraction.cancelled`
+- `experience.accepted`
+- `experience.rejected`
+
+## Worker design (next implementation slice)
+
+Use a separate `experience-worker` process so low-priority extraction cannot starve Agent and Tool execution. Claim jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`. Every claim increments `lease_generation`; completion must compare the exact lease owner and generation. Expired leases may be reclaimed. Retries are bounded by `max_attempts` and use `next_attempt_at`.
+
+These read-only extraction jobs do not use Tool Recovery. Tool Recovery remains reserved for side-effecting tool execution and its existing evidence/replay protocol.
+
+## API design (next implementation slice)
+
+- `POST /api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/experience-extractions`
+- `GET /api/v1/organizations/{organization_id}/experience-extractions/{job_id}`
+- `GET /api/v1/organizations/{organization_id}/experiences`
+- `GET /api/v1/organizations/{organization_id}/experiences/{experience_id}`
+- `POST /api/v1/organizations/{organization_id}/experiences/{experience_id}/decision`
+
+The extraction request accepts an idempotency key only. Owner identity is always derived server-side. The decision endpoint is owner-only, human-only, and uses optimistic version checking.
+
+## Explicit non-goals
+
+- LLM-based extraction from raw prompts or provider transcripts.
+- Vector database or semantic retrieval.
+- Team/organization shared memory.
+- Skill generation, evaluation, publication, installation, or automatic capability grants.
+- Automatic changes to Agent configuration.
+- Historical Run backfill.
+- Generic event bus / outbox.
+
+## Acceptance criteria before CE-1 is complete
+
+- Alembic upgrade and downgrade work on PostgreSQL 16; `alembic check` reports no model/migration drift.
+- Provenance verification validates signed historical delegation without accepting revoked or mismatched Runs.
+- Only the active original human subject can request or view personal Experience.
+- Cross-organization and cross-user access is denied without existence leakage.
+- Extractor allowlist excludes provider messages, tool payloads, and deliverable bodies.
+- Job claiming is safe under concurrent PostgreSQL workers; expired leases and fencing tokens prevent stale completion.
+- Experience, evidence, Run Event, and Audit Event writes are atomic.
+- Owner decisions enforce optimistic concurrency and do not grant runtime capabilities.
