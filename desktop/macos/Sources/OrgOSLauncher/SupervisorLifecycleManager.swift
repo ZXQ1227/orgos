@@ -61,6 +61,23 @@ final class SupervisorLifecycleManager {
         }
     }
 
+    /// Explicitly unloads the Supervisor LaunchAgent. This is intentionally
+    /// separate from closing the Launcher window. A later ensureLoaded() loads it again.
+    func stopSupervisor() throws {
+        let domain = "gui/\(getuid())"
+        if (try? runLaunchctl(["print", "\(domain)/\(label)"])) != nil {
+            _ = try runLaunchctl(["bootout", domain, plistURL.path])
+        }
+    }
+
+    /// Removes only the LaunchAgent registration and executable. Runtime data/logs
+    /// are preserved. This is an explicit uninstall operation, never called on app quit.
+    func uninstallSupervisor() throws {
+        try stopSupervisor()
+        try? fileManager.removeItem(at: plistURL)
+        try? fileManager.removeItem(at: root.appendingPathComponent("bin/orgos-runtime-supervisor"))
+    }
+
     func status() async throws -> SupervisorResponse {
         let client = SupervisorIPCClient(socketURL: socketURL, timeout: 3)
         let request = SupervisorRequest(operation: "GetStatus")
