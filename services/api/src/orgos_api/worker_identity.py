@@ -62,6 +62,7 @@ def create_worker_delegation(
     )
     payload = {
         "iss": "orgos",
+        "source_iss": actor.get("iss", "orgos"),
         "aud": "orgos-worker",
         "sub": actor["sub"],
         "source_jti": actor.get("jti"),
@@ -109,6 +110,8 @@ def verify_worker_delegation_provenance(run: Any) -> dict[str, Any]:
     if (
         payload.get("iss") != "orgos"
         or payload.get("aud") != "orgos-worker"
+        or not isinstance(payload.get("source_iss", "orgos"), str)
+        or not payload.get("source_iss", "orgos").strip()
         or payload.get("run_id") != str(run.id)
         or payload.get("org_id") != str(run.organization_id)
         or payload.get("agent_id") != str(run.agent_id)
@@ -127,7 +130,7 @@ def verify_worker_delegation_provenance(run: Any) -> dict[str, Any]:
     ):
         raise WorkerDelegationError("Worker identity delegation is invalid or out of scope.")
     return {
-        "iss": payload["iss"],
+        "iss": payload.get("source_iss", "orgos"),
         "sub": payload["sub"],
         "jti": payload.get("source_jti"),
         "sid": payload.get("source_sid"),
