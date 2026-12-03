@@ -29,7 +29,6 @@ from orgos_api.models import (
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
-
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
