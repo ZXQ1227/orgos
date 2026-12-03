@@ -289,6 +289,47 @@ async def _finalize_job_with_fencing(
     return result.scalar_one_or_none() is not None
 
 
+async def _finalize_job_failure_with_fencing(
+    session: AsyncSession,
+    job: ExperienceExtractionJob,
+    worker_id: str,
+    lease_generation: int,
+    *,
+    status: str,
+    error_code: str,
+    error_message: str,
+    next_attempt_at: datetime | None = None,
+) -> bool:
+    """Atomically fail or reschedule a job only while this worker owns its lease."""
+    if status not in {"failed", "queued"}:
+        raise ValueError("Invalid extraction failure transition.")
+    values = {
+        "status": status,
+        "error_code": error_code,
+        "error_message": error_message,
+        "lease_owner": None,
+        "lease_expires_at": None,
+        "completed_at": func.now() if status == "failed" else None,
+        "next_attempt_at": next_attempt_at,
+        "updated_at": func.now(),
+    }
+    result = await session.execute(
+        update(ExperienceExtractionJob)
+        .where(
+            ExperienceExtractionJob.id == job.id,
+            ExperienceExtractionJob.status == "running",
+            ExperienceExtractionJob.lease_owner == worker_id,
+            ExperienceExtractionJob.lease_generation == lease_generation,
+            ExperienceExtractionJob.lease_expires_at.is_not(None),
+            ExperienceExtractionJob.lease_expires_at > func.clock_timestamp(),
+        )
+        .values(**values)
+        .returning(ExperienceExtractionJob.id)
+        .execution_options(synchronize_session=False)
+    )
+    return result.scalar_one_or_none() is not None
+
+
 async def process_extraction_job(
     session: AsyncSession, job_id: UUID, worker_id: str, lease_generation: int
 ) -> bool:
@@ -310,17 +351,23 @@ async def process_extraction_job(
         AgentRun.agent_id == job.source_agent_id,
     ).with_for_update())
     if run is None or run.status not in TERMINAL_RUN_STATUSES or run.delegation_revoked_at is not None:
-        job.status = "failed"
-        job.error_code = "source_unavailable"
-        job.error_message = "The source Run is unavailable or revoked."
-        job.completed_at = datetime.now(UTC)
-        job.lease_owner = None
-        job.lease_expires_at = None
+        finalized = await _finalize_job_failure_with_fencing(
+            session,
+            job,
+            worker_id,
+            lease_generation,
+            status="failed",
+            error_code="source_unavailable",
+            error_message="The source Run is unavailable or revoked.",
+        )
+        if not finalized:
+            await session.rollback()
+            return False
         session.add(AgentRunEvent(
             organization_id=job.organization_id,
             run_id=job.source_run_id,
             event_type="experience.extraction_failed",
-            payload={"job_id": str(job.id), "error_code": job.error_code},
+            payload={"job_id": str(job.id), "error_code": "source_unavailable"},
         ))
         await session.commit()
         return True
@@ -352,31 +399,40 @@ async def process_extraction_job(
         permanent_failure = isinstance(
             exc, (WorkerDelegationError, WorkerDelegationRevoked)
         ) or (isinstance(exc, HTTPException) and exc.status_code in {401, 403})
-        job.error_code = (
+        error_code = (
             "source_identity_inactive"
             if isinstance(exc, HTTPException) and exc.status_code in {401, 403}
             else "source_provenance_invalid"
             if isinstance(exc, WorkerDelegationError)
             else "experience_extraction_failed"
         )
-        job.error_message = type(exc).__name__
-        job.lease_owner = None
-        job.lease_expires_at = None
-        if permanent_failure or job.attempt_count >= job.max_attempts:
-            job.status = "failed"
-            job.completed_at = datetime.now(UTC)
-            event_type = "experience.extraction_failed"
-        else:
-            job.status = "queued"
-            job.next_attempt_at = datetime.now(UTC) + timedelta(
-                seconds=min(300, 2 ** job.attempt_count * 5)
-            )
-            event_type = "experience.extraction_retry_scheduled"
+        terminal_failure = permanent_failure or job.attempt_count >= job.max_attempts
+        next_attempt_at = None if terminal_failure else datetime.now(UTC) + timedelta(
+            seconds=min(300, 2 ** job.attempt_count * 5)
+        )
+        finalized = await _finalize_job_failure_with_fencing(
+            session,
+            job,
+            worker_id,
+            lease_generation,
+            status="failed" if terminal_failure else "queued",
+            error_code=error_code,
+            error_message=type(exc).__name__,
+            next_attempt_at=next_attempt_at,
+        )
+        if not finalized:
+            await session.rollback()
+            return False
+        event_type = (
+            "experience.extraction_failed"
+            if terminal_failure
+            else "experience.extraction_retry_scheduled"
+        )
         session.add(AgentRunEvent(
             organization_id=job.organization_id,
             run_id=job.source_run_id,
             event_type=event_type,
-            payload={"job_id": str(job.id), "error_code": job.error_code},
+            payload={"job_id": str(job.id), "error_code": error_code},
         ))
         await session.commit()
         return True
