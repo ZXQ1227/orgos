@@ -598,6 +598,7 @@ async def process_extraction_job(
         )
         session.add(experience)
         await session.flush()
+        observation = normalize_occurrence_observation(record["details_json"])
         occurrence = ExperienceOccurrence(
             organization_id=job.organization_id,
             experience_id=experience.id,
@@ -605,10 +606,10 @@ async def process_extraction_job(
             source_run_id=run.id,
             source_agent_id=job.source_agent_id,
             fingerprint=record["fingerprint"],
-            observation_json=normalize_occurrence_observation(record["details_json"]),
+            observation_json=observation,
             observation_schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
             observation_hash=occurrence_observation_hash(
-                normalize_occurrence_observation(record["details_json"]),
+                observation,
                 schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
             ),
             observed_at=run.completed_at or datetime.now(UTC),
