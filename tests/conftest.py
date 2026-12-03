@@ -6,9 +6,8 @@ from urllib.parse import urlparse
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
-
 from orgos_api.config import settings
+from sqlalchemy import create_engine, text
 
 
 def validate_test_database_url(raw: str | None, application_url: str | None) -> str:
