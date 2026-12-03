@@ -615,3 +615,123 @@ class SandboxInvocation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class ExperienceExtractionJob(TimestampMixin, Base):
+    __tablename__ = "experience_extraction_jobs"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "idempotency_key"),
+        UniqueConstraint("organization_id", "source_run_id", "extractor_version"),
+        CheckConstraint("status IN ('queued', 'running', 'completed', 'failed', 'cancelled')"),
+        CheckConstraint("attempt_count >= 0 AND max_attempts > 0"),
+        Index("ix_experience_jobs_claim", "status", "next_attempt_at", "created_at"),
+        Index("ix_experience_jobs_lease", "status", "lease_expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    source_run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="queued", server_default="queued", nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, server_default="3", nullable=False)
+    lease_owner: Mapped[str | None] = mapped_column(String(200))
+    lease_generation: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", nullable=False
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(100))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Experience(TimestampMixin, Base):
+    __tablename__ = "experiences"
+    __table_args__ = (
+        CheckConstraint(
+            "experience_type IN ('execution_pattern', 'tool_usage_pattern', "
+            "'failure_pattern', 'decision_pattern')"
+        ),
+        CheckConstraint(
+            "status IN ('pending_review', 'accepted', 'rejected', 'archived')"
+        ),
+        CheckConstraint("confidence >= 0 AND confidence <= 1"),
+        UniqueConstraint("extraction_job_id", "fingerprint"),
+        Index(
+            "ix_experiences_owner_created",
+            "organization_id",
+            "owner_issuer",
+            "owner_subject_id",
+            "created_at",
+        ),
+        Index("ix_experiences_agent_status", "organization_id", "source_agent_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    extraction_job_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experience_extraction_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    experience_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    details_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    confidence: Mapped[float] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="pending_review", server_default="pending_review", nullable=False
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+
+
+class ExperienceEvidenceRef(Base):
+    __tablename__ = "experience_evidence_refs"
+    __table_args__ = (
+        CheckConstraint(
+            "source_type IN ('agent_run', 'agent_run_event', "
+            "'agent_run_deliverable', 'agent_tool_call')"
+        ),
+        UniqueConstraint("experience_id", "source_type", "source_id"),
+        Index("ix_experience_evidence_org_source", "organization_id", "source_type", "source_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    experience_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
+    )
+    source_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    source_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_event_type: Mapped[str | None] = mapped_column(String(100))
+    source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
