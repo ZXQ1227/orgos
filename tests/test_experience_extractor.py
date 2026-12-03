@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from uuid import uuid4
 
 from orgos_api.experience_extractor import (
     ALLOWED_EVENTS,
@@ -92,7 +93,7 @@ async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome
     from orgos_api.experience_extractor import extract_experiences
 
     event = SimpleNamespace(
-        id=__import__("uuid").uuid4(),
+        id=uuid4(),
         event_type="tool.call_unknown_outcome",
         occurred_at=None,
         payload={
