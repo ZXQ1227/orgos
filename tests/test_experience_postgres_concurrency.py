@@ -1,4 +1,5 @@
 """Real PostgreSQL concurrency coverage for Experience job claiming."""
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -79,6 +80,7 @@ async def _seed_jobs(session_factory, count: int = 2):
                 attempt_count=0,
                 max_attempts=3,
                 lease_generation=0,
+                created_at=datetime.now(UTC) - timedelta(seconds=count - index),
             ))
         await session.commit()
     return organization_id, job_ids
@@ -93,18 +95,18 @@ async def test_postgres_skip_locked_claims_a_different_job_while_first_is_locked
     organization_id, job_ids = await _seed_jobs(session_factory)
 
     try:
-        first_session = session_factory()
-        async with first_session.begin():
-            await first_session.scalar(
-                select(ExperienceExtractionJob)
-                .where(ExperienceExtractionJob.id == job_ids[0])
-                .with_for_update()
-            )
+        async with session_factory() as first_session:
+            async with first_session.begin():
+                await first_session.scalar(
+                    select(ExperienceExtractionJob)
+                    .where(ExperienceExtractionJob.id == job_ids[0])
+                    .with_for_update()
+                )
 
-            async with session_factory() as second_session:
-                second_claim = await claim_extraction_job(second_session, "worker-b")
+                async with session_factory() as second_session:
+                    second_claim = await claim_extraction_job(second_session, "worker-b")
 
-            assert second_claim == (job_ids[1], 1)
+                assert second_claim == (job_ids[1], 1)
 
         async with session_factory() as third_session:
             first_claim = await claim_extraction_job(third_session, "worker-c")
