@@ -3,6 +3,8 @@ from collections.abc import Iterator
 from urllib.parse import urlparse
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from orgos_api.config import settings
 
 
@@ -29,6 +31,13 @@ def test_database_url() -> Iterator[str]:
         validated = validate_test_database_url(raw, settings.database_url)
     except ValueError as exc:
         pytest.fail(str(exc))
+
+    # Pin migration execution to the exact database used by destructive tests.
+    # This prevents Alembic's ini fallback URL from silently diverging from the
+    # dedicated ORGOS_TEST_DATABASE_URL used by async test engines.
+    alembic_config = Config("alembic.ini")
+    alembic_config.set_main_option("sqlalchemy.url", validated.replace("%", "%%"))
+    command.upgrade(alembic_config, "head")
     yield validated
 
 
