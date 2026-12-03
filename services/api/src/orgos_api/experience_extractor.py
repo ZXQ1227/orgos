@@ -18,11 +18,16 @@ ALLOWED_EVENTS = {
     "tool.call_created",
     "tool.call_completed",
     "tool.call_failed",
+    "tool.call_unknown_outcome",
+    "tool.call_requeued",
+    "run.resumed_after_tool",
+    "run.waiting_for_tool",
 }
 SAFE_EVENT_FIELDS = {
     "status", "attempt", "code", "retryable", "delay_seconds", "tool_code",
     "input_hash", "output_hash", "error_code", "risk_level",
-    "requires_approval", "tool_call_id", "tool_status",
+    "requires_approval", "tool_call_id", "tool_status", "status",
+    "provider_call_id", "risk_level",
 }
 
 
@@ -66,9 +71,12 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
     retry_count = sum(1 for event, _ in sanitized if event.event_type == "run.retry_scheduled")
     failed_tools = sum(
         1 for event, item in sanitized
-        if event.event_type == "tool.call_failed" or item.get("status") == "failed"
+        if event.event_type in {"tool.call_failed", "tool.call_unknown_outcome"}
+        or item.get("status") in {"failed", "unknown_outcome"}
     )
     outcome = run.status
+    if outcome not in {"completed", "failed"}:
+        raise ValueError("Experience extraction requires a terminal Run outcome.")
     details = {
         "outcome": outcome,
         "attempt_count": int(run.attempt_count or 0),
