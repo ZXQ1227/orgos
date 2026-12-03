@@ -69,7 +69,7 @@ def upgrade() -> None:
         sa.Column("experience_type", sa.String(40), nullable=False),
         sa.Column("title", sa.String(240), nullable=False),
         sa.Column("summary", sa.Text(), nullable=False),
-        sa.Column("details_json", sa.JSON(), server_default=sa.text("'{}'"), nullable=False),
+        sa.Column("details_json", sa.JSON(), nullable=False),
         sa.Column("confidence", sa.Float(), nullable=False),
         sa.Column("status", sa.String(24), server_default="pending_review", nullable=False),
         sa.Column("fingerprint", sa.String(64), nullable=False),
