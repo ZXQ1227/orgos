@@ -2,12 +2,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import pytest
 from fastapi import HTTPException
 
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.experience_service import archive_experience
 from orgos_api.models import AuditEvent
-from pytest import mark, raises
 
 
 def _experience(status="accepted", version=2):
@@ -32,7 +32,7 @@ def _session(item):
     return session
 
 
-@mark.asyncio
+@pytest.mark.asyncio
 async def test_archive_reviewed_experience_is_versioned_and_audited() -> None:
     item = _experience(status="accepted", version=2)
     session = _session(item)
@@ -66,7 +66,7 @@ async def test_archive_reviewed_experience_is_versioned_and_audited() -> None:
     }
 
 
-@mark.asyncio
+@pytest.mark.asyncio
 async def test_archive_rejects_pending_review_experience() -> None:
     item = _experience(status="pending_review", version=1)
     session = _session(item)
@@ -77,7 +77,7 @@ async def test_archive_rejects_pending_review_experience() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with raises(HTTPException) as error:
+        with pytest.raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "Skip review", 1
             )
@@ -89,7 +89,7 @@ async def test_archive_rejects_pending_review_experience() -> None:
     session.add.assert_not_called()
 
 
-@mark.asyncio
+@pytest.mark.asyncio
 async def test_archive_rejects_stale_version() -> None:
     item = _experience(status="rejected", version=4)
     session = _session(item)
@@ -100,7 +100,7 @@ async def test_archive_rejects_stale_version() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with raises(HTTPException) as error:
+        with pytest.raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "Archive", 3
             )
@@ -112,7 +112,7 @@ async def test_archive_rejects_stale_version() -> None:
     session.add.assert_not_called()
 
 
-@mark.asyncio
+@pytest.mark.asyncio
 async def test_archive_rejects_blank_reason() -> None:
     item = _experience()
     session = _session(item)
@@ -123,7 +123,7 @@ async def test_archive_rejects_blank_reason() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with raises(HTTPException) as error:
+        with pytest.raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "   ", 2
             )
