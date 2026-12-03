@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from orgos_api.experience_service import claim_extraction_job
 from orgos_api.identity_revocation import assert_identity_active, revoke_identity
@@ -399,6 +400,9 @@ async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
                     IdentitySubjectLock.subject_id == subject_id,
                 )
             ) == 1
+            with pytest.raises(HTTPException) as exc_info:
+                await assert_identity_active(actor, verify)
+            assert exc_info.value.status_code == 401
     finally:
         await reader.rollback()
         await revoker.rollback()
