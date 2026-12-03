@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -259,6 +259,36 @@ async def decide_experience(
     return item
 
 
+async def _finalize_job_with_fencing(
+    session: AsyncSession,
+    job: ExperienceExtractionJob,
+    worker_id: str,
+    lease_generation: int,
+) -> bool:
+    """Atomically finalize only while this worker still owns a live lease."""
+    result = await session.execute(
+        update(ExperienceExtractionJob)
+        .where(
+            ExperienceExtractionJob.id == job.id,
+            ExperienceExtractionJob.status == "running",
+            ExperienceExtractionJob.lease_owner == worker_id,
+            ExperienceExtractionJob.lease_generation == lease_generation,
+            ExperienceExtractionJob.lease_expires_at.is_not(None),
+            ExperienceExtractionJob.lease_expires_at > func.now(),
+        )
+        .values(
+            status="completed",
+            completed_at=func.now(),
+            lease_owner=None,
+            lease_expires_at=None,
+            updated_at=func.now(),
+        )
+        .returning(ExperienceExtractionJob.id)
+        .execution_options(synchronize_session=False)
+    )
+    return result.scalar_one_or_none() is not None
+
+
 async def process_extraction_job(
     session: AsyncSession, job_id: UUID, worker_id: str, lease_generation: int
 ) -> bool:
@@ -383,12 +413,11 @@ async def process_extraction_job(
             event_type="experience.record_created",
             payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
         ))
-    if job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC):
-        raise RuntimeError("Experience extraction lease expired before commit.")
-    job.status = "completed"
-    job.completed_at = datetime.now(UTC)
-    job.lease_owner = None
-    job.lease_expires_at = None
+    if not await _finalize_job_with_fencing(
+        session, job, worker_id, lease_generation
+    ):
+        await session.rollback()
+        return False
     session.add(AgentRunEvent(
         organization_id=job.organization_id,
         run_id=run.id,
