@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import OrgOSSupervisorCore
 
 /// Owns only the user LaunchAgent registration and IPC connection.
@@ -29,28 +30,30 @@ final class SupervisorLifecycleManager {
                                         attributes: [.posixPermissions: 0o700])
 
         let installedHelper = root.appendingPathComponent("bin/orgos-runtime-supervisor")
-        if !fileManager.fileExists(atPath: installedHelper.path) {
-            try fileManager.copyItem(at: helper, to: installedHelper)
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installedHelper.path)
+        let stagedHelper = root.appendingPathComponent("bin/orgos-runtime-supervisor.new")
+        try? fileManager.removeItem(at: stagedHelper)
+        try fileManager.copyItem(at: helper, to: stagedHelper)
+        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagedHelper.path)
+        if fileManager.fileExists(atPath: installedHelper.path) {
+            _ = try fileManager.replaceItemAt(installedHelper, withItemAt: stagedHelper)
+        } else {
+            try fileManager.moveItem(at: stagedHelper, to: installedHelper)
         }
 
         try fileManager.createDirectory(at: launchAgents, withIntermediateDirectories: true)
-        if !fileManager.fileExists(atPath: plistURL.path) {
-            let programArguments = [installedHelper.path]
-            let plist: [String: Any] = [
-                "Label": label,
-                "ProgramArguments": programArguments,
-                "RunAtLoad": true,
-                "KeepAlive": true,
-                "ProcessType": "Background",
-                "ThrottleInterval": 5,
-                "StandardOutPath": root.appendingPathComponent("logs/supervisor/stdout.log").path,
-                "StandardErrorPath": root.appendingPathComponent("logs/supervisor/stderr.log").path
-            ]
-            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-            try data.write(to: plistURL, options: .atomic)
-            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
-        }
+        let plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": [installedHelper.path],
+            "RunAtLoad": true,
+            "KeepAlive": true,
+            "ProcessType": "Background",
+            "ThrottleInterval": 5,
+            "StandardOutPath": root.appendingPathComponent("logs/supervisor/stdout.log").path,
+            "StandardErrorPath": root.appendingPathComponent("logs/supervisor/stderr.log").path
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: plistURL, options: .atomic)
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
 
         let domain = "gui/\(getuid())"
         if (try? runLaunchctl(["print", "\(domain)/\(label)"])) == nil {
