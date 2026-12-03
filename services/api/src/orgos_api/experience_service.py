@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import (
@@ -112,23 +113,48 @@ async def create_extraction_job(
         next_attempt_at=now,
     )
     session.add(job)
-    await session.flush()
-    session.add(AgentRunEvent(
-        organization_id=organization_id,
-        run_id=run.id,
-        event_type="experience.extraction_requested",
-        payload={"job_id": str(job.id), "extractor_version": EXTRACTOR_VERSION},
-    ))
-    session.add(AuditEvent(
-        organization_id=organization_id,
-        actor_type="human",
-        actor_id=actor["sub"],
-        action="experience.extraction.requested",
-        aggregate_type="experience_extraction_job",
-        aggregate_id=job.id,
-        payload={"run_id": str(run.id), "agent_id": str(run.agent_id)},
-    ))
-    await session.commit()
+    try:
+        await session.flush()
+        session.add(AgentRunEvent(
+            organization_id=organization_id,
+            run_id=run.id,
+            event_type="experience.extraction_requested",
+            payload={"job_id": str(job.id), "extractor_version": EXTRACTOR_VERSION},
+        ))
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type="human",
+            actor_id=actor["sub"],
+            action="experience.extraction.requested",
+            aggregate_type="experience_extraction_job",
+            aggregate_id=job.id,
+            payload={"run_id": str(run.id), "agent_id": str(run.agent_id)},
+        ))
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        key_owner = await session.scalar(
+            select(ExperienceExtractionJob).where(
+                ExperienceExtractionJob.organization_id == organization_id,
+                ExperienceExtractionJob.idempotency_key == idempotency_key,
+            )
+        )
+        if key_owner is not None:
+            if key_owner.source_run_id == run_id and key_owner.extractor_version == EXTRACTOR_VERSION:
+                return key_owner
+            raise HTTPException(409, "This idempotency key is already used by another Run.")
+        existing = await session.scalar(
+            select(ExperienceExtractionJob).where(
+                ExperienceExtractionJob.organization_id == organization_id,
+                ExperienceExtractionJob.source_run_id == run_id,
+                ExperienceExtractionJob.extractor_version == EXTRACTOR_VERSION,
+            )
+        )
+        if existing is not None:
+            if existing.idempotency_key == idempotency_key:
+                return existing
+            raise HTTPException(409, "This Run already has an extraction job.")
+        raise
     await session.refresh(job)
     return job
 
