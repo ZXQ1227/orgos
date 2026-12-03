@@ -48,6 +48,11 @@ jobs:
       - run: alembic upgrade head
       - run: alembic check
       - run: pytest
+      - name: Verify Experience migration downgrade and re-upgrade
+        run: |
+          alembic downgrade 0023_experience_foundation
+          alembic upgrade head
+          alembic check
 
   web:
     runs-on: ubuntu-latest
