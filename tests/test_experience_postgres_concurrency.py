@@ -835,6 +835,192 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
 
 
 @pytest.mark.asyncio
+async def test_postgres_real_worker_rejects_run_delegation_revoked_during_extraction(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+    subject_id = f"cee-run-revoke-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings, "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+    monkeypatch.setattr(settings, "approval_token_secret", None)
+
+    extractor_started = asyncio.Event()
+    release_extractor = asyncio.Event()
+
+    async def paused_extractor(session, run, job):
+        extractor_started.set()
+        await release_extractor.wait()
+        return [{
+            "experience_type": "execution_pattern",
+            "title": "Revoked result",
+            "summary": "Must not survive source Run delegation revocation",
+            "details_json": {"outcome": "completed"},
+            "confidence": 0.8,
+            "fingerprint": "1" * 64,
+            "content_hash": "2" * 64,
+            "evidence": [{
+                "source_type": "agent_run",
+                "source_id": run.id,
+                "source_event_type": None,
+                "source_hash": "3" * 64,
+            }],
+        }]
+
+    import orgos_api.experience_extractor as extractor_module
+    monkeypatch.setattr(extractor_module, "extract_experiences", paused_extractor)
+
+    old_session = session_factory()
+    processing_task = None
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            run = await setup.get(AgentRun, job.source_run_id)
+            assert run is not None
+            payload, signature = create_worker_delegation(
+                {
+                    "iss": "orgos",
+                    "sub": subject_id,
+                    "actor_type": "human",
+                    "org_ids": [str(organization_id)],
+                    "agent_ids": [str(job.source_agent_id)],
+                    "permissions": ["org.read", "org.write", "tool.invoke"],
+                },
+                run.id,
+                organization_id,
+                job.source_agent_id,
+            )
+            run.delegation_payload = payload
+            run.delegation_signature = signature
+            job.owner_subject_id = subject_id
+            job.requested_by = subject_id
+            job.status = "running"
+            job.attempt_count = 1
+            job.lease_owner = "worker-old"
+            job.lease_generation = 4
+            job.lease_expires_at = await setup.scalar(
+                select(func.clock_timestamp() + timedelta(seconds=30))
+            )
+            await setup.commit()
+
+        processing_task = asyncio.create_task(
+            process_extraction_job(old_session, job_id, "worker-old", 4)
+        )
+        await asyncio.wait_for(extractor_started.wait(), timeout=3)
+
+        # The source Run lock must not be
+        # held while the extractor is paused.
+        async with session_factory() as run_probe:
+            probe_job = await run_probe.get(ExperienceExtractionJob, job_id)
+            assert probe_job is not None
+            unlocked_run = await run_probe.scalar(
+                select(AgentRun)
+                .where(AgentRun.id == probe_job.source_run_id)
+                .with_for_update(nowait=True)
+            )
+            assert unlocked_run is not None
+            await run_probe.commit()
+
+        async with session_factory() as revoker:
+            await revoker.execute(
+                update(AgentRun)
+                .where(
+                    AgentRun.id == job.source_run_id,
+                    AgentRun.organization_id == organization_id,
+                )
+                .values(delegation_revoked_at=func.clock_timestamp())
+            )
+            await revoker.commit()
+
+        # Run delegation revocation has committed while extraction was paused.
+        # Once resumed, the real worker must reject the result at commit time.
+        release_extractor.set()
+        processed = await asyncio.wait_for(processing_task, timeout=3)
+        assert processed is True
+
+        async with session_factory() as verify:
+            persisted_job = await verify.get(ExperienceExtractionJob, job_id)
+            assert persisted_job is not None
+            assert persisted_job.status == "failed"
+            assert persisted_job.error_code == "source_run_revoked"
+            assert persisted_job.lease_owner is None
+            assert persisted_job.lease_expires_at is None
+            assert await verify.scalar(
+                select(func.count()).select_from(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type.in_([
+                        "experience.record_created",
+                        "experience.extraction_completed",
+                    ]),
+                )
+            ) == 0
+            failed_events = await verify.scalars(
+                select(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.extraction_failed",
+                )
+            )
+            failures = list(failed_events.all())
+            assert len(failures) == 1
+            assert failures[0].payload["error_code"] == "source_run_revoked"
+    finally:
+        release_extractor.set()
+        if processing_task is not None and not processing_task.done():
+            await processing_task
+        await old_session.close()
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_running(
     test_database_url: str,
     monkeypatch: pytest.MonkeyPatch,
