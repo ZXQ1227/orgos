@@ -88,7 +88,7 @@ final class SupervisorLifecycleManager {
     }
 
     func status() async throws -> SupervisorResponse {
-        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 3)
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 0.75)
         let request = SupervisorRequest(operation: "GetStatus")
         var lastError: Error?
         for _ in 0..<20 {
