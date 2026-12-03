@@ -341,7 +341,6 @@ async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     issuer = "orgos"
     subject_id = f"cee-lock-{uuid4().hex}"
-    organization_id = uuid4()
     request_key = f"cee-revoke-{uuid4().hex}"
     actor = {
         "iss": issuer,
@@ -363,7 +362,7 @@ async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
             issuer=issuer,
             subject_id=subject_id,
             identifier=None,
-            organization_id=organization_id,
+            organization_id=None,
             request_key=request_key,
             actor_type="human",
             actor_id="cee-test-admin",
@@ -375,7 +374,7 @@ async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
     try:
         # This is the real authorization path. Its FOR SHARE lock must remain
         # held until the reader transaction ends.
-        await assert_identity_active(actor, reader, organization_id)
+        await assert_identity_active(actor, reader)
         task = asyncio.create_task(revoke_subject())
         await revoke_started.wait()
         with pytest.raises(TimeoutError):
