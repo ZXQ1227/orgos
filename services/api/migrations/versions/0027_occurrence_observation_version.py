@@ -1,6 +1,6 @@
 """Version the Experience occurrence observation schema.
 
-Revision ID: 0027_occurrence_observation_version
+Revision ID: 0027_obs_schema_v1
 Revises: 0026_occurrence_observations
 """
 import sqlalchemy as sa
