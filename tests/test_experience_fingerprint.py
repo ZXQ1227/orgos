@@ -1,5 +1,4 @@
 import pytest
-
 from orgos_api.experience_fingerprint import (
     FINGERPRINT_VERSION,
     canonical_experience_identity,
