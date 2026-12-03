@@ -1020,6 +1020,167 @@ async def test_postgres_real_worker_rejects_run_delegation_revoked_during_extrac
         await engine.dispose()
 
 
+
+@pytest.mark.asyncio
+async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bundle(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+    subject_id = f"cee-crash-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings, "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+    monkeypatch.setattr(settings, "approval_token_secret", None)
+
+    async def successful_extractor(session, run, job):
+        return [{
+            "experience_type": "execution_pattern",
+            "title": "Uncommitted worker output",
+            "summary": "All artifacts must roll back if final job commit fails",
+            "details_json": {"checkpoint": "before_job_finalize"},
+            "confidence": 0.9,
+            "fingerprint": "6" * 64,
+            "content_hash": "7" * 64,
+            "evidence": [{
+                "source_type": "agent_run",
+                "source_id": run.id,
+                "source_event_type": None,
+                "source_hash": "8" * 64,
+            }],
+        }]
+
+    async def crash_before_finalize(*args, **kwargs):
+        raise RuntimeError("Simulated worker process crash before final commit.")
+
+    import orgos_api.experience_extractor as extractor_module
+    import orgos_api.experience_service as service_module
+
+    monkeypatch.setattr(extractor_module, "extract_experiences", successful_extractor)
+    monkeypatch.setattr(
+        service_module, "_finalize_job_with_fencing", crash_before_finalize
+    )
+
+    async with session_factory() as setup:
+        job = await setup.get(ExperienceExtractionJob, job_id)
+        assert job is not None
+        run = await setup.get(AgentRun, job.source_run_id)
+        assert run is not None
+        payload, signature = create_worker_delegation(
+            {
+                "iss": "orgos",
+                "sub": subject_id,
+                "actor_type": "human",
+                "org_ids": [str(organization_id)],
+                "agent_ids": [str(job.source_agent_id)],
+                "permissions": ["org.read", "org.write", "tool.invoke"],
+            },
+            run.id,
+            organization_id,
+            job.source_agent_id,
+        )
+        run.delegation_payload = payload
+        run.delegation_signature = signature
+        job.owner_subject_id = subject_id
+        job.requested_by = subject_id
+        job.status = "running"
+        job.attempt_count = 1
+        job.lease_owner = "worker-crashed"
+        job.lease_generation = 1
+        job.lease_expires_at = await setup.scalar(
+            select(func.clock_timestamp() + timedelta(seconds=30))
+        )
+        await setup.commit()
+
+    worker_session = session_factory()
+    try:
+        with pytest.raises(RuntimeError, match="Simulated worker process crash"):
+            await process_extraction_job(
+                worker_session, job_id, "worker-crashed", 1
+            )
+
+        # A terminated process cannot run cleanup code. Rolling back the open
+        # DB transaction models connection teardown after the process crash.
+        await worker_session.rollback()
+
+        async with session_factory() as verify:
+            persisted_job = await verify.get(ExperienceExtractionJob, job_id)
+            assert persisted_job is not None
+            assert persisted_job.status == "running"
+            assert persisted_job.lease_owner == "worker-crashed"
+            assert await verify.scalar(
+                select(func.count()).select_from(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type.in_([
+                        "experience.record_created",
+                        "experience.extraction_completed",
+                    ]),
+                )
+            ) == 0
+    finally:
+        await worker_session.close()
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentityRevocation).where(
+                    IdentityRevocation.issuer == "orgos",
+                    IdentityRevocation.subject_id == subject_id,
+                )
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == "orgos",
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_running(
     test_database_url: str,
