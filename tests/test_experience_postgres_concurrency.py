@@ -3,9 +3,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from orgos_api.experience_service import claim_extraction_job
 from orgos_api.models import (
@@ -19,6 +16,9 @@ from orgos_api.models import (
     Role,
     Task,
 )
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 async def _seed_jobs(session_factory, count: int = 2):
@@ -30,7 +30,13 @@ async def _seed_jobs(session_factory, count: int = 2):
     job_ids = [uuid4() for _ in range(count)]
 
     async with session_factory() as session:
-        session.add(Organization(id=organization_id, name="CEE concurrency", slug=f"cee-{organization_id.hex}"))
+        session.add(
+            Organization(
+                id=organization_id,
+                name="CEE concurrency",
+                slug=f"cee-{organization_id.hex}",
+            )
+        )
         session.add(Role(
             id=role_id,
             organization_id=organization_id,
