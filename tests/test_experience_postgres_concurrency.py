@@ -13,6 +13,7 @@ from orgos_api.models import (
     ExperienceExtractionJob,
     Organization,
     Role,
+    Role,
     Task,
 )
 
@@ -126,7 +127,18 @@ async def test_postgres_skip_locked_claims_a_different_job_while_first_is_locked
     finally:
         async with session_factory() as cleanup:
             await cleanup.execute(
-                delete(Organization).where(Organization.id == organization_id)
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
             )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
             await cleanup.commit()
         await engine.dispose()
