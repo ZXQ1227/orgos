@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -719,6 +720,7 @@ class ExperienceOccurrence(Base):
     __tablename__ = "experience_occurrences"
     __table_args__ = (
         UniqueConstraint("experience_id", "source_run_id"),
+        UniqueConstraint("id", "organization_id", "experience_id"),
         Index(
             "ix_experience_occurrences_org_run",
             "organization_id",
@@ -761,7 +763,16 @@ class ExperienceEvidenceRef(Base):
             "source_type IN ('agent_run', 'agent_run_event', "
             "'agent_run_deliverable', 'agent_tool_call')"
         ),
-        UniqueConstraint("experience_id", "source_type", "source_id"),
+        ForeignKeyConstraint(
+            ["occurrence_id", "organization_id", "experience_id"],
+            [
+                "experience_occurrences.id",
+                "experience_occurrences.organization_id",
+                "experience_occurrences.experience_id",
+            ],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("occurrence_id", "source_type", "source_id"),
         Index("ix_experience_evidence_org_source", "organization_id", "source_type", "source_id"),
     )
 
@@ -772,6 +783,7 @@ class ExperienceEvidenceRef(Base):
     experience_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
     )
+    occurrence_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_type: Mapped[str] = mapped_column(String(40), nullable=False)
     source_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_event_type: Mapped[str | None] = mapped_column(String(100))
