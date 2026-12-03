@@ -309,9 +309,9 @@ async def _finalize_job_failure_with_fencing(
         "error_message": error_message,
         "lease_owner": None,
         "lease_expires_at": None,
-        "completed_at": func.now() if status == "failed" else None,
+        "completed_at": func.clock_timestamp() if status == "failed" else None,
         "next_attempt_at": next_attempt_at,
-        "updated_at": func.now(),
+        "updated_at": func.clock_timestamp(),
     }
     result = await session.execute(
         update(ExperienceExtractionJob)
