@@ -6,14 +6,24 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
+from orgos_api.api_authorization import (
+    current_actor_agent_ids,
+    current_actor_context,
+    require_current_agent_scope,
+)
 from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.models import (
-    AgentRun, AgentRunEvent, AuditEvent, Experience, ExperienceEvidenceRef,
-    ExperienceExtractionJob, Task,
+    AgentRun,
+    AgentRunEvent,
+    AuditEvent,
+    Experience,
+    ExperienceEvidenceRef,
+    ExperienceExtractionJob,
+    Task,
 )
 from orgos_api.worker_identity import (
-    WorkerDelegationError, verify_worker_delegation_provenance,
+    WorkerDelegationError,
+    verify_worker_delegation_provenance,
 )
 
 EXTRACTOR_VERSION = "ce1-deterministic-v1"
@@ -325,7 +335,10 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
     job = await session.scalar(select(ExperienceExtractionJob).where(
         (
             (ExperienceExtractionJob.status == "queued")
-            & ((ExperienceExtractionJob.next_attempt_at.is_(None)) | (ExperienceExtractionJob.next_attempt_at <= now))
+            & (
+                (ExperienceExtractionJob.next_attempt_at.is_(None))
+                | (ExperienceExtractionJob.next_attempt_at <= now)
+            )
         )
         | (
             (ExperienceExtractionJob.status == "running")
