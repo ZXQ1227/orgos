@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.experience_extractor import _canonical_hash
 from orgos_api.experience_schemas import (
+    ExperienceArchive,
     ExperienceDecision,
     ExperienceEvidenceRead,
     ExperienceExtractionCreate,
@@ -14,6 +15,7 @@ from orgos_api.experience_schemas import (
     ExperienceRead,
 )
 from orgos_api.experience_service import (
+    archive_experience,
     create_extraction_job,
     decide_experience,
     get_owned_experience,
@@ -178,5 +180,22 @@ async def post_experience_decision(
     item = await decide_experience(
         session, organization_id, experience_id, data.decision,
         data.reason, data.expected_version,
+    )
+    return await _experience_read(session, item)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/archive",
+    response_model=ExperienceRead,
+)
+async def post_experience_archive(
+    organization_id: UUID,
+    experience_id: UUID,
+    data: ExperienceArchive,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await archive_experience(
+        session, organization_id, experience_id, data.reason, data.expected_version
     )
     return await _experience_read(session, item)
