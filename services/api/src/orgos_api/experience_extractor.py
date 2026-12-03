@@ -1,7 +1,10 @@
 """Deterministic, privacy-preserving extraction from allowlisted Run metadata."""
 import hashlib
 import json
+import math
 from typing import Any
+
+from sqlalchemy import select
 
 from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 
@@ -24,7 +27,9 @@ SAFE_EVENT_FIELDS = {
 
 
 def _canonical_hash(value: Any) -> str:
-    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    raw = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -33,16 +38,18 @@ def sanitize_event_payload(payload: dict) -> dict:
     clean = {}
     for key in SAFE_EVENT_FIELDS:
         value = payload.get(key)
-        if isinstance(value, (str, int, float, bool)) and not isinstance(value, str) or (
-            isinstance(value, str) and len(value) <= 200
-        ):
+        is_scalar = isinstance(value, (int, float, bool)) and not isinstance(value, str)
+        is_short_string = isinstance(value, str) and len(value) <= 200
+        if is_scalar and (not isinstance(value, float) or math.isfinite(value)):
+            clean[key] = value
+        elif is_short_string:
             clean[key] = value
     return clean
 
 
 async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
     events = await session.scalars(
-        __import__("sqlalchemy").select(AgentRunEvent).where(
+        select(AgentRunEvent).where(
             AgentRunEvent.run_id == run.id,
             AgentRunEvent.organization_id == run.organization_id,
             AgentRunEvent.event_type.in_(ALLOWED_EVENTS),
@@ -89,7 +96,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
             }),
         })
     deliverables = await session.scalars(
-        __import__("sqlalchemy").select(AgentRunDeliverable).where(
+        select(AgentRunDeliverable).where(
             AgentRunDeliverable.run_id == run.id,
             AgentRunDeliverable.organization_id == run.organization_id,
         )
