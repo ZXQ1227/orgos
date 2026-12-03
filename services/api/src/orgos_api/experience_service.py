@@ -274,7 +274,7 @@ async def _finalize_job_with_fencing(
             ExperienceExtractionJob.lease_owner == worker_id,
             ExperienceExtractionJob.lease_generation == lease_generation,
             ExperienceExtractionJob.lease_expires_at.is_not(None),
-            ExperienceExtractionJob.lease_expires_at > func.now(),
+            ExperienceExtractionJob.lease_expires_at > func.clock_timestamp(),
         )
         .values(
             status="completed",
