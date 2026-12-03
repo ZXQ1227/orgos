@@ -47,6 +47,7 @@ def _session(job):
 async def test_claim_sets_owner_generation_and_expiring_lease() -> None:
     job = _job()
     session = _session(job)
+    session.scalar = AsyncMock(side_effect=[job, datetime.now(UTC)])
 
     claim = await claim_extraction_job(session, "worker-a", lease_seconds=45)
 
@@ -71,6 +72,7 @@ async def test_expired_running_job_is_reclaimed_with_new_fencing_generation() ->
         lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
     )
     session = _session(job)
+    session.scalar = AsyncMock(side_effect=[job, datetime.now(UTC)])
 
     claim = await claim_extraction_job(session, "worker-new")
 
@@ -82,6 +84,7 @@ async def test_expired_running_job_is_reclaimed_with_new_fencing_generation() ->
 async def test_claim_marks_exhausted_job_failed_without_reissuing_lease() -> None:
     job = _job(attempt_count=3, lease_owner="worker-old", lease_generation=3)
     session = _session(job)
+    session.scalar = AsyncMock(side_effect=[job, datetime.now(UTC)])
 
     claim = await claim_extraction_job(session, "worker-new")
 
