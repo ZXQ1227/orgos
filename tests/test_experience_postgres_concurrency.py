@@ -1,8 +1,7 @@
 """Real PostgreSQL concurrency coverage for Experience job claiming."""
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
-
-import asyncio
 
 import pytest
 
