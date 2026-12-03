@@ -2,7 +2,7 @@
 
 ## Status
 
-- Status: implementation branch now contains the schema, API routes, deterministic extractor, dedicated worker, and initial privacy/authorization tests. PostgreSQL migration, end-to-end behavior, and concurrency validation remain pending.
+- Status: implementation branch contains the schema, API routes, deterministic extractor, dedicated worker, and privacy/authorization coverage. PostgreSQL concurrency tests now include real `process_extraction_job()` execution with revocation during a paused extraction. Latest CI for the current head is pending; migration, full end-to-end, and concurrency acceptance are not yet declared complete.
 - Scope: first-party, human-owned experiences extracted from completed Agent Runs.
 - Owner model: `owner_issuer + owner_subject_id + source_agent_id`.
 - Evidence policy: reference-only. Store source identifiers and hashes, never copied source payloads.
@@ -82,7 +82,11 @@ The extractor reads only existing `run.*` lifecycle events and `tool.call_*` eve
 
 ## Worker design (implementation notes)
 
-Use a separate `experience-worker` process so low-priority extraction cannot starve Agent and Tool execution. Claim jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`. Every claim increments `lease_generation`; completion must compare the exact lease owner and generation. Expired leases may be reclaimed. Retries are bounded by `max_attempts` and use `next_attempt_at`.
+Use a separate `experience-worker` process so low-priority extraction cannot starve Agent and Tool execution. Claim jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`. Every claim increments `lease_generation`; completion must compare the exact lease owner, generation, and live lease using PostgreSQL `clock_timestamp()`. Expired leases may be reclaimed. Retries are bounded by `max_attempts` and use `next_attempt_at`.
+
+The processing phase must not hold the Job row lock, Run row lock, or identity-subject revocation lock while deterministic extraction is running. This keeps lease takeover and revocation responsive if extraction is delayed. At the persistence boundary, the worker reacquires the source Run lock, rechecks Run revocation and terminal status, acquires the active identity's shared revocation lock, rechecks the live Job lease, then conditionally finalizes the Job with the lease fencing predicate. Experience, evidence, Run Event, and Job transition commit in one transaction. If the lease was reclaimed or either identity/Run was revoked during extraction, the staged result is rolled back.
+
+Lock order at the commit boundary is: source Run row → identity subject lock → fenced Job update. Claiming a Job is a separate short transaction and must commit before processing begins. Avoid introducing a path that holds the Job row lock while waiting for the Run row lock.
 
 These read-only extraction jobs do not use Tool Recovery. Tool Recovery remains reserved for side-effecting tool execution and its existing evidence/replay protocol.
 
