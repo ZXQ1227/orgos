@@ -64,7 +64,7 @@ public final class SupervisorSocketServer: @unchecked Sendable {
             throw error
         }
         listeningFD = fd
-        acceptQueue.async { [weak self] in self?.acceptLoop(fd: fd) }
+        acceptQueue.async { [self] in self.acceptLoop(fd: fd) }
     }
 
     public func stop() {
