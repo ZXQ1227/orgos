@@ -27,7 +27,7 @@ from orgos_api.models import (
     Role,
     Task,
 )
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -656,8 +656,8 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
         await release_extractor.wait()
         return [{
             "experience_type": "execution_pattern",
-            "title": "Stale result",
-            "summary": "Must not survive lease takeover",
+            "title": "Revoked result",
+            "summary": "Must not survive subject revocation",
             "details_json": {"outcome": "completed"},
             "confidence": 0.8,
             "fingerprint": "1" * 64,
@@ -713,11 +713,11 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
         # Neither the source Run lock nor the subject revocation lock may be
         # held while the extractor is paused.
         async with session_factory() as run_probe:
+            probe_job = await run_probe.get(ExperienceExtractionJob, job_id)
+            assert probe_job is not None
             unlocked_run = await run_probe.scalar(
                 select(AgentRun)
-                .where(AgentRun.id == (await run_probe.get(
-                    ExperienceExtractionJob, job_id
-                )).source_run_id)
+                .where(AgentRun.id == probe_job.source_run_id)
                 .with_for_update(nowait=True)
             )
             assert unlocked_run is not None
@@ -770,6 +770,15 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
                     ]),
                 )
             ) == 0
+            failed_events = await verify.scalars(
+                select(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.extraction_failed",
+                )
+            )
+            failures = list(failed_events.all())
+            assert len(failures) == 1
+            assert failures[0].payload["error_code"] == "source_identity_inactive"
     finally:
         release_extractor.set()
         if processing_task is not None and not processing_task.done():
