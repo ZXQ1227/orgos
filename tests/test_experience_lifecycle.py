@@ -2,8 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-import pytest
 from fastapi import HTTPException
+from pytest import mark, raises
 
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.experience_service import archive_experience
@@ -32,7 +32,7 @@ def _session(item):
     return session
 
 
-@pytest.mark.asyncio
+@mark.asyncio
 async def test_archive_reviewed_experience_is_versioned_and_audited() -> None:
     item = _experience(status="accepted", version=2)
     session = _session(item)
@@ -77,7 +77,7 @@ async def test_archive_rejects_pending_review_experience() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with pytest.raises(HTTPException) as error:
+        with raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "Skip review", 1
             )
