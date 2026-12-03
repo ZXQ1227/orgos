@@ -111,6 +111,12 @@ Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing o
 
 Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
 
+### CE-1.2.2.1 implementation boundary
+
+An isolated pure-function module now exists at `services/api/src/orgos_api/experience_fingerprint.py`. It defines `FINGERPRINT_VERSION = 2`, deterministic canonical JSON/SHA-256 helpers, strict normalization of the allowlisted pattern fields (`experience_type`, terminal `outcome`, sorted/deduplicated `tool_codes`), and the owner-scoped identity tuple including `owner_actor_type` and fingerprint version. Golden tests pin a known v2 digest and cover order independence, duplicate tool-code elimination, unsupported values, non-normalized payload rejection, and owner identity validation.
+
+This module is deliberately not called by the extractor or persistence service yet. It does not change existing v1 fingerprints, write v2 records, or enable cross-Run canonical upsert. The next implementation gate remains an additive Occurrence observation schema and migration, followed by dual-read/explicit version persistence and integration tests.
+
 ### Current extractor compatibility and v2 semantic split
 
 Code inspection of `ce1-deterministic-v1` establishes an important compatibility fact: its current fingerprint input already includes `organization_id`, `owner_issuer`, `owner_subject_id`, `source_agent_id`, `experience_type`, and the entire `details_json`. It does not include `owner_actor_type`. Its content hash includes title, summary, and all details. Therefore the v2 contract above is a deliberate new namespace, not a description of the existing v1 implementation. Do not reinterpret or rewrite stored v1 hashes.
