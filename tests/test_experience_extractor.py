@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.experience_extractor import (
     ALLOWED_EVENTS,
     TERMINAL_RUN_OUTCOMES,
