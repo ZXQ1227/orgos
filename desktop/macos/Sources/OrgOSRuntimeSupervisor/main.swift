@@ -37,7 +37,11 @@ struct OrgOSRuntimeSupervisor {
             try server.start()
             // The process remains independent of the Desktop app. launchd owns
             // restart policy; closing the UI must not terminate this process.
-            dispatchMain()
+            // dispatchMain() traps (SIGTRAP) when invoked from a Swift
+            // concurrency async main; park on a long sleep loop instead.
+            while true {
+                try await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
         } catch {
             FileHandle.standardError.write(Data("OrgOS Supervisor: \(error.localizedDescription)\n".utf8))
             exit(EXIT_FAILURE)
