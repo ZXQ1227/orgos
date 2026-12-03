@@ -67,6 +67,8 @@ Proposed audit actions:
 - `experience.extraction.cancelled`
 - `experience.accepted`
 - `experience.rejected`
+- `experience.archived`
+- `experience.extraction.failed` (including retry exhaustion)
 
 ## Worker implementation
 
@@ -74,7 +76,9 @@ The branch includes a dedicated `experience-worker` Compose service. It claims q
 
 ## API implementation
 
-The branch exposes the extraction request, owner-scoped job read, owner-scoped Experience list/detail, and owner-only accept/reject decision endpoints. The API uses the existing organization permission model, then applies the stricter human owner and Agent-scope checks in the service layer. These endpoints do not publish or install Skills.
+The branch exposes the extraction request, owner-scoped job read, owner-scoped Experience list/detail, owner-only accept/reject decisions, and an audited archive transition. Archiving is allowed only after review (accepted or rejected), requires a non-empty reason and expected version, increments the version, and preserves the Experience and evidence rows. The API uses the existing organization permission model, then applies the stricter human owner and Agent-scope checks in the service layer. These endpoints do not publish or install Skills.
+
+Before returning an Experience, the API resolves each evidence reference inside the owning organization and source Run, recomputes the source hash, and fails closed if a source is missing, out of scope, unsupported, or changed. Evidence references are not treated as verified merely because a reference row exists.
 
 ## Event and privacy implementation
 
@@ -97,8 +101,9 @@ These read-only extraction jobs do not use Tool Recovery. Tool Recovery remains 
 - `GET /api/v1/organizations/{organization_id}/experiences`
 - `GET /api/v1/organizations/{organization_id}/experiences/{experience_id}`
 - `POST /api/v1/organizations/{organization_id}/experiences/{experience_id}/decision`
+- `POST /api/v1/organizations/{organization_id}/experiences/{experience_id}/archive`
 
-The extraction request accepts an idempotency key only. Owner identity is always derived server-side. The decision endpoint is owner-only, human-only, and uses optimistic version checking.
+The extraction request accepts an idempotency key only. Owner identity is always derived server-side. The decision and archive endpoints are owner-only, human-only, and use optimistic version checking. Archive is restricted to reviewed records and requires a reason. Evidence is re-resolved and hash-verified on reads.
 
 ## Explicit non-goals
 
