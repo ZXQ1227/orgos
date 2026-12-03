@@ -1,12 +1,12 @@
 """Attach Evidence references to their specific Run occurrence.
 
-Revision ID: 0025_evidence_occurrence_ownership
+Revision ID: 0025_evidence_occurrence
 Revises: 0024_experience_occurrences
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0025_evidence_occurrence_ownership"
+revision = "0025_evidence_occurrence"
 down_revision = "0024_experience_occurrences"
 branch_labels = None
 depends_on = None
