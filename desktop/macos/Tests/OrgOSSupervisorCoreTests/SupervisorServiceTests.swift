@@ -46,7 +46,8 @@ final class SupervisorServiceTests: XCTestCase {
         )
         let response = await service.handle(request)
         XCTAssertEqual(response.errorCode, "deadline_exceeded")
-        XCTAssertEqual(await backend.startCount, 0)
+        let startCount = await backend.startCount
+        XCTAssertEqual(startCount, 0)
     }
 
     func testStartupRecoveryRestartsRuntimeWhenDesiredRunning() async throws {
@@ -62,7 +63,8 @@ final class SupervisorServiceTests: XCTestCase {
         let recovered = try store.load()
         XCTAssertEqual(recovered.runtime.desiredState, .running)
         XCTAssertEqual(recovered.runtime.observedState, .healthy)
-        XCTAssertEqual(await backend.startCount, 1)
+        let startCount = await backend.startCount
+        XCTAssertEqual(startCount, 1)
     }
 
     func testStartupRecoveryStopsRuntimeWhenDesiredStopped() async throws {
@@ -78,7 +80,8 @@ final class SupervisorServiceTests: XCTestCase {
         let recovered = try store.load()
         XCTAssertEqual(recovered.runtime.desiredState, .stopped)
         XCTAssertEqual(recovered.runtime.observedState, .stopped)
-        XCTAssertEqual(await backend.stopCount, 1)
+        let stopCount = await backend.stopCount
+        XCTAssertEqual(stopCount, 1)
     }
 
     func testStartupRecoveryMarksInFlightOperationInterrupted() async throws {
