@@ -172,4 +172,4 @@ Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occur
 
 The current Experience creation model still produces one canonical Experience per extraction-job fingerprint. Cross-Run canonical deduplication is not enabled. Occurrences are therefore preserved without merging Experience content or review state. Quality Assessment and Skill Candidate workflows remain unimplemented.
 
-The migrations and code changes have been committed to the Draft PR. CI validation for the Evidence ownership migration and runtime switch is pending; this checkpoint is an implementation record, not a claim that the new migration or tests have passed CI.
+The migrations and code changes have been committed to the Draft PR. CI run #974 passed on commit `1b925e4`, including PostgreSQL upgrade/check, the full pytest suite, Web build, Compose Smoke, and Desktop packaging. A follow-up CI step now exercises downgrade from `0025_evidence_occurrence` through `0024_experience_occurrences` to `0023_experience_foundation`, then upgrades to head and reruns `alembic check`. That migration round-trip is pending on the new workflow commit; it is not yet claimed as passed.
