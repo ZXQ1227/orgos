@@ -100,7 +100,7 @@ async def test_archive_rejects_stale_version() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with pytest.raises(HTTPException) as error:
+        with raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "Archive", 3
             )
@@ -123,7 +123,7 @@ async def test_archive_rejects_blank_reason() -> None:
         "agent_ids": ["*"],
     })
     try:
-        with pytest.raises(HTTPException) as error:
+        with raises(HTTPException) as error:
             await archive_experience(
                 session, item.organization_id, item.id, "   ", 2
             )
