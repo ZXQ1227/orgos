@@ -2,7 +2,6 @@
 import hashlib
 import json
 from typing import Any
-from uuid import UUID
 
 from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 
