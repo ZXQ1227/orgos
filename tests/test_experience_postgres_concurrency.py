@@ -5,6 +5,9 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from orgos_api.config import settings
 from orgos_api.experience_service import (
@@ -27,10 +30,6 @@ from orgos_api.models import (
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
-
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 async def _seed_jobs(session_factory, count: int = 2):
