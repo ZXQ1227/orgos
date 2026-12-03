@@ -633,7 +633,7 @@ async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_b
 
 
 @pytest.mark.asyncio
-async def test_postgres_real_worker_processing_is_reclaimed_and_stale_result_rolls_back(
+async def test_postgres_real_worker_allows_revocation_during_extraction_and_fails_closed(
     test_database_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -738,28 +738,19 @@ async def test_postgres_real_worker_processing_is_reclaimed_and_stale_result_rol
             )
             await revoker.commit()
 
-        async with session_factory() as expire:
-            await expire.execute(
-                update(ExperienceExtractionJob)
-                .where(ExperienceExtractionJob.id == job_id)
-                .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
-            )
-            await expire.commit()
-
-        async with session_factory() as replacement:
-            claim = await claim_extraction_job(replacement, "worker-new")
-        assert claim == (job_id, 5)
-
+        # The subject revocation has committed while extraction was paused.
+        # Once resumed, the real worker must reject the result at commit time.
         release_extractor.set()
         processed = await asyncio.wait_for(processing_task, timeout=3)
-        assert processed is False
+        assert processed is True
 
         async with session_factory() as verify:
             persisted_job = await verify.get(ExperienceExtractionJob, job_id)
             assert persisted_job is not None
-            assert persisted_job.status == "running"
-            assert persisted_job.lease_owner == "worker-new"
-            assert persisted_job.lease_generation == 5
+            assert persisted_job.status == "failed"
+            assert persisted_job.error_code == "source_identity_inactive"
+            assert persisted_job.lease_owner is None
+            assert persisted_job.lease_expires_at is None
             assert await verify.scalar(
                 select(func.count()).select_from(Experience).where(
                     Experience.extraction_job_id == job_id
