@@ -1719,7 +1719,7 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                     FROM pg_trigger
                     WHERE tgname = 'trg_experience_occurrences_append_only'
                       AND NOT tgisinternal
-                      AND tgrelid = 'experience_occurrences'::regclass
+                      AND tgrelid = 'public.experience_occurrences'::regclass
                 )
                 """
             ))
