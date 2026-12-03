@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from orgos_api.experience_service import (
+    _finalize_job_failure_with_fencing,
     _finalize_job_with_fencing,
     claim_extraction_job,
     process_extraction_job,
@@ -139,6 +140,54 @@ async def test_finalize_rejects_worker_when_fencing_update_matches_no_row() -> N
 
     finalized = await _finalize_job_with_fencing(
         session, job, "worker-old", 12
+    )
+
+    assert finalized is False
+    result.scalar_one_or_none.assert_called_once_with()
+
+
+async def test_failure_transition_uses_same_live_lease_fencing() -> None:
+    job = _job(status="running", lease_owner="worker-a", lease_generation=12)
+    session = _session(job)
+    result = Mock()
+    result.scalar_one_or_none.return_value = job.id
+    session.execute.return_value = result
+
+    finalized = await _finalize_job_failure_with_fencing(
+        session,
+        job,
+        "worker-a",
+        12,
+        status="queued",
+        error_code="transient",
+        error_message="TimeoutError",
+        next_attempt_at=datetime.now(UTC) + timedelta(seconds=10),
+    )
+
+    assert finalized is True
+    statement = session.execute.await_args.args[0]
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "lease_owner" in sql
+    assert "lease_generation" in sql
+    assert "clock_timestamp()" in sql.lower()
+    assert "status" in sql
+
+
+async def test_stale_worker_cannot_fail_or_reschedule_reclaimed_job() -> None:
+    job = _job(status="running", lease_owner="worker-new", lease_generation=13)
+    session = _session(job)
+    result = Mock()
+    result.scalar_one_or_none.return_value = None
+    session.execute.return_value = result
+
+    finalized = await _finalize_job_failure_with_fencing(
+        session,
+        job,
+        "worker-old",
+        12,
+        status="failed",
+        error_code="stale",
+        error_message="StaleWorker",
     )
 
     assert finalized is False
