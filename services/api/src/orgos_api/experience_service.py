@@ -483,6 +483,20 @@ async def process_extraction_job(
             event_type=event_type,
             payload={"job_id": str(job.id), "error_code": error_code},
         ))
+        if terminal_failure:
+            session.add(AuditEvent(
+                organization_id=job.organization_id,
+                actor_type="service",
+                actor_id=worker_id,
+                action="experience.extraction.failed",
+                aggregate_type="experience_extraction_job",
+                aggregate_id=job.id,
+                payload={
+                    "run_id": str(job.source_run_id),
+                    "error_code": error_code,
+                    "attempt_count": job.attempt_count,
+                },
+            ))
         await session.commit()
         return True
 
