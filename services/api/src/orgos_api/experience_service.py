@@ -535,6 +535,20 @@ async def process_extraction_job(
         event_type="experience.extraction_completed",
         payload={"job_id": str(job.id), "record_count": len(records)},
     ))
+    session.add(AuditEvent(
+        organization_id=job.organization_id,
+        actor_type="service",
+        actor_id=worker_id,
+        action="experience.extraction.completed",
+        aggregate_type="experience_extraction_job",
+        aggregate_id=job.id,
+        payload={
+            "run_id": str(run.id),
+            "experience_ids": [str(item.id) for item in []],
+            "record_count": len(records),
+            "extractor_version": job.extractor_version,
+        },
+    ))
     await session.commit()
     return True
 
