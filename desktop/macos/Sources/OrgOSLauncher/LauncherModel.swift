@@ -121,7 +121,7 @@ final class LauncherModel: ObservableObject {
             _ = secrets.write("PLANNER_API_KEY", value: trimmed)
             redactor = LogRedactor(secrets: Array(secrets.runtimeEnvironment().values))
             status = "配置已保存"
-            detail = "API Key 已保存到 macOS 钥匙串；服务启动时由桌面端注入进程环境，不写入普通配置文件。"
+            detail = "API Key 已保存到 macOS 钥匙串；Supervisor 启动 Runtime 时按需读取，不写入普通配置文件。"
             showSettings = false
         } catch {
             status = "保存失败"
@@ -160,27 +160,26 @@ final class LauncherModel: ObservableObject {
 
     func refreshStatus() async {
         await refreshSupervisorStatus(installIfNeeded: true)
-        let availability = await backend.checkAvailability()
-        switch availability {
-        case .notInstalled:
-            dockerReady = false
-            status = "需要安装 Docker Desktop"
-            detail = "当前版本通过 Docker Compose 启动本地服务。请安装后返回。"
-        case .unavailable:
-            dockerReady = false
-            status = "等待 Docker Desktop 启动"
-            detail = "请启动 Docker Desktop，等待其就绪后重新检测。"
-        case .ready:
-            dockerReady = true
-            await connection.check()
-            await refreshSupervisorStatus()
+        await connection.check()
+        dockerReady = true
+        switch supervisorStatus {
+        case "healthy":
             if case .connected = connection.apiState {
                 status = "OrgOS 服务已连接"
-                detail = "API 与 Workspace 状态已分别检测。"
+                detail = "Runtime 由独立 Supervisor 管理。"
             } else {
-                status = "本地服务尚未启动"
-                detail = "Docker 已就绪。启动 OrgOS 后，Workspace 将显示在此窗口内。"
+                status = "Runtime 已启动，工作台连接异常"
+                detail = "请查看 Supervisor 与服务诊断日志。"
             }
+        case "stopped", "not_installed":
+            status = "本地 Runtime 尚未启动"
+            detail = "通过 Supervisor 启动 OrgOS。本地数据将保留。"
+        case "degraded", "failed", "maintenance_required":
+            status = "Runtime 需要检查"
+            detail = supervisorDetail
+        default:
+            status = "正在检查 Runtime"
+            detail = supervisorDetail
         }
     }
 
@@ -192,10 +191,9 @@ final class LauncherModel: ObservableObject {
         log = ""
         Task {
             do {
-                try await backend.start { [weak self] progress in
-                    Task { @MainActor [weak self] in self?.appendLog(progress) }
-                }
+                try await supervisor.perform("Start")
                 await connection.check()
+                await refreshSupervisorStatus()
                 reloadID += 1
                 workspaceLoaded = false
                 workspaceError = nil
@@ -216,9 +214,10 @@ final class LauncherModel: ObservableObject {
         status = "正在停止 OrgOS"
         Task {
             do {
-                try await backend.stop()
+                try await supervisor.perform("Stop")
                 workspaceLoaded = false
                 await connection.check()
+                await refreshSupervisorStatus()
                 status = "OrgOS 已停止"
                 detail = "本地数据保留。下次启动可继续使用。"
             } catch {
@@ -430,7 +429,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text("模型与服务配置").font(.system(size: 19, weight: .semibold))
-            Text("API Key 保存到 macOS 钥匙串。桌面端在启动服务时将其注入进程环境，不写入普通配置文件。")
+            Text("API Key 保存到 macOS 钥匙串。独立 Supervisor 在启动 Runtime 时按需读取，不写入普通配置文件。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {

@@ -49,6 +49,11 @@ final class SupervisorLifecycleManager {
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": [installedHelper.path],
+            "EnvironmentVariables": [
+                "ORGOS_RUNTIME_DIRECTORY": (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+                    .appendingPathComponent("OrgOSRuntime", isDirectory: true).path,
+                "ORGOS_RUNTIME_ENV_FILE": root.appendingPathComponent(".env").path
+            ],
             "RunAtLoad": true,
             "KeepAlive": true,
             "ProcessType": "Background",
@@ -57,16 +62,22 @@ final class SupervisorLifecycleManager {
             "StandardErrorPath": root.appendingPathComponent("logs/supervisor/stderr.log").path
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        try data.write(to: plistURL, options: .atomic)
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        let oldPlistData = try? Data(contentsOf: plistURL)
+        let plistChanged = oldPlistData != data
+        if plistChanged {
+            try data.write(to: plistURL, options: .atomic)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        }
 
         let domain = "gui/\(getuid())"
-        if (try? runLaunchctl(["print", "\(domain)/\(label)"])) == nil {
+        let loaded = (try? runLaunchctl(["print", "\(domain)/\(label)"])) != nil
+        if loaded && (helperChanged || plistChanged) {
+            // launchd does not reread a modified plist on kickstart. Unload and
+            // bootstrap so ProgramArguments and EnvironmentVariables are refreshed.
+            _ = try runLaunchctl(["bootout", domain, plistURL.path])
             _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
-        } else if helperChanged {
-            // The on-disk executable has changed, but launchd may still have the
-            // old process mapped. Restart only on an actual binary change.
-            _ = try runLaunchctl(["kickstart", "-k", "\(domain)/\(label)"])
+        } else if !loaded {
+            _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
         }
     }
 
@@ -87,11 +98,32 @@ final class SupervisorLifecycleManager {
         try? fileManager.removeItem(at: root.appendingPathComponent("bin/orgos-runtime-supervisor"))
     }
 
+    /// All Runtime mutations cross the Supervisor IPC boundary. The Launcher
+    /// never invokes Docker/Compose start or stop directly.
+    func perform(_ operation: String) async throws -> SupervisorResponse {
+        guard ["Start", "Stop", "Restart"].contains(operation) else {
+            throw SupervisorLifecycleError.launchctl("Unsupported Runtime operation: \(operation)")
+        }
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 240)
+        let request = SupervisorRequest(
+            operationID: UUID().uuidString,
+            operation: operation,
+            deadline: Date().addingTimeInterval(210)
+        )
+        let response = try await Task.detached(priority: .userInitiated) {
+            try client.send(request)
+        }.value
+        guard response.success else {
+            throw SupervisorLifecycleError.launchctl(response.message ?? response.errorCode ?? "Runtime operation failed.")
+        }
+        return response
+    }
+
     func status() async throws -> SupervisorResponse {
-        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 0.75)
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 35)
         let request = SupervisorRequest(operation: "GetStatus")
         var lastError: Error?
-        for _ in 0..<20 {
+        for _ in 0..<3 {
             do {
                 return try await Task.detached(priority: .utility) {
                     try client.send(request)
