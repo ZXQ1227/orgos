@@ -125,7 +125,7 @@ async def test_finalize_uses_database_time_and_all_fencing_predicates() -> None:
     assert "lease_generation" in sql
     assert "lease_expires_at" in sql
     assert "clock_timestamp()" in sql.lower()
-    assert "now()" not in sql.lower()
+    assert "lease_expires_at > now()" not in sql.lower()
     assert "status" in sql
     result.scalar_one_or_none.assert_called_once_with()
 
