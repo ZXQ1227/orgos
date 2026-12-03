@@ -57,7 +57,7 @@ async def test_claim_sets_owner_generation_and_expiring_lease() -> None:
     assert job.lease_owner == "worker-a"
     assert job.lease_generation == 1
     assert job.lease_expires_at > datetime.now(UTC)
-    statement = session.scalar.await_args.args[0]
+    statement = session.scalar.await_args_list[0].args[0]
     sql = str(statement.compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE SKIP LOCKED" in sql
     session.commit.assert_awaited_once()
