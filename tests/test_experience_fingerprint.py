@@ -1,11 +1,13 @@
 import pytest
 from orgos_api.experience_fingerprint import (
     FINGERPRINT_VERSION,
+    OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
     canonical_experience_identity,
     canonical_sha256,
     fingerprint_v2,
     normalize_occurrence_observation,
     normalize_pattern_v2,
+    occurrence_observation_hash,
 )
 
 
@@ -190,3 +192,25 @@ def test_occurrence_observation_bounds_event_sequence_and_records_truncation():
     assert len(observation["event_types"]) == 500
     assert observation["event_type_count"] == 750
     assert observation["event_types_truncated"] is True
+
+
+
+def test_occurrence_observation_hash_is_bound_to_schema_version():
+    observation = normalize_occurrence_observation({
+        "outcome": "completed",
+        "attempt_count": 1,
+        "retry_event_count": 0,
+        "tool_codes": ["search"],
+        "failed_tool_event_count": 0,
+        "event_types": ["run.completed"],
+    })
+
+    current_hash = occurrence_observation_hash(observation)
+    explicit_hash = occurrence_observation_hash(
+        observation,
+        schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+    )
+    legacy_hash = occurrence_observation_hash(observation, schema_version=0)
+
+    assert current_hash == explicit_hash
+    assert current_hash != legacy_hash
