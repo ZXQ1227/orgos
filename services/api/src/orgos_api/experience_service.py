@@ -271,11 +271,14 @@ async def process_extraction_job(
         or job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC)
     ):
         return False
+    # Serialize extraction with revoke_run_delegation(), which takes the same
+    # AgentRun row lock before setting delegation_revoked_at. The lock is held
+    # through Experience/Evidence/Event commit, defining the revocation boundary.
     run = await session.scalar(select(AgentRun).where(
         AgentRun.id == job.source_run_id,
         AgentRun.organization_id == job.organization_id,
         AgentRun.agent_id == job.source_agent_id,
-    ))
+    ).with_for_update())
     if run is None or run.status not in TERMINAL_RUN_STATUSES or run.delegation_revoked_at is not None:
         job.status = "failed"
         job.error_code = "source_unavailable"
