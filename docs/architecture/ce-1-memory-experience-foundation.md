@@ -22,7 +22,7 @@ A durable asynchronous request to extract experience from one Run. The organizat
 
 ### Experience
 
-A structured learning artifact. The owner is derived from the signed Run delegation, never accepted from the request body. CE-1 accepts only human-originated delegations. Service-originated work is excluded from personal memory until an organization-level ownership and consent model is designed.
+A structured learning artifact. The owner is derived from the signed Run delegation, never accepted from the request body. The delegation records the original source issuer separately from the worker delegation issuer, so personal ownership is keyed by the original issuer and subject rather than the worker's internal signing identity. CE-1 accepts only human-originated delegations. Service-originated work is excluded from personal memory until an organization-level ownership and consent model is designed.
 
 Experience statuses are review states, not execution permissions:
 
