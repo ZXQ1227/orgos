@@ -713,6 +713,47 @@ class Experience(TimestampMixin, Base):
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
 
 
+class ExperienceOccurrence(Base):
+    """One immutable observation of a canonical Experience in a specific Run."""
+
+    __tablename__ = "experience_occurrences"
+    __table_args__ = (
+        UniqueConstraint("experience_id", "source_run_id"),
+        Index(
+            "ix_experience_occurrences_org_run",
+            "organization_id",
+            "source_run_id",
+        ),
+        Index(
+            "ix_experience_occurrences_job_fingerprint",
+            "extraction_job_id",
+            "fingerprint",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    experience_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
+    )
+    extraction_job_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experience_extraction_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ExperienceEvidenceRef(Base):
     __tablename__ = "experience_evidence_refs"
     __table_args__ = (
