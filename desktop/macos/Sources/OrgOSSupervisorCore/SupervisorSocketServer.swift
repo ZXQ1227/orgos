@@ -129,6 +129,13 @@ public final class SupervisorSocketServer: @unchecked Sendable {
                 errorCode: "invalid_request", message: "Request must contain one valid JSON object."), to: fd)
             return
         }
+        // Runtime lifecycle operations may legitimately spend several minutes
+        // pulling images or waiting for health checks. Keep request reads bounded,
+        // but give the response channel the same bounded window as the IPC client.
+        if ["Start", "Stop", "Restart"].contains(request.operation) {
+            timeout = timeval(tv_sec: 240, tv_usec: 0)
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        }
         let response = await service.handle(request)
         send(response, to: fd)
     }
