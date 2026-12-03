@@ -50,6 +50,9 @@ async def _seed_jobs(session_factory, count: int = 2):
                 slug=f"cee-{organization_id.hex}",
             )
         )
+        # Flush each parent before inserting dependent rows. These fixtures
+        # intentionally avoid ORM relationships, so make FK ordering explicit.
+        await session.flush()
         session.add(Role(
             id=role_id,
             organization_id=organization_id,
@@ -59,6 +62,7 @@ async def _seed_jobs(session_factory, count: int = 2):
             authority_scope=[],
             risk_ceiling="low",
         ))
+        await session.flush()
         session.add(AgentInstance(
             id=agent_id,
             organization_id=organization_id,
@@ -75,6 +79,7 @@ async def _seed_jobs(session_factory, count: int = 2):
             description="Test-only task",
             acceptance_criteria=[],
         ))
+        await session.flush()
         for index, run_id in enumerate(run_ids):
             session.add(AgentRun(
                 id=run_id,
