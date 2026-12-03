@@ -4,7 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from orgos_api.models import AuditEvent\nfrom orgos_api.experience_service import (
+from orgos_api.models import AuditEvent
+from orgos_api.experience_service import (
     _finalize_job_failure_with_fencing,
     _finalize_job_with_fencing,
     claim_extraction_job,
