@@ -169,7 +169,7 @@ def test_occurrence_observation_rejects_unallowlisted_fields():
             "retry_event_count": 0,
             "tool_codes": [],
             "failed_tool_event_count": 0,
-            "event_types": ["run.completed"] * 10001,
+            "event_types": ["run.completed"] * 100001,
         },
     ],
 )
@@ -221,3 +221,35 @@ def test_occurrence_observation_hash_is_bound_to_schema_version():
 def test_occurrence_observation_hash_rejects_invalid_schema_version(schema_version):
     with pytest.raises(ValueError, match="schema_version"):
         occurrence_observation_hash({}, schema_version=schema_version)
+
+
+
+def test_occurrence_observation_bounds_large_tool_code_sets_with_explicit_truncation():
+    codes = [f"tool-{index:03d}" for index in range(300)]
+    observation = normalize_occurrence_observation({
+        "outcome": "completed",
+        "attempt_count": 1,
+        "retry_event_count": 0,
+        "tool_codes": list(reversed(codes)),
+        "failed_tool_event_count": 0,
+        "event_types": [],
+    })
+
+    assert observation["tool_codes"] == sorted(codes)[:256]
+    assert observation["tool_code_count"] == 300
+    assert observation["tool_codes_truncated"] is True
+
+
+def test_occurrence_observation_accepts_large_event_sequences_with_explicit_truncation():
+    observation = normalize_occurrence_observation({
+        "outcome": "completed",
+        "attempt_count": 1,
+        "retry_event_count": 0,
+        "tool_codes": [],
+        "failed_tool_event_count": 0,
+        "event_types": ["run.completed"] * 10001,
+    })
+
+    assert len(observation["event_types"]) == 500
+    assert observation["event_type_count"] == 10001
+    assert observation["event_types_truncated"] is True
