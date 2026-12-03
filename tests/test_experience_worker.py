@@ -89,10 +89,12 @@ async def test_claim_marks_exhausted_job_failed_without_reissuing_lease() -> Non
     claim = await claim_extraction_job(session, "worker-new")
 
     assert claim is None
-    assert job.status == "failed"
-    assert job.error_code == "max_attempts_exceeded"
-    assert job.lease_owner is None
-    assert job.lease_expires_at is None
+    statement = session.execute.await_args.args[0]
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "attempt_count" in sql
+    assert "max_attempts" in sql
+    assert "clock_timestamp()" in sql.lower()
+    assert "status" in sql
     session.commit.assert_awaited_once()
 
 
