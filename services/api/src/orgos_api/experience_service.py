@@ -57,7 +57,7 @@ async def create_extraction_job(
         raise HTTPException(404, "Execution run not found.")
     require_current_agent_scope(str(run.agent_id))
     if run.status not in TERMINAL_RUN_STATUSES:
-        raise HTTPException(409, "Experience extraction requires a completed or failed Run.")
+        raise HTTPException(409, "Experience extraction requires a terminal Run outcome.")
     try:
         provenance = verify_worker_delegation_provenance(run)
     except WorkerDelegationError as exc:
