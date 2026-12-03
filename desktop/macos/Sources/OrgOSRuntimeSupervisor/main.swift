@@ -16,6 +16,7 @@ struct OrgOSRuntimeSupervisor {
                 attributes: [.posixPermissions: 0o700]
             )
             let service = try SupervisorService(store: JSONSupervisorStateStore(fileURL: stateURL))
+            await service.recoverOnStartup()
             try UnixSocketServer(socketURL: socketURL, service: service).run()
         } catch {
             FileHandle.standardError.write(Data("OrgOS Supervisor: \(error.localizedDescription)\n".utf8))
