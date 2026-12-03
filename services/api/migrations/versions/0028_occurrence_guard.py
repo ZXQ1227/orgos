@@ -26,12 +26,10 @@ def upgrade() -> None:
         CREATE OR REPLACE FUNCTION public.orgos_reject_experience_occurrence_update()
         RETURNS trigger
         LANGUAGE plpgsql
-        AS $
-        BEGIN
-            RAISE EXCEPTION 'ExperienceOccurrence rows are append-only'
-                USING ERRCODE = '55000';
-        END;
-        $;
+        AS 'BEGIN
+            RAISE EXCEPTION ''ExperienceOccurrence rows are append-only''
+                USING ERRCODE = ''55000'';
+        END;';
         """
     )
     op.get_bind().exec_driver_sql(
