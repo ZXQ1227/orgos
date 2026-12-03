@@ -1,6 +1,6 @@
 # CE-1.2 Experience Deduplication & Quality Governance
 
-Status: proposed design, not implemented
+Status: design baseline with partial implementation on PR #30; cross-Run canonical upsert, ExperienceAssessment, and Skill Candidate promotion remain unimplemented
 Parent: CE-1 Capability Evolution Engine
 Scope: exact deduplication, provenance-preserving observations, deterministic quality assessment
 
