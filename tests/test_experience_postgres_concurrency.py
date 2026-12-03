@@ -31,7 +31,7 @@ from orgos_api.models import (
 )
 from orgos_api.worker_identity import create_worker_delegation
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -1621,6 +1621,98 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
                     IdentitySubjectLock.issuer == "orgos",
                     IdentitySubjectLock.subject_id == subject_id,
                 )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_experience_occurrence_rejects_updates_but_allows_retention_delete(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    occurrence_id = None
+    experience_id = None
+    try:
+        async with session_factory() as session:
+            job = await session.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            experience = Experience(
+                organization_id=organization_id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type="human",
+                experience_type="execution_pattern",
+                title="Append-only test",
+                summary="Occurrence updates must be rejected",
+                details_json={"outcome": "completed"},
+                confidence=0.8,
+                status="pending_review",
+                fingerprint="a" * 64,
+                content_hash="b" * 64,
+                extractor_version=job.extractor_version,
+            )
+            session.add(experience)
+            await session.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observation_json={},
+                observation_schema_version=0,
+                observation_hash=None,
+                observed_at=datetime.now(UTC),
+            )
+            session.add(occurrence)
+            await session.commit()
+            occurrence_id = occurrence.id
+            experience_id = experience.id
+
+        async with session_factory() as mutation:
+            with pytest.raises(DBAPIError, match="append-only"):
+                await mutation.execute(
+                    update(ExperienceOccurrence)
+                    .where(ExperienceOccurrence.id == occurrence_id)
+                    .values(observation_json={"outcome": "tampered"})
+                )
+                await mutation.commit()
+            await mutation.rollback()
+
+        async with session_factory() as retention:
+            await retention.execute(
+                delete(Experience).where(Experience.id == experience_id)
+            )
+            await retention.commit()
+            assert await retention.get(ExperienceOccurrence, occurrence_id) is None
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
             )
             await cleanup.commit()
         await engine.dispose()
