@@ -112,8 +112,11 @@ async def test_deliverable_evidence_reference_uses_occurrence_run() -> None:
     assert await _verify_evidence_reference(session, item, evidence) is False
 
 
+@pytest.mark.parametrize("field", ["organization_id", "experience_id"])
 @pytest.mark.asyncio
-async def test_evidence_occurrence_must_belong_to_experience_and_organization() -> None:
+async def test_evidence_occurrence_must_belong_to_experience_and_organization(
+    field: str,
+) -> None:
     item, occurrence, _ = _context()
     evidence = SimpleNamespace(
         occurrence_id=occurrence.id,
@@ -122,11 +125,11 @@ async def test_evidence_occurrence_must_belong_to_experience_and_organization() 
         source_event_type=None,
         source_hash="0" * 64,
     )
-    occurrence.experience_id = uuid4()
+    setattr(occurrence, field, uuid4())
     session = SimpleNamespace(scalar=AsyncMock(return_value=occurrence))
 
     assert await _verify_evidence_reference(session, item, evidence) is False
-    assert session.scalar.await_count == 2
+    session.scalar.assert_awaited_once()
 
 
 @pytest.mark.asyncio
