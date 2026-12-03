@@ -17,9 +17,9 @@ def clean_database(test_database_url: str) -> Iterator[None]:
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
+    # Reset before each test, but preserve the migrated shared schema for
+    # later PostgreSQL integration tests in the same pytest session.
     yield
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
     engine.dispose()
 
 
