@@ -1,10 +1,13 @@
 import os
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import create_engine, text
+
 from orgos_api.config import settings
 
 
@@ -32,12 +35,36 @@ def test_database_url() -> Iterator[str]:
     except ValueError as exc:
         pytest.fail(str(exc))
 
-    # Pin migration execution to the exact database used by destructive tests.
-    # This prevents Alembic's ini fallback URL from silently diverging from the
-    # dedicated ORGOS_TEST_DATABASE_URL used by async test engines.
-    alembic_config = Config("alembic.ini")
+    # env.py resolves its migration target from the application settings. Keep
+    # that setting pinned to the same validated URL used by async test engines.
+    settings.database_url = validated
+
+    # Resolve the ini file from the repository root rather than depending on
+    # the process working directory.
+    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     alembic_config.set_main_option("sqlalchemy.url", validated.replace("%", "%%"))
     command.upgrade(alembic_config, "head")
+
+    # Fail at fixture setup, not halfway through the PostgreSQL tests, if
+    # migrations were applied to a different database or the schema is absent.
+    engine = create_engine(validated)
+    try:
+        with engine.connect() as connection:
+            required_tables = connection.execute(
+                text(
+                    "SELECT "
+                    "to_regclass('public.agent_instances') IS NOT NULL "
+                    "AND to_regclass('public.identity_subject_locks') IS NOT NULL "
+                    "AND to_regclass('public.experience_extraction_jobs') IS NOT NULL"
+                )
+            ).scalar_one()
+        if not required_tables:
+            pytest.fail(
+                "Alembic did not create the required OrgOS tables in ORGOS_TEST_DATABASE_URL"
+            )
+    finally:
+        engine.dispose()
+
     yield validated
 
 
