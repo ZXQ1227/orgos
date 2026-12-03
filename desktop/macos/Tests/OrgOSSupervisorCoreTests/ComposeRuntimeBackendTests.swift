@@ -21,7 +21,8 @@ final class ComposeRuntimeBackendTests: XCTestCase {
         let runner = StubComposeRunner(serviceNames: ["api"])
         let backend = fixture.backend(runner: runner)
 
-        XCTAssertEqual(try await backend.inspect(), .degraded)
+        let state = try await backend.inspect()
+        XCTAssertEqual(state, .degraded)
         let health = try await backend.health()
         XCTAssertEqual(health.first(where: { $0.name == "worker" })?.state, "missing")
     }
@@ -33,9 +34,11 @@ final class ComposeRuntimeBackendTests: XCTestCase {
         let backend = fixture.backend(runner: runner)
 
         try await backend.start(deadline: Date().addingTimeInterval(30))
-        XCTAssertEqual(try await backend.inspect(), .healthy)
+        let runningState = try await backend.inspect()
+        XCTAssertEqual(runningState, .healthy)
         try await backend.stop(deadline: Date().addingTimeInterval(30))
-        XCTAssertEqual(try await backend.inspect(), .stopped)
+        let stoppedState = try await backend.inspect()
+        XCTAssertEqual(stoppedState, .stopped)
 
         let commands = runner.commands
         XCTAssertTrue(commands.contains { $0.contains("up") && $0.contains("--wait") })
@@ -46,7 +49,8 @@ final class ComposeRuntimeBackendTests: XCTestCase {
         let fixture = try ComposeFixture(createManifest: false)
         defer { fixture.remove() }
         let backend = fixture.backend(runner: StubComposeRunner())
-        XCTAssertEqual(try await backend.inspect(), .notInstalled)
+        let state = try await backend.inspect()
+        XCTAssertEqual(state, .notInstalled)
     }
 }
 
