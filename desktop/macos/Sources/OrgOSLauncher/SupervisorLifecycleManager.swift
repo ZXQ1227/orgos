@@ -120,10 +120,10 @@ final class SupervisorLifecycleManager {
     }
 
     func status() async throws -> SupervisorResponse {
-        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 0.75)
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 35)
         let request = SupervisorRequest(operation: "GetStatus")
         var lastError: Error?
-        for _ in 0..<20 {
+        for _ in 0..<3 {
             do {
                 return try await Task.detached(priority: .utility) {
                     try client.send(request)
