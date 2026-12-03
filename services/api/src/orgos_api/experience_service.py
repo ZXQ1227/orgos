@@ -23,6 +23,7 @@ from orgos_api.models import (
 )
 from orgos_api.worker_identity import (
     WorkerDelegationError,
+    WorkerDelegationRevoked,
     verify_worker_delegation_provenance,
 )
 
@@ -272,17 +273,28 @@ async def process_extraction_job(
             or job.lease_generation != lease_generation
         ):
             return False
-        job.error_code = "experience_extraction_failed"
+        permanent_failure = isinstance(
+            exc, (WorkerDelegationError, WorkerDelegationRevoked)
+        ) or (isinstance(exc, HTTPException) and exc.status_code in {401, 403})
+        job.error_code = (
+            "source_identity_inactive"
+            if isinstance(exc, HTTPException) and exc.status_code in {401, 403}
+            else "source_provenance_invalid"
+            if isinstance(exc, WorkerDelegationError)
+            else "experience_extraction_failed"
+        )
         job.error_message = type(exc).__name__
         job.lease_owner = None
         job.lease_expires_at = None
-        if job.attempt_count >= job.max_attempts:
+        if permanent_failure or job.attempt_count >= job.max_attempts:
             job.status = "failed"
             job.completed_at = datetime.now(UTC)
             event_type = "experience.extraction_failed"
         else:
             job.status = "queued"
-            job.next_attempt_at = datetime.now(UTC) + timedelta(seconds=min(300, 2 ** job.attempt_count * 5))
+            job.next_attempt_at = datetime.now(UTC) + timedelta(
+                seconds=min(300, 2 ** job.attempt_count * 5)
+            )
             event_type = "experience.extraction_retry_scheduled"
         session.add(AgentRunEvent(
             organization_id=job.organization_id,
@@ -325,6 +337,8 @@ async def process_extraction_job(
             event_type="experience.record_created",
             payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
         ))
+    if job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC):
+        raise RuntimeError("Experience extraction lease expired before commit.")
     job.status = "completed"
     job.completed_at = datetime.now(UTC)
     job.lease_owner = None
