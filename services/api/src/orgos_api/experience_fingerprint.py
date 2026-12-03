@@ -63,7 +63,7 @@ def normalize_pattern_v2(
 
 
 def normalize_occurrence_observation(value: dict[str, Any]) -> dict[str, Any]:
-    """Validate the bounded, allowlisted run observation payload."""
+    """Validate and bound the allowlisted run observation payload."""
     if not isinstance(value, dict):
         raise ValueError("Occurrence observation must be an object")
     expected = {
@@ -85,29 +85,33 @@ def normalize_occurrence_observation(value: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, bool) or not isinstance(item, int) or item < 0:
             raise ValueError(f"{key} must be a non-negative integer")
         counters[key] = item
+
     tool_codes = value["tool_codes"]
-    if not isinstance(tool_codes, list) or len(tool_codes) > 256:
-        raise ValueError("tool_codes must be a bounded list")
-    normalized_codes = []
+    if not isinstance(tool_codes, list) or len(tool_codes) > 10000:
+        raise ValueError("tool_codes must be a bounded list of at most 10000 entries")
+    normalized_codes = set()
     for code in tool_codes:
         if not isinstance(code, str) or not code or len(code) > 128 or code.strip() != code:
             raise ValueError("Invalid occurrence tool code")
-        normalized_codes.append(code)
+        normalized_codes.add(code)
+    sorted_codes = sorted(normalized_codes)
+
     event_types = value["event_types"]
-    if not isinstance(event_types, list) or len(event_types) > 10000:
-        raise ValueError("event_types must be a bounded list of at most 10000 entries")
+    if not isinstance(event_types, list) or len(event_types) > 100000:
+        raise ValueError("event_types must be a bounded list of at most 100000 entries")
     for event_type in event_types:
         if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
             raise ValueError("Invalid occurrence event type")
     return {
         "outcome": outcome,
         **counters,
-        "tool_codes": normalized_codes,
+        "tool_codes": sorted_codes[:256],
+        "tool_code_count": len(sorted_codes),
+        "tool_codes_truncated": len(sorted_codes) > 256,
         "event_types": event_types[:500],
         "event_type_count": len(event_types),
         "event_types_truncated": len(event_types) > 500,
     }
-
 
 def occurrence_observation_hash(
     observation: dict[str, Any],
