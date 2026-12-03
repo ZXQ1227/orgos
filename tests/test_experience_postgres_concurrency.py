@@ -30,7 +30,7 @@ from orgos_api.models import (
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -1235,7 +1235,14 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
             "experience_type": "execution_pattern",
             "title": "Uncommitted worker output",
             "summary": "All artifacts must roll back if final job commit fails",
-            "details_json": {"checkpoint": "before_job_finalize"},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.9,
             "fingerprint": "6" * 64,
             "content_hash": "7" * 64,
@@ -1457,7 +1464,14 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
             "experience_type": "execution_pattern",
             "title": title,
             "summary": "Only the current lease owner may persist this result",
-            "details_json": {"worker_call": calls},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.9,
             "fingerprint": fingerprint,
             "content_hash": fingerprint,
@@ -1678,6 +1692,24 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
             experience_id = experience.id
 
         async with session_factory() as mutation:
+            persisted_count = await mutation.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.id == occurrence_id
+                )
+            )
+            assert persisted_count == 1
+            trigger_exists = await mutation.scalar(text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_trigger
+                    WHERE tgname = 'trg_experience_occurrences_append_only'
+                      AND NOT tgisinternal
+                      AND tgrelid = 'experience_occurrences'::regclass
+                )
+                """
+            ))
+            assert trigger_exists is True
             with pytest.raises(DBAPIError, match="append-only"):
                 await mutation.execute(
                     update(ExperienceOccurrence)
