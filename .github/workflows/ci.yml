@@ -74,12 +74,20 @@ jobs:
       - name: Test and build Runtime Supervisor
         working-directory: desktop/macos
         run: |
+          set -o pipefail
           swift test
           swift build -c release --arch arm64 --product orgos-runtime-supervisor
           bash -n ../../scripts/install-runtime-supervisor.sh
           bash -n ../../scripts/uninstall-runtime-supervisor.sh
           bash -n ../../scripts/test-supervisor-launchagent.sh
-          bash ../../scripts/test-supervisor-launchagent.sh .build/arm64-apple-macosx/release/orgos-runtime-supervisor
+          bash ../../scripts/test-supervisor-launchagent.sh .build/arm64-apple-macosx/release/orgos-runtime-supervisor 2>&1 | tee /tmp/desktop-test.log
+      - name: Upload desktop test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-test-log
+          path: /tmp/desktop-test.log
+          if-no-files-found: ignore
       - name: Build native launcher and DMG
         env:
           ARCH: arm64
