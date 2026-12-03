@@ -719,6 +719,13 @@ class ExperienceOccurrence(Base):
 
     __tablename__ = "experience_occurrences"
     __table_args__ = (
+        CheckConstraint(
+            "observation_schema_version >= 0 AND "
+            "((observation_schema_version = 0 AND observation_hash IS NULL) OR "
+            "(observation_schema_version > 0 AND observation_hash IS NOT NULL "
+            "AND length(observation_hash) = 64))",
+            name="ck_experience_occurrence_observation_version_hash",
+        ),
         UniqueConstraint("experience_id", "source_run_id"),
         UniqueConstraint("id", "organization_id", "experience_id"),
         Index(
