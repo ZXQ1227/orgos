@@ -21,30 +21,26 @@ def upgrade() -> None:
         "(observation_schema_version > 0 AND observation_hash IS NOT NULL "
         "AND length(observation_hash) = 64))",
     )
-    op.execute(
-        sa.text(
-            """
-            CREATE OR REPLACE FUNCTION orgos_reject_experience_occurrence_update()
-            RETURNS trigger
-            LANGUAGE plpgsql
-            AS $$
-            BEGIN
-                RAISE EXCEPTION 'ExperienceOccurrence rows are append-only'
-                    USING ERRCODE = '55000';
-            END;
-            $$;
-            """
-        )
+    op.get_bind().exec_driver_sql(
+        """
+        CREATE OR REPLACE FUNCTION public.orgos_reject_experience_occurrence_update()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $
+        BEGIN
+            RAISE EXCEPTION 'ExperienceOccurrence rows are append-only'
+                USING ERRCODE = '55000';
+        END;
+        $;
+        """
     )
-    op.execute(
-        sa.text(
-            """
-            CREATE TRIGGER trg_experience_occurrences_append_only
-            BEFORE UPDATE ON experience_occurrences
-            FOR EACH ROW
-            EXECUTE FUNCTION orgos_reject_experience_occurrence_update();
-            """
-        )
+    op.get_bind().exec_driver_sql(
+        """
+        CREATE TRIGGER trg_experience_occurrences_append_only
+        BEFORE UPDATE ON public.experience_occurrences
+        FOR EACH ROW
+        EXECUTE FUNCTION public.orgos_reject_experience_occurrence_update();
+        """
     )
 
 
@@ -52,12 +48,12 @@ def downgrade() -> None:
     op.execute(
         sa.text(
             "DROP TRIGGER IF EXISTS trg_experience_occurrences_append_only "
-            "ON experience_occurrences"
+            "ON public.experience_occurrences"
         )
     )
     op.execute(
         sa.text(
-            "DROP FUNCTION IF EXISTS orgos_reject_experience_occurrence_update()"
+            "DROP FUNCTION IF EXISTS public.orgos_reject_experience_occurrence_update()"
         )
     )
     op.drop_constraint(
