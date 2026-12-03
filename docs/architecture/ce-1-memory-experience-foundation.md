@@ -109,7 +109,7 @@ The extraction request accepts an idempotency key only. Owner identity is always
 
 ### CE-1.2.1 implementation checkpoint
 
-Migrations `0024_experience_occurrences` and `0025_evidence_occurrence` establish Run-scoped observations and move Evidence ownership to a non-null `occurrence_id`. Historical Experiences and Evidence are backfilled; the database enforces a composite organization/Experience/Occurrence ownership reference. The extraction worker now writes Experience, Occurrence, and Evidence in one transaction. Evidence reads resolve the owning Occurrence, validate its Run and Agent, and re-check the source hash. Cross-Run canonical deduplication remains disabled. CI for the latest Evidence ownership changes is pending.
+Migrations `0024_experience_occurrences` and `0025_evidence_occurrence` establish Run-scoped observations and move Evidence ownership to a non-null `occurrence_id`. Historical Experiences and Evidence are backfilled; the database enforces a composite organization/Experience/Occurrence ownership reference. The extraction worker now writes Experience, Occurrence, and Evidence in one transaction. Evidence reads resolve the owning Occurrence, validate its Run and Agent, and re-check the source hash. Cross-Run canonical deduplication remains disabled. CI run #974 passed on commit `1b925e4` across Python, Web, Compose Smoke, and Desktop. The CI workflow now additionally tests downgrade through `0023_experience_foundation` and re-upgrade to head; that new round-trip check is pending.
 
 ## Next phase
 
