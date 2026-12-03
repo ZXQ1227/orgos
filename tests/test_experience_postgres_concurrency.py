@@ -684,14 +684,25 @@ async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_b
 
         old_worker = session_factory()
         try:
-            # Mirror the processing transaction: read the Job without FOR UPDATE,
-            # then stage records while retaining the transaction.
+            # Read without FOR UPDATE and keep the stale worker transaction
+            # open. It must not hold child-row FK locks before the replacement
+            # worker has reclaimed the expired lease.
             old_job = await old_worker.scalar(
                 select(ExperienceExtractionJob).where(
                     ExperienceExtractionJob.id == job_id
                 )
             )
             assert old_job is not None
+
+            await asyncio.sleep(0.35)
+            async with session_factory() as replacement:
+                claim = await claim_extraction_job(replacement, "worker-new")
+
+            assert claim == (job_id, 5)
+
+            # Simulate a stale worker reaching persistence after takeover.
+            # It may stage rows, but its final fenced transition must fail and
+            # the entire bundle must roll back.
             experience = Experience(
                 organization_id=organization_id,
                 extraction_job_id=job_id,
@@ -726,12 +737,6 @@ async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_b
                 payload={"experience_id": str(experience.id)},
             ))
             await old_worker.flush()
-
-            await asyncio.sleep(0.35)
-            async with session_factory() as replacement:
-                claim = await claim_extraction_job(replacement, "worker-new")
-
-            assert claim == (job_id, 5)
             finalized = await _finalize_job_with_fencing(
                 old_worker, old_job, "worker-old", 4
             )
