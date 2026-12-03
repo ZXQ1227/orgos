@@ -13,7 +13,6 @@ from orgos_api.models import (
     ExperienceExtractionJob,
     Organization,
     Role,
-    Role,
     Task,
 )
 
