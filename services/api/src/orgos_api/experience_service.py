@@ -638,6 +638,20 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
                 event_type="experience.extraction_failed",
                 payload={"job_id": str(job.id), "error_code": "max_attempts_exceeded"},
             ))
+            session.add(AuditEvent(
+                organization_id=job.organization_id,
+                actor_type="service",
+                actor_id=worker_id,
+                action="experience.extraction.failed",
+                aggregate_type="experience_extraction_job",
+                aggregate_id=job.id,
+                payload={
+                    "run_id": str(job.source_run_id),
+                    "error_code": "max_attempts_exceeded",
+                    "attempt_count": job.attempt_count,
+                    "max_attempts": job.max_attempts,
+                },
+            ))
             await session.commit()
         else:
             await session.rollback()
