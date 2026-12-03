@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import OrgOSSupervisorCore
 
 @MainActor
 final class LauncherModel: ObservableObject {
@@ -15,8 +16,11 @@ final class LauncherModel: ObservableObject {
     @Published var reloadID = 0
     @Published var workspaceLoaded = false
     @Published var workspaceError: String?
+    @Published var supervisorStatus = "检测中"
+    @Published var supervisorDetail = ""
 
     let connection = RuntimeConnectionManager()
+    private let supervisor = SupervisorLifecycleManager()
     private let secrets = SecretStore.shared
     private let appSupport = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/OrgOS", isDirectory: true)
@@ -42,6 +46,7 @@ final class LauncherModel: ObservableObject {
                 try migrateLegacySecrets()
                 loadConfiguration()
                 redactor = LogRedactor(secrets: Array(secrets.runtimeEnvironment().values))
+                await refreshSupervisorStatus(installIfNeeded: true)
             } catch {
                 status = "初始化失败"
                 detail = error.localizedDescription
@@ -141,7 +146,20 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    func refreshSupervisorStatus(installIfNeeded: Bool = false) async {
+        do {
+            if installIfNeeded { try await supervisor.ensureLoaded() }
+            let response = try await supervisor.status()
+            supervisorStatus = response.runtime?.observedState.rawValue ?? "unknown"
+            supervisorDetail = response.runtime?.lastError ?? response.message ?? "Supervisor 已连接"
+        } catch {
+            supervisorStatus = "不可用"
+            supervisorDetail = error.localizedDescription
+        }
+    }
+
     func refreshStatus() async {
+        await refreshSupervisorStatus(installIfNeeded: true)
         let availability = await backend.checkAvailability()
         switch availability {
         case .notInstalled:
@@ -155,6 +173,7 @@ final class LauncherModel: ObservableObject {
         case .ready:
             dockerReady = true
             await connection.check()
+            await refreshSupervisorStatus()
             if case .connected = connection.apiState {
                 status = "OrgOS 服务已连接"
                 detail = "API 与 Workspace 状态已分别检测。"
@@ -295,6 +314,19 @@ struct ContentView: View {
             Spacer()
             connectionIndicator("API", state: model.connection.apiState)
             connectionIndicator("Workspace", state: model.connection.workspaceState)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(model.supervisorStatus == "不可用" ? Color.red : Color.green)
+                    .frame(width: 7, height: 7)
+                Text("Supervisor")
+                Text(model.supervisorStatus).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 10))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.08))
+            .clipShape(Capsule())
+            .help(model.supervisorDetail)
             Button { model.showSettings = true } label: {
                 Image(systemName: "gearshape").frame(width: 28, height: 28)
             }
