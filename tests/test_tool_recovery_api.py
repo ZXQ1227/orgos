@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from conftest import reset_test_schema
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
@@ -21,7 +22,6 @@ from orgos_api.models import (
     AgentRunEvent,
     AgentToolCall,
     AgentToolGrant,
-    Base,
     Organization,
     Role,
     SandboxInvocation,
@@ -55,9 +55,7 @@ def worker_delegation_signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def clean_database(test_database_url: str) -> Iterator[None]:
     engine: Engine = create_engine(test_database_url)
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
-        Base.metadata.create_all(connection)
+    reset_test_schema(engine)
     yield
     engine.dispose()
 

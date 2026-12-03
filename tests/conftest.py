@@ -7,6 +7,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from orgos_api.config import settings
+from orgos_api.models import Base
 from sqlalchemy import create_engine, text
 
 
@@ -65,6 +66,26 @@ def test_database_url() -> Iterator[str]:
         engine.dispose()
 
     yield validated
+
+
+def reset_test_schema(engine) -> None:
+    """Clear test rows without destroying Alembic-managed database objects.
+
+    ORM metadata drop/create resets silently remove PostgreSQL triggers and
+    other migration-only objects while leaving alembic_version unchanged.
+    TRUNCATE preserves the migrated schema and all database-level guards.
+    """
+    preparer = engine.dialect.identifier_preparer
+    table_names = [
+        f"{preparer.quote(table.schema or 'public')}.{preparer.quote(table.name)}"
+        for table in Base.metadata.tables.values()
+    ]
+    if not table_names:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text(f"TRUNCATE TABLE {', '.join(table_names)} RESTART IDENTITY CASCADE")
+        )
 
 
 @pytest.fixture(autouse=True)
