@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from orgos_api.experience_service import (
+from orgos_api.models import AuditEvent\nfrom orgos_api.experience_service import (
     _finalize_job_failure_with_fencing,
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -98,6 +98,14 @@ async def test_claim_marks_exhausted_job_failed_without_reissuing_lease() -> Non
     assert "max_attempts" in sql
     assert "clock_timestamp()" in sql.lower()
     assert "status" in sql
+    audit_events = [
+        call.args[0] for call in session.add.call_args_list
+        if isinstance(call.args[0], AuditEvent)
+    ]
+    assert len(audit_events) == 1
+    assert audit_events[0].action == "experience.extraction.failed"
+    assert audit_events[0].payload["error_code"] == "max_attempts_exceeded"
+    assert audit_events[0].payload["max_attempts"] == 3
     session.commit.assert_awaited_once()
 
 
