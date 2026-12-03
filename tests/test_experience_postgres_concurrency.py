@@ -23,12 +23,11 @@ from orgos_api.models import (
     ExperienceExtractionJob,
     IdentityRevocation,
     IdentitySubjectLock,
-    IdentitySubjectLock,
     Organization,
     Role,
     Task,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
