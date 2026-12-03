@@ -4,7 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from orgos_api.experience_service import claim_extraction_job, process_extraction_job
+from orgos_api.experience_service import (
+    _finalize_job_with_fencing,
+    claim_extraction_job,
+    process_extraction_job,
+)
 from sqlalchemy.dialects import postgresql
 
 
@@ -34,6 +38,7 @@ def _session(job):
     session = Mock()
     session.scalar = AsyncMock(return_value=job)
     session.commit = AsyncMock()
+    session.execute = AsyncMock()
     session.add = Mock()
     return session
 
@@ -100,3 +105,40 @@ async def test_stale_worker_cannot_process_reclaimed_job() -> None:
 
     assert processed is False
     session.commit.assert_not_awaited()
+
+
+async def test_finalize_uses_database_time_and_all_fencing_predicates() -> None:
+    job = _job(status="running", lease_owner="worker-a", lease_generation=12)
+    session = _session(job)
+    result = Mock()
+    result.scalar_one_or_none.return_value = job.id
+    session.execute.return_value = result
+
+    finalized = await _finalize_job_with_fencing(
+        session, job, "worker-a", 12
+    )
+
+    assert finalized is True
+    statement = session.execute.await_args.args[0]
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "lease_owner" in sql
+    assert "lease_generation" in sql
+    assert "lease_expires_at" in sql
+    assert "now()" in sql.lower()
+    assert "status" in sql
+    result.scalar_one_or_none.assert_called_once_with()
+
+
+async def test_finalize_rejects_worker_when_fencing_update_matches_no_row() -> None:
+    job = _job(status="running", lease_owner="worker-new", lease_generation=13)
+    session = _session(job)
+    result = Mock()
+    result.scalar_one_or_none.return_value = None
+    session.execute.return_value = result
+
+    finalized = await _finalize_job_with_fencing(
+        session, job, "worker-old", 12
+    )
+
+    assert finalized is False
+    result.scalar_one_or_none.assert_called_once_with()
