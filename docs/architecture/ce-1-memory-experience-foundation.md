@@ -2,7 +2,7 @@
 
 ## Status
 
-- Status: foundation schema landed on the implementation branch; API and worker are not implemented yet.
+- Status: implementation branch now contains the schema, API routes, deterministic extractor, dedicated worker, and initial privacy/authorization tests. PostgreSQL migration, end-to-end behavior, and concurrency validation remain pending.
 - Scope: first-party, human-owned experiences extracted from completed Agent Runs.
 - Owner model: `owner_issuer + owner_subject_id + source_agent_id`.
 - Evidence policy: reference-only. Store source identifiers and hashes, never copied source payloads.
@@ -68,13 +68,25 @@ Proposed audit actions:
 - `experience.accepted`
 - `experience.rejected`
 
-## Worker design (next implementation slice)
+## Worker implementation
+
+The branch includes a dedicated `experience-worker` Compose service. It claims queued or expired jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, increments a lease generation, and checks the owner/generation/expiry before processing. Identity revocation and invalid historical provenance are terminal failures; transient extraction failures use bounded exponential backoff. The worker does not use Tool Recovery.
+
+## API implementation
+
+The branch exposes the extraction request, owner-scoped job read, owner-scoped Experience list/detail, and owner-only accept/reject decision endpoints. The API uses the existing organization permission model, then applies the stricter human owner and Agent-scope checks in the service layer. These endpoints do not publish or install Skills.
+
+## Event and privacy implementation
+
+The extractor reads only existing `run.*` lifecycle events and `tool.call_*` events from the allowlist. It does not read `provider.message`, `provider.turn`, or `provider.tool_result` as extraction inputs. Event evidence hashes the original source payload without persisting it in the Experience; extracted details contain only allowlisted scalar metadata. Deliverables are referenced by ID and existing content hash, never copied into the Experience.
+
+## Worker design (implementation notes)
 
 Use a separate `experience-worker` process so low-priority extraction cannot starve Agent and Tool execution. Claim jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`. Every claim increments `lease_generation`; completion must compare the exact lease owner and generation. Expired leases may be reclaimed. Retries are bounded by `max_attempts` and use `next_attempt_at`.
 
 These read-only extraction jobs do not use Tool Recovery. Tool Recovery remains reserved for side-effecting tool execution and its existing evidence/replay protocol.
 
-## API design (next implementation slice)
+## API contract reference
 
 - `POST /api/v1/organizations/{organization_id}/tasks/{task_id}/execution-runs/{run_id}/experience-extractions`
 - `GET /api/v1/organizations/{organization_id}/experience-extractions/{job_id}`
