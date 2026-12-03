@@ -5,6 +5,8 @@ from orgos_api.experience_fingerprint import (
     canonical_experience_identity,
     fingerprint_v2,
     normalize_pattern_v2,
+    normalize_occurrence_observation,
+    canonical_sha256,
 )
 
 
@@ -105,3 +107,71 @@ def test_canonical_identity_rejects_noncanonical_owner_values():
             experience_type="execution_pattern",
             fingerprint="a" * 64,
         )
+
+
+
+def test_occurrence_observation_preserves_run_specific_counters_and_event_order():
+    observation = normalize_occurrence_observation({
+        "outcome": "failed",
+        "attempt_count": 3,
+        "retry_event_count": 2,
+        "tool_codes": ["search", "summarize"],
+        "failed_tool_event_count": 1,
+        "event_types": ["tool.call_failed", "run.retry_scheduled", "run.failed"],
+    })
+
+    assert observation["attempt_count"] == 3
+    assert observation["retry_event_count"] == 2
+    assert observation["event_types"] == [
+        "tool.call_failed",
+        "run.retry_scheduled",
+        "run.failed",
+    ]
+    assert len(canonical_sha256(observation)) == 64
+
+
+def test_occurrence_observation_rejects_unallowlisted_fields():
+    with pytest.raises(ValueError):
+        normalize_occurrence_observation({
+            "outcome": "completed",
+            "attempt_count": 1,
+            "retry_event_count": 0,
+            "tool_codes": [],
+            "failed_tool_event_count": 0,
+            "event_types": [],
+            "raw_prompt": "must never be persisted",
+        })
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {
+            "outcome": "completed",
+            "attempt_count": True,
+            "retry_event_count": 0,
+            "tool_codes": [],
+            "failed_tool_event_count": 0,
+            "event_types": [],
+        },
+        {
+            "outcome": "completed",
+            "attempt_count": 1,
+            "retry_event_count": 0,
+            "tool_codes": [],
+            "failed_tool_event_count": 0,
+            "event_types": ["x" * 101],
+        },
+        {
+            "outcome": "completed",
+            "attempt_count": 1,
+            "retry_event_count": 0,
+            "tool_codes": [],
+            "failed_tool_event_count": 0,
+            "event_types": ["run.completed"] * 501,
+        },
+    ],
+)
+def test_occurrence_observation_rejects_invalid_or_unbounded_values(observation):
+    with pytest.raises(ValueError):
+        normalize_occurrence_observation(observation)
