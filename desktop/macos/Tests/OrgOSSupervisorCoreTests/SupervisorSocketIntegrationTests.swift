@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import Darwin
 @testable import OrgOSSupervisorCore
 
 final class SupervisorSocketIntegrationTests: XCTestCase {
@@ -59,7 +60,7 @@ final class SupervisorSocketIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(count, 0)
         let payload = Data(bytes.prefix(Int(count)))
         let decoder = JSONDecoder()
-        let response = try decoder.decode(SupervisorResponse.self, from: payload.dropLast())
+        let response = try decoder.decode(SupervisorResponse.self, from: Data(payload.prefix(while: { $0 != 0x0A })))
         XCTAssertFalse(response.success)
         XCTAssertEqual(response.errorCode, "invalid_request")
 
