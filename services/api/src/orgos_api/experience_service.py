@@ -353,9 +353,12 @@ async def _owns_live_lease(
 async def process_extraction_job(
     session: AsyncSession, job_id: UUID, worker_id: str, lease_generation: int
 ) -> bool:
+    # Do not hold the Job row lock during extraction. A replacement Worker
+    # must be able to reclaim an expired lease while this transaction is open;
+    # the final conditional UPDATE is the commit-time fencing boundary.
     job = await session.scalar(select(ExperienceExtractionJob).where(
         ExperienceExtractionJob.id == job_id
-    ).with_for_update())
+    ))
     if (
         job is None or job.status != "running" or job.lease_owner != worker_id
         or job.lease_generation != lease_generation
@@ -407,9 +410,11 @@ async def process_extraction_job(
             raise RuntimeError("Experience extraction lease expired before commit.")
     except Exception as exc:
         await session.rollback()
+        # Re-read without locking; the conditional failure transition below
+        # decides whether this worker still owns the lease.
         job = await session.scalar(select(ExperienceExtractionJob).where(
             ExperienceExtractionJob.id == job_id
-        ).with_for_update())
+        ))
         if (
             job is None or job.status != "running" or job.lease_owner != worker_id
             or job.lease_generation != lease_generation
