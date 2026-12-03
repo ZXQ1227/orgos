@@ -314,6 +314,19 @@ struct ContentView: View {
             Spacer()
             connectionIndicator("API", state: model.connection.apiState)
             connectionIndicator("Workspace", state: model.connection.workspaceState)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(model.supervisorStatus == "不可用" ? Color.red : Color.green)
+                    .frame(width: 7, height: 7)
+                Text("Supervisor")
+                Text(model.supervisorStatus).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 10))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.08))
+            .clipShape(Capsule())
+            .help(model.supervisorDetail)
             Button { model.showSettings = true } label: {
                 Image(systemName: "gearshape").frame(width: 28, height: 28)
             }
