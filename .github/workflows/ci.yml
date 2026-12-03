@@ -76,6 +76,10 @@ jobs:
         run: |
           swift test
           swift build -c release --arch arm64 --product orgos-runtime-supervisor
+          bash -n ../../scripts/install-runtime-supervisor.sh
+          bash -n ../../scripts/uninstall-runtime-supervisor.sh
+          bash -n ../../scripts/test-supervisor-launchagent.sh
+          ../../scripts/test-supervisor-launchagent.sh .build/arm64-apple-macosx/release/orgos-runtime-supervisor
       - name: Build native launcher and DMG
         env:
           ARCH: arm64
