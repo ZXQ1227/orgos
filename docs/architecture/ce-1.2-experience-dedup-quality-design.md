@@ -97,6 +97,30 @@ Concurrency protocol:
 
 A duplicate occurrence is a successful observation, not an extraction failure.
 
+## 4.1 CE-1.2.2 canonical identity contract
+
+The first cross-Run dedup implementation must make the uniqueness namespace explicit rather than relying on a globally unique hash whose scope is implicit.
+
+Canonical identity is the tuple:
+
+`(organization_id, owner_issuer, owner_subject_id, owner_actor_type, source_agent_id, experience_type, fingerprint_version, fingerprint)`
+
+All identity fields are non-null and compared exactly. The source Agent remains part of identity: two Agents owned by the same subject do not silently share operational experience. The owner is the existing authenticated subject tuple, not a display name or a client-supplied label.
+
+Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing only the allowlisted, normalized pattern semantics and experience type. It excludes organization/owner/Agent identity because those are explicit columns in the unique key; it also excludes Run/job IDs, timestamps, evidence IDs, and presentation-only title/summary. The algorithm identifier is persisted with both canonical Experience and each Occurrence. Existing v1 fingerprints remain readable and are not rewritten in place.
+
+Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
+
+### Conflict and retry semantics
+
+- A matching canonical identity with matching semantic content resolves to the existing Experience and appends a new Occurrence plus its Evidence.
+- A matching identity with a different semantic content hash is a hard conflict. Do not update canonical content, status, version, confidence, or review metadata. Persist a bounded, non-sensitive conflict record only if its schema and audit policy are approved; otherwise fail the extraction transaction with a stable conflict code and preserve the extraction job's retry/failure semantics.
+- Reprocessing the same extraction job is idempotent. The database must enforce one Occurrence per `(experience_id, source_run_id)` and one occurrence per `(extraction_job_id, fingerprint_version, fingerprint)`. A unique violation is handled by re-reading the exact row within the transaction, not by swallowing arbitrary integrity errors.
+- Concurrent inserts use PostgreSQL `INSERT .. ON CONFLICT` against the canonical unique key, followed by a locked/re-read of the winning row and an exact semantic-content comparison. Application-level read-then-insert is not a concurrency boundary.
+- Only a newly created canonical Experience receives initial `pending_review`. A duplicate observation never resets or otherwise changes an existing review state. `accepted`, `rejected`, and `archived` content and lifecycle fields remain untouched.
+- The worker's current lease fencing, Run revocation lock, and identity revocation lock remain the commit boundary. Canonical upsert, Occurrence, Evidence, audit events, and extraction-job finalization commit atomically.
+
+The current deterministic extractor includes run outcome and counters in its `details_json`; these are observations, not necessarily stable reusable pattern semantics. CE-1.2.2 must explicitly decide which fields define the reusable pattern and which belong only to occurrence-level observation before enabling cross-Run reuse. Until that distinction is implemented and covered by golden vectors, do not switch on canonical dedup for the current extractor output.
 ## 5. Deterministic quality policy
 
 Quality assessment must be explainable and must not pretend to be statistically calibrated before there is a labeled evaluation corpus.
