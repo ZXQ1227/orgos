@@ -751,6 +751,9 @@ class ExperienceOccurrence(Base):
     )
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     observation_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    observation_schema_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     observation_hash: Mapped[str | None] = mapped_column(String(64))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
