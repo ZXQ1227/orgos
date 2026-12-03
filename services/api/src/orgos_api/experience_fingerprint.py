@@ -61,6 +61,53 @@ def normalize_pattern_v2(
     }
 
 
+def normalize_occurrence_observation(value: dict[str, Any]) -> dict[str, Any]:
+    """Validate the bounded, allowlisted run observation payload."""
+    if not isinstance(value, dict):
+        raise ValueError("Occurrence observation must be an object")
+    expected = {
+        "outcome",
+        "attempt_count",
+        "retry_event_count",
+        "tool_codes",
+        "failed_tool_event_count",
+        "event_types",
+    }
+    if set(value) != expected:
+        raise ValueError("Occurrence observation has an unexpected schema")
+    outcome = value["outcome"]
+    if not isinstance(outcome, str) or outcome not in _ALLOWED_OUTCOMES:
+        raise ValueError("Unsupported occurrence outcome")
+    counters = {}
+    for key in ("attempt_count", "retry_event_count", "failed_tool_event_count"):
+        item = value[key]
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise ValueError(f"{key} must be a non-negative integer")
+        counters[key] = item
+    tool_codes = value["tool_codes"]
+    if not isinstance(tool_codes, list) or len(tool_codes) > 256:
+        raise ValueError("tool_codes must be a bounded list")
+    normalized_codes = []
+    for code in tool_codes:
+        if not isinstance(code, str) or not code or len(code) > 128 or code.strip() != code:
+            raise ValueError("Invalid occurrence tool code")
+        normalized_codes.append(code)
+    event_types = value["event_types"]
+    if not isinstance(event_types, list) or len(event_types) > 500:
+        raise ValueError("event_types must be a bounded list")
+    normalized_events = []
+    for event_type in event_types:
+        if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
+            raise ValueError("Invalid occurrence event type")
+        normalized_events.append(event_type)
+    return {
+        "outcome": outcome,
+        **counters,
+        "tool_codes": normalized_codes,
+        "event_types": normalized_events,
+    }
+
+
 def fingerprint_v2(pattern: dict[str, Any]) -> str:
     """Hash a normalized pattern payload, excluding owner and occurrence identifiers."""
     expected = {"experience_type", "outcome", "tool_codes"}
