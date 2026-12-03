@@ -51,7 +51,7 @@ def permission_for_request(method: str, path: str) -> str:
     if "/experiences/" in normalized and normalized.endswith("/decision"):
         return "org.write"
     if normalized.endswith("/experiences") and verb == "GET":
-        return "experience.read"
+        return "org.read"
     if "/execution-runs/" in normalized and "/tool-calls" in normalized and verb == "POST":
         return "tool.invoke"
     if "/execution-runs/" in normalized and normalized.endswith("/approval"):
