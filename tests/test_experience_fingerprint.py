@@ -214,3 +214,10 @@ def test_occurrence_observation_hash_is_bound_to_schema_version():
 
     assert current_hash == explicit_hash
     assert current_hash != legacy_hash
+
+
+
+@pytest.mark.parametrize("schema_version", [-1, True, 1.5, "1"])
+def test_occurrence_observation_hash_rejects_invalid_schema_version(schema_version):
+    with pytest.raises(ValueError, match="schema_version"):
+        occurrence_observation_hash({}, schema_version=schema_version)
