@@ -17,58 +17,66 @@ final class LauncherModel: ObservableObject {
     @Published var workspaceError: String?
 
     let connection = RuntimeConnectionManager()
+    private let secrets = SecretStore.shared
     private let appSupport = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/OrgOS", isDirectory: true)
-    private var runtime: URL {
-        (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
-            .appendingPathComponent("OrgOSRuntime", isDirectory: true)
-    }
     private var envFile: URL { appSupport.appendingPathComponent(".env") }
-    private var composeFile: URL { runtime.appendingPathComponent("docker-compose.yml") }
     let workspaceURL = URL(string: "http://127.0.0.1:3000")!
 
+    // Runtime 生命周期统一经由 Backend 接口（Phase 1 验收标准 6）。
+    private let backend: RuntimeBackend
+    private var redactor: LogRedactor
+
     init() {
-        do {
-            try prepareConfiguration()
-            try migrateProviderCredentials()
-            loadConfiguration()
-        } catch {
-            status = "初始化失败"
-            detail = error.localizedDescription
+        let runtimeDirectory = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+            .appendingPathComponent("OrgOSRuntime", isDirectory: true)
+        backend = ComposeRuntimeBackend(
+            runtimeDirectory: runtimeDirectory,
+            envFile: appSupport.appendingPathComponent(".env"),
+            secretsProvider: { SecretStore.shared.runtimeEnvironment() }
+        )
+        redactor = LogRedactor(secrets: [])
+        Task {
+            do {
+                try prepareConfiguration()
+                try migrateLegacySecrets()
+                loadConfiguration()
+                redactor = LogRedactor(secrets: Array(secrets.runtimeEnvironment().values))
+            } catch {
+                status = "初始化失败"
+                detail = error.localizedDescription
+            }
         }
-        Task { await refreshStatus() }
     }
+
+    // MARK: - 配置（.env 仅存非敏感项；密钥一律走 Keychain）
 
     private func prepareConfiguration() throws {
         try FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
+        secrets.ensureSeedSecrets()
         guard !FileManager.default.fileExists(atPath: envFile.path) else { return }
         let values: [String: String] = [
             "POSTGRES_DB": "orgos",
             "POSTGRES_USER": "orgos",
-            "POSTGRES_PASSWORD": Self.secret(),
             "MINIO_ROOT_USER": "orgos-local",
-            "MINIO_ROOT_PASSWORD": Self.secret(),
             "PLANNER_API_BASE_URL": "https://api.openai.com/v1",
-            "PLANNER_API_KEY": "",
             "PLANNER_MODEL": "",
             "PLANNER_TIMEOUT_SECONDS": "45",
             "AGENT_RUNTIME_API_BASE_URL": "https://api.openai.com/v1",
-            "AGENT_RUNTIME_API_KEY": "",
             "AGENT_RUNTIME_TIMEOUT_SECONDS": "90",
             "AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS": "",
             "AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS": "",
             "SANDBOX_PYTHON_ENABLED": "false",
             "TOOL_LEASE_SECONDS": "180",
             "TOOL_LEASE_HEARTBEAT_SECONDS": "30",
-            "RECOVERY_EVIDENCE_HMAC_KEYS": "{}",
-            "APPROVAL_TOKEN_SECRET": Self.secret()
+            "RECOVERY_EVIDENCE_HMAC_KEYS": "{}"
         ]
         try write(values)
     }
 
-    private static func secret() -> String {
-        let bytes = (0..<48).map { _ in UInt8.random(in: 0...255) }
-        return Data(bytes).base64EncodedString()
+    /// 旧版本 .env 中的明文密钥（数据库/MinIO/审批令牌/模型 Key）迁移进 Keychain 并移除。
+    private func migrateLegacySecrets() throws {
+        _ = try secrets.migrateLegacySecrets(envFile: envFile)
     }
 
     private func read() -> [String: String] {
@@ -85,29 +93,15 @@ final class LauncherModel: ObservableObject {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: envFile.path)
     }
 
-    private func migrateProviderCredentials() throws {
-        var values = read()
-        for key in ["AGENT_RUNTIME_API_KEY", "PLANNER_API_KEY"] {
-            if let legacy = values[key], !legacy.isEmpty, KeychainCredentialStore.read(account: key) == nil {
-                try KeychainCredentialStore.write(legacy, account: key)
-            }
-            values[key] = ""
-        }
-        try write(values)
-    }
-
     private func loadConfiguration() {
         let values = read()
-        apiKey = KeychainCredentialStore.read(account: "AGENT_RUNTIME_API_KEY")
-            ?? KeychainCredentialStore.read(account: "PLANNER_API_KEY") ?? ""
+        apiKey = secrets.read("AGENT_RUNTIME_API_KEY") ?? secrets.read("PLANNER_API_KEY") ?? ""
         model = values["PLANNER_MODEL"] ?? ""
         baseURL = values["AGENT_RUNTIME_API_BASE_URL"] ?? "https://api.openai.com/v1"
     }
 
     func saveConfiguration() {
         do {
-            try KeychainCredentialStore.write(apiKey, account: "AGENT_RUNTIME_API_KEY")
-            try KeychainCredentialStore.write(apiKey, account: "PLANNER_API_KEY")
             var values = read()
             values["AGENT_RUNTIME_API_KEY"] = ""
             values["PLANNER_API_KEY"] = ""
@@ -117,77 +111,48 @@ final class LauncherModel: ObservableObject {
             values["AGENT_RUNTIME_TIMEOUT_SECONDS"] = "90"
             values["PLANNER_TIMEOUT_SECONDS"] = "45"
             try write(values)
+            let trimmed = apiKey.trimmingCharacters(in: .whitespaces)
+            _ = secrets.write("AGENT_RUNTIME_API_KEY", value: trimmed)
+            _ = secrets.write("PLANNER_API_KEY", value: trimmed)
+            redactor = LogRedactor(secrets: Array(secrets.runtimeEnvironment().values))
             status = "配置已保存"
-            detail = "API Key 已保存到 macOS 钥匙串；服务启动时由桌面端注入进程环境。"
+            detail = "API Key 已保存到 macOS 钥匙串；服务启动时由桌面端注入进程环境，不写入普通配置文件。"
             showSettings = false
         } catch {
             status = "保存失败"
-            detail = error.localizedDescription
+            detail = redactor.redact(error.localizedDescription)
         }
     }
 
-    var dockerInstalled: Bool { dockerPath() != nil }
+    // MARK: - Runtime 生命周期（全部经由 RuntimeBackend）
 
-    private func dockerPath() -> String? {
-        [
-            "/usr/local/bin/docker",
-            "/opt/homebrew/bin/docker",
-            "/Applications/Docker.app/Contents/Resources/bin/docker"
-        ].first { FileManager.default.isExecutableFile(atPath: $0) }
+    var dockerInstalled: Bool {
+        FileManager.default.fileExists(atPath: "/Applications/Docker.app")
+            || FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/docker")
+            || FileManager.default.isExecutableFile(atPath: "/usr/local/bin/docker")
     }
 
     func launchDockerDesktop() {
-        let app = URL(fileURLWithPath: "/Applications/Docker.app")
-        guard FileManager.default.fileExists(atPath: app.path) else {
-            NSWorkspace.shared.open(URL(string: "https://www.docker.com/products/docker-desktop/")!)
-            return
+        if backend.launchSupervisor() {
+            status = "正在启动 Docker Desktop"
+            detail = "Docker Desktop 启动后，请重新检测本地服务。"
+        } else {
+            NSWorkspace.shared.open(backend.supervisorInstallURL)
         }
-        NSWorkspace.shared.open(app)
-        status = "正在启动 Docker Desktop"
-        detail = "Docker Desktop 启动后，请重新检测本地服务。"
-    }
-
-    private func execute(_ arguments: [String], timeout: TimeInterval = 1800) async throws -> String {
-        guard let docker = dockerPath() else {
-            throw LauncherError.message("没有找到 Docker CLI。请先安装并启动 Docker Desktop。")
-        }
-        let executable = docker
-        let compose = composeFile.path
-        let env = envFile.path
-        let directory = runtime.path
-        var injected = ProcessInfo.processInfo.environment
-        injected["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Applications/Docker.app/Contents/Resources/bin"
-        injected["AGENT_RUNTIME_API_KEY"] = KeychainCredentialStore.read(account: "AGENT_RUNTIME_API_KEY") ?? ""
-        injected["PLANNER_API_KEY"] = KeychainCredentialStore.read(account: "PLANNER_API_KEY") ?? ""
-        return try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = ["compose", "--project-name", "orgos", "--project-directory", directory, "--env-file", env, "-f", compose] + arguments
-            process.currentDirectoryURL = URL(fileURLWithPath: directory)
-            process.environment = injected
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            let output = String(data: data, encoding: .utf8) ?? ""
-            if process.terminationStatus != 0 {
-                throw LauncherError.message(output.isEmpty ? "Docker 命令失败（\(process.terminationStatus)）" : output)
-            }
-            return output
-        }.value
     }
 
     func refreshStatus() async {
-        guard dockerPath() != nil else {
+        let availability = await backend.checkAvailability()
+        switch availability {
+        case .notInstalled:
             dockerReady = false
-            status = "需要 Docker Desktop"
-            detail = "当前版本仍通过 Docker Compose 启动本地服务。"
-            return
-        }
-        do {
-            _ = try await execute(["info"], timeout: 20)
+            status = "需要安装 Docker Desktop"
+            detail = "当前版本通过 Docker Compose 启动本地服务。请安装后返回。"
+        case .unavailable:
+            dockerReady = false
+            status = "等待 Docker Desktop 启动"
+            detail = "请启动 Docker Desktop，等待其就绪后重新检测。"
+        case .ready:
             dockerReady = true
             await connection.check()
             if case .connected = connection.apiState {
@@ -197,10 +162,6 @@ final class LauncherModel: ObservableObject {
                 status = "本地服务尚未启动"
                 detail = "Docker 已就绪。启动 OrgOS 后，Workspace 将显示在此窗口内。"
             }
-        } catch {
-            dockerReady = false
-            status = "等待 Docker Desktop 启动"
-            detail = "请启动 Docker Desktop，等待其就绪后重新检测。"
         }
     }
 
@@ -212,20 +173,10 @@ final class LauncherModel: ObservableObject {
         log = ""
         Task {
             do {
-                _ = try await execute(["up", "-d", "--build"])
-                var ready = false
-                for _ in 0..<90 {
-                    try? await Task.sleep(for: .seconds(2))
-                    await connection.check()
-                    if case .connected = connection.apiState,
-                       await connection.workspaceIsReady() {
-                        ready = true
-                        break
-                    }
+                try await backend.start { [weak self] progress in
+                    Task { @MainActor [weak self] in self?.appendLog(progress) }
                 }
-                guard ready else {
-                    throw LauncherError.message("服务已提交启动，但 API 或 Workspace 在 180 秒内未就绪。请查看诊断日志。")
-                }
+                await connection.check()
                 reloadID += 1
                 workspaceLoaded = false
                 workspaceError = nil
@@ -233,7 +184,7 @@ final class LauncherModel: ObservableObject {
                 detail = "工作台已嵌入桌面窗口。"
             } catch {
                 status = "启动未完成"
-                detail = error.localizedDescription
+                detail = redactor.redact(error.localizedDescription)
                 await openLogs()
             }
             isBusy = false
@@ -246,30 +197,31 @@ final class LauncherModel: ObservableObject {
         status = "正在停止 OrgOS"
         Task {
             do {
-                _ = try await execute(["stop"])
+                try await backend.stop()
                 workspaceLoaded = false
                 await connection.check()
                 status = "OrgOS 已停止"
                 detail = "本地数据保留。下次启动可继续使用。"
             } catch {
                 status = "停止失败"
-                detail = error.localizedDescription
+                detail = redactor.redact(error.localizedDescription)
             }
             isBusy = false
         }
     }
 
+    // MARK: - 诊断日志（统一脱敏）
+
+    func appendLog(_ line: String) {
+        log = (log.isEmpty ? "" : log + "\n") + redactor.redact(line)
+    }
+
     func openLogs() async {
         do {
-            let output = try await execute(["logs", "--tail", "180"])
-            var sanitized = output
-            for value in read().values where value.count > 8 {
-                sanitized = sanitized.replacingOccurrences(of: value, with: "[REDACTED]")
-            }
-            if !apiKey.isEmpty { sanitized = sanitized.replacingOccurrences(of: apiKey, with: "[REDACTED]") }
-            log = sanitized
+            let output = try await backend.logs(tail: 180)
+            log = redactor.redact(output)
         } catch {
-            log = error.localizedDescription
+            log = redactor.redact(error.localizedDescription)
         }
     }
 
@@ -471,15 +423,5 @@ struct SettingsView: View {
         }
         .padding(22)
         .frame(width: 440)
-    }
-}
-
-@main
-struct OrgOSLauncherApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-        .windowResizability(.contentSize)
     }
 }
