@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 FINGERPRINT_VERSION = 2
+OCCURRENCE_OBSERVATION_SCHEMA_VERSION = 1
 _ALLOWED_EXPERIENCE_TYPES = {
     "execution_pattern",
     "tool_usage_pattern",
@@ -106,6 +107,20 @@ def normalize_occurrence_observation(value: dict[str, Any]) -> dict[str, Any]:
         "event_type_count": len(event_types),
         "event_types_truncated": len(event_types) > 500,
     }
+
+
+def occurrence_observation_hash(
+    observation: dict[str, Any],
+    *,
+    schema_version: int = OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+) -> str:
+    """Hash an observation together with its explicit schema version."""
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version < 0:
+        raise ValueError("schema_version must be a non-negative integer")
+    return canonical_sha256({
+        "schema_version": schema_version,
+        "observation": observation,
+    })
 
 
 def fingerprint_v2(pattern: dict[str, Any]) -> str:
