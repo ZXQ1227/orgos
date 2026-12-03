@@ -111,6 +111,10 @@ Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing o
 
 Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
 
+### CE-1.2.2.3 observation schema versioning
+
+Migration `0027_occurrence_observation_version` adds a non-null `observation_schema_version`. Historical rows are marked version 0 because their payload is copied verbatim from legacy `Experience.details_json`; their hash remains null. New extraction writes use schema version 1 and calculate `observation_hash` over both the version number and normalized payload. This prevents a future schema change from silently sharing the same hash namespace with older representations. Version 0 does not imply the old payload was normalized or independently validated.
+
 ### CE-1.2.2.2 occurrence observation storage
 
 The additive migration `0026_occurrence_observations` adds `observation_json` and nullable `observation_hash` to `experience_occurrences`. Existing occurrences are backfilled from their paired Experience `details_json` without rewriting historical Experience rows or inventing a hash for legacy payloads. The JSON column is then made non-null. Legacy hashes remain null until an explicit, versioned backfill is designed.
