@@ -735,3 +735,6 @@ class ExperienceEvidenceRef(Base):
     source_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_event_type: Mapped[str | None] = mapped_column(String(100))
     source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
