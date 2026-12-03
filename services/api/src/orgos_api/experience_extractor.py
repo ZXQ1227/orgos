@@ -86,7 +86,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
             "attempt_count": run.attempt_count, "action_hash": run.action_hash,
         }),
     }]
-    for event, payload in sanitized:
+    for event, _payload in sanitized:
         evidence.append({
             "source_type": "agent_run_event",
             "source_id": event.id,
