@@ -22,6 +22,7 @@ from orgos_api.models import (
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    ExperienceOccurrence,
     IdentityRevocation,
     IdentitySubjectLock,
     Organization,
@@ -359,9 +360,21 @@ async def test_postgres_experience_evidence_event_and_job_commit_atomically(
             )
             session.add(experience)
             await session.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observed_at=datetime.now(UTC),
+            )
+            session.add(occurrence)
+            await session.flush()
             session.add(ExperienceEvidenceRef(
                 organization_id=organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 source_type="not_allowed",
                 source_id=job.source_run_id,
                 source_hash="c" * 64,
@@ -723,9 +736,21 @@ async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_b
             )
             old_worker.add(experience)
             await old_worker.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=old_job.id,
+                source_run_id=old_job.source_run_id,
+                source_agent_id=old_job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observed_at=datetime.now(UTC),
+            )
+            old_worker.add(occurrence)
+            await old_worker.flush()
             old_worker.add(ExperienceEvidenceRef(
                 organization_id=organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 source_type="agent_run",
                 source_id=old_job.source_run_id,
                 source_hash="f" * 64,
