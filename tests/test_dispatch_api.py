@@ -47,9 +47,10 @@ def clean_database(
     with engine.begin() as connection:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
+    # The next test performs its own drop/create reset. Do not drop the
+    # schema during teardown: later PostgreSQL integration tests share this
+    # migrated database and rely on the tables remaining available.
     yield
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
     engine.dispose()
 
 

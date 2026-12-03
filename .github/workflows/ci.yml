@@ -126,7 +126,7 @@ jobs:
           echo "SANDBOX_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
           echo "SANDBOX_PYTHON_ENABLED=true" >> "$GITHUB_ENV"
       - name: Build and start local stack
-        run: docker compose up -d --build postgres redis minio api web worker sandbox-socket-init sandbox tool-worker
+        run: docker compose up -d --build postgres redis minio api web worker experience-worker sandbox-socket-init sandbox tool-worker
       - name: Wait for API readiness
         run: |
           for attempt in $(seq 1 30); do
@@ -137,6 +137,17 @@ jobs:
           done
           docker compose ps
           docker compose logs api postgres
+          exit 1
+      - name: Verify dedicated Experience Worker starts
+        run: |
+          for attempt in $(seq 1 15); do
+            if docker compose ps --status running --services | grep -qx experience-worker; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs experience-worker postgres
           exit 1
       - name: Verify migrated tool registry
         run: |

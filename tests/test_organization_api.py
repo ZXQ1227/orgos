@@ -15,8 +15,6 @@ def clean_database(test_database_url: str) -> Iterator[None]:
         Base.metadata.drop_all(connection)
         Base.metadata.create_all(connection)
     yield
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
     engine.dispose()
 
 

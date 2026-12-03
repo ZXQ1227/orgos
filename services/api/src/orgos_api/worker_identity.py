@@ -62,6 +62,7 @@ def create_worker_delegation(
     )
     payload = {
         "iss": "orgos",
+        "source_iss": actor.get("iss", "orgos"),
         "aud": "orgos-worker",
         "sub": actor["sub"],
         "source_jti": actor.get("jti"),
@@ -88,7 +89,12 @@ def create_worker_delegation(
     return payload, signature
 
 
-def verify_worker_delegation(run: Any) -> dict[str, Any]:
+def verify_worker_delegation_provenance(run: Any) -> dict[str, Any]:
+    """Verify signed historical provenance without requiring its execution TTL to remain valid.
+
+    This does not establish that the identity is currently active. Callers handling
+    personal data must separately check current actor equality and database revocation.
+    """
     if getattr(run, "delegation_revoked_at", None) is not None:
         raise WorkerDelegationRevoked("Worker identity delegation has been revoked.")
     payload = getattr(run, "delegation_payload", None)
@@ -104,6 +110,8 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
     if (
         payload.get("iss") != "orgos"
         or payload.get("aud") != "orgos-worker"
+        or not isinstance(payload.get("source_iss", "orgos"), str)
+        or not payload.get("source_iss", "orgos").strip()
         or payload.get("run_id") != str(run.id)
         or payload.get("org_id") != str(run.organization_id)
         or payload.get("agent_id") != str(run.agent_id)
@@ -117,12 +125,12 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
         or not isinstance(payload.get("iat"), int)
         or not isinstance(payload.get("exp"), int)
         or payload["iat"] > now + 60
-        or payload["exp"] <= now
         or payload["exp"] <= payload["iat"]
+        or not isinstance(payload.get("jti"), str)
     ):
-        raise WorkerDelegationError("Worker identity delegation is expired or out of scope.")
+        raise WorkerDelegationError("Worker identity delegation is invalid or out of scope.")
     return {
-        "iss": payload["iss"],
+        "iss": payload.get("source_iss", "orgos"),
         "sub": payload["sub"],
         "jti": payload.get("source_jti"),
         "sid": payload.get("source_sid"),
@@ -136,6 +144,14 @@ def verify_worker_delegation(run: Any) -> dict[str, Any]:
             "expires_at": payload["exp"],
         },
     }
+
+
+def verify_worker_delegation(run: Any) -> dict[str, Any]:
+    """Verify a delegation that is still valid for active worker execution."""
+    actor = verify_worker_delegation_provenance(run)
+    if actor["delegation"]["expires_at"] <= int(time.time()):
+        raise WorkerDelegationError("Worker identity delegation has expired.")
+    return actor
 
 
 @contextmanager

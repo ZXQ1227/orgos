@@ -1,9 +1,13 @@
 import os
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from orgos_api.config import settings
+from sqlalchemy import create_engine, text
 
 
 def validate_test_database_url(raw: str | None, application_url: str | None) -> str:
@@ -29,6 +33,37 @@ def test_database_url() -> Iterator[str]:
         validated = validate_test_database_url(raw, settings.database_url)
     except ValueError as exc:
         pytest.fail(str(exc))
+
+    # env.py resolves its migration target from the application settings. Keep
+    # that setting pinned to the same validated URL used by async test engines.
+    settings.database_url = validated
+
+    # Resolve the ini file from the repository root rather than depending on
+    # the process working directory.
+    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    alembic_config.set_main_option("sqlalchemy.url", validated.replace("%", "%%"))
+    command.upgrade(alembic_config, "head")
+
+    # Fail at fixture setup, not halfway through the PostgreSQL tests, if
+    # migrations were applied to a different database or the schema is absent.
+    engine = create_engine(validated)
+    try:
+        with engine.connect() as connection:
+            required_tables = connection.execute(
+                text(
+                    "SELECT "
+                    "to_regclass('public.agent_instances') IS NOT NULL "
+                    "AND to_regclass('public.identity_subject_locks') IS NOT NULL "
+                    "AND to_regclass('public.experience_extraction_jobs') IS NOT NULL"
+                )
+            ).scalar_one()
+        if not required_tables:
+            pytest.fail(
+                "Alembic did not create the required OrgOS tables in ORGOS_TEST_DATABASE_URL"
+            )
+    finally:
+        engine.dispose()
+
     yield validated
 
 

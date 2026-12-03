@@ -10,6 +10,7 @@ from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
 from orgos_api.execution_routes import router as execution_router
+from orgos_api.experience_routes import router as experience_router
 from orgos_api.health import router as health_router
 from orgos_api.identity_revocation_routes import global_router as global_identity_revocation_router
 from orgos_api.identity_revocation_routes import router as identity_revocation_router
@@ -44,6 +45,7 @@ app.include_router(api_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(planning_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(execution_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(experience_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(runtime_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(tool_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(recovery_router, dependencies=[Depends(authorize_api_request)])

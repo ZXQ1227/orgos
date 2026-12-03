@@ -190,6 +190,25 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+
+  experience-worker:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["python", "-m", "orgos_api.experience_worker"]
+    environment:
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_ACCESS_TOKEN_SECRET: ${API_ACCESS_TOKEN_SECRET:-}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   worker:
     build:
       context: .
