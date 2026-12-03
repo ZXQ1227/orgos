@@ -11,10 +11,10 @@ from orgos_api.experience_service import claim_extraction_job
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
+    AgentRunEvent,
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
-    AgentRunEvent,
     Organization,
     Role,
     Task,
@@ -172,7 +172,7 @@ async def test_postgres_experience_evidence_event_and_job_commit_atomically(
                 summary="Must roll back as a unit",
                 details_json={"pattern": "test"},
                 confidence=0.9,
-                status="invalid_status",
+                status="pending_review",
                 fingerprint="a" * 64,
                 content_hash="b" * 64,
                 extractor_version=job.extractor_version,
@@ -182,7 +182,7 @@ async def test_postgres_experience_evidence_event_and_job_commit_atomically(
             session.add(ExperienceEvidenceRef(
                 organization_id=organization_id,
                 experience_id=experience.id,
-                source_type="agent_run",
+                source_type="not_allowed",
                 source_id=job.source_run_id,
                 source_hash="c" * 64,
             ))
