@@ -108,7 +108,7 @@ async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome
     ])
     run = SimpleNamespace(
         id=uuid4(),
-        organization_id=__import__("uuid").uuid4(),
+        organization_id=uuid4(),
         status=outcome,
         attempt_count=1,
         action_hash="c" * 64,
@@ -117,7 +117,7 @@ async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome
         organization_id=run.organization_id,
         owner_issuer="orgos",
         owner_subject_id="user:test",
-        source_agent_id=__import__("uuid").uuid4(),
+        source_agent_id=uuid4(),
     )
 
     records = await extract_experiences(session, run, job)
