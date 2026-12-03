@@ -158,15 +158,18 @@ Every migration must have a tested downgrade. Do not combine schema backfill, de
 
 ## 9. CE-1.2.1 implementation status
 
-### Occurrence Foundation
+### Occurrence and Evidence ownership foundation
 
-Implemented in migration `0024_experience_occurrences`:
+Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occurrence_ownership`:
 
-- Adds the append-only-by-contract `experience_occurrences` record with organization, canonical Experience, extraction job, source Run, source Agent, fingerprint, observation time, and creation time.
-- Backfills exactly one initial occurrence for every existing Experience, preserving the Experience creation timestamp as both `observed_at` and the occurrence creation timestamp.
-- Enforces one occurrence per canonical Experience per source Run.
-- Adds organization/Run and extraction-job/fingerprint lookup indexes.
-- The migration does not yet move Evidence ownership, change extraction writes, or enable cross-Run canonical deduplication. Those remain separate follow-up steps.
+- Adds `experience_occurrences` with organization, canonical Experience, extraction job, source Run, source Agent, fingerprint, observation time, and creation time.
+- Backfills one initial occurrence for every existing Experience.
+- Adds a composite owner key on occurrence `(id, organization_id, experience_id)`.
+- Adds `occurrence_id` to Evidence, backfills it from the matching organization-scoped Experience occurrence, refuses to enforce NOT NULL if any row remains unlinked, then adds a composite foreign key and occurrence-scoped source uniqueness.
+- Extraction now writes Experience, Occurrence, Evidence, Run events, and extraction audit data in the same transaction.
+- Evidence reads resolve the owning Occurrence, verify its organization and Experience, verify the referenced Run belongs to the recorded Agent, and then validate the exact Run/Event/Deliverable hash.
+- Evidence API reads expose `occurrence_id` for traceability.
 
-The first implementation migration deliberately leaves the current Evidence read path unchanged. Before Evidence is switched to Occurrence ownership, the next migration must add and backfill `occurrence_id`, validate every reference, and only then enforce non-null ownership. Runtime writes must create the occurrence and its Evidence in the same transaction.
+The current Experience creation model still produces one canonical Experience per extraction-job fingerprint. Cross-Run canonical deduplication is not enabled. Occurrences are therefore preserved without merging Experience content or review state. Quality Assessment and Skill Candidate workflows remain unimplemented.
 
+The migrations and code changes have been committed to the Draft PR. CI validation for the Evidence ownership migration and runtime switch is pending; this checkpoint is an implementation record, not a claim that the new migration or tests have passed CI.
