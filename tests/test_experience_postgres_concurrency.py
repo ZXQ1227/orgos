@@ -6,6 +6,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from orgos_api.config import settings
+from orgos_api.api_authorization import current_actor_context
+from orgos_api.experience_service import create_extraction_job
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -16,6 +18,7 @@ from orgos_api.models import (
     AgentInstance,
     AgentRun,
     AgentRunEvent,
+    AuditEvent,
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
@@ -105,6 +108,161 @@ async def _seed_jobs(session_factory, count: int = 2):
             ))
         await session.commit()
     return organization_id, job_ids
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_extraction_requests_are_idempotent(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+    subject_id = f"cee-idempotency-{uuid4().hex}"
+    idempotency_key = f"cee-request-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings,
+        "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            run = await setup.get(AgentRun, job.source_run_id)
+            assert run is not None
+            task_id = run.task_id
+            payload, signature = create_worker_delegation(
+                {
+                    "iss": "orgos",
+                    "sub": subject_id,
+                    "actor_type": "human",
+                    "org_ids": [str(organization_id)],
+                    "agent_ids": [str(job.source_agent_id)],
+                    "permissions": ["org.read", "org.write", "tool.invoke"],
+                },
+                run.id,
+                organization_id,
+                job.source_agent_id,
+            )
+            run.delegation_payload = payload
+            run.delegation_signature = signature
+            await setup.delete(job)
+            await setup.commit()
+
+        async def submit_request() -> object:
+            token = current_actor_context.set({
+                "iss": "orgos",
+                "sub": subject_id,
+                "actor_type": "human",
+                "org_ids": [str(organization_id)],
+                "agent_ids": ["*"],
+                "permissions": ["org.read", "org.write", "tool.invoke"],
+            })
+            try:
+                async with session_factory() as session:
+                    return await create_extraction_job(
+                        session,
+                        organization_id,
+                        task_id,
+                        run.id,
+                        idempotency_key,
+                    )
+            finally:
+                current_actor_context.reset(token)
+
+        first, second = await asyncio.gather(submit_request(), submit_request())
+        assert first.id == second.id
+
+        token = current_actor_context.set({
+            "iss": "orgos",
+            "sub": subject_id,
+            "actor_type": "human",
+            "org_ids": [str(organization_id)],
+            "agent_ids": ["*"],
+            "permissions": ["org.read", "org.write", "tool.invoke"],
+        })
+        try:
+            async with session_factory() as conflict_session:
+                with pytest.raises(HTTPException) as conflict:
+                    await create_extraction_job(
+                        conflict_session,
+                        organization_id,
+                        task_id,
+                        run.id,
+                        f"different-{uuid4().hex}",
+                    )
+                assert conflict.value.status_code == 409
+        finally:
+            current_actor_context.reset(token)
+
+        async with session_factory() as verify:
+            jobs = await verify.scalars(
+                select(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id,
+                    ExperienceExtractionJob.source_run_id == run.id,
+                )
+            )
+            persisted_jobs = list(jobs.all())
+            assert len(persisted_jobs) == 1
+            assert persisted_jobs[0].id == first.id
+            assert persisted_jobs[0].idempotency_key == idempotency_key
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.run_id == run.id,
+                    AgentRunEvent.event_type == "experience.extraction_requested",
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(AuditEvent).where(
+                    AuditEvent.organization_id == organization_id,
+                    AuditEvent.action == "experience.extraction.requested",
+                )
+            ) == 1
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentityRevocation).where(
+                    IdentityRevocation.issuer == "orgos",
+                    IdentityRevocation.subject_id == subject_id,
+                )
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == "orgos",
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
