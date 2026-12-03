@@ -8,8 +8,12 @@ struct OrgOSRuntimeSupervisor {
         do {
             let home = FileManager.default.homeDirectoryForCurrentUser
             let root = home.appendingPathComponent("Library/Application Support/OrgOS", isDirectory: true)
-            let socketURL = root.appendingPathComponent("run/runtime-supervisor.sock")
-            let stateURL = root.appendingPathComponent("runtime/supervisor-state.json")
+            let socketURL = ProcessInfo.processInfo.environment["ORGOS_SUPERVISOR_SOCKET_PATH"]
+                .map { URL(fileURLWithPath: $0) }
+                ?? root.appendingPathComponent("run/runtime-supervisor.sock")
+            let stateURL = ProcessInfo.processInfo.environment["ORGOS_SUPERVISOR_STATE_PATH"]
+                .map { URL(fileURLWithPath: $0) }
+                ?? root.appendingPathComponent("runtime/supervisor-state.json")
             let service = try SupervisorService(store: JSONSupervisorStateStore(fileURL: stateURL))
             await service.recoverOnStartup()
 
