@@ -10,24 +10,38 @@ from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 
 EXTRACTOR_VERSION = "ce1-deterministic-v1"
 ALLOWED_EVENTS = {
+    # Run lifecycle and governance events emitted by the execution service.
     "run.created",
-    "run.completed",
-    "run.failed",
+    "run.approved",
+    "run.rejected",
+    "run.cancelled",
+    "run.cancel_requested",
+    "run.delegation_revoked",
+    "run.claimed",
     "run.retry_scheduled",
     "run.governance_deferred",
+    "run.capacity_deferred",
+    "run.waiting_for_tool",
+    "run.resumed_after_tool",
+    "run.completed",
+    "run.failed",
+    # Tool lifecycle events emitted by the Tool Runtime.
     "tool.call_created",
+    "tool.call_linked",
+    "tool.call_approved",
+    "tool.call_rejected",
+    "tool.call_cancelled",
     "tool.call_completed",
     "tool.call_failed",
     "tool.call_unknown_outcome",
     "tool.call_requeued",
-    "run.resumed_after_tool",
-    "run.waiting_for_tool",
 }
+TERMINAL_RUN_OUTCOMES = {"completed", "failed", "cancelled", "rejected"}
 SAFE_EVENT_FIELDS = {
-    "status", "attempt", "code", "retryable", "delay_seconds", "tool_code",
-    "input_hash", "output_hash", "error_code", "risk_level",
-    "requires_approval", "tool_call_id", "tool_status", "status",
-    "provider_call_id", "risk_level",
+    "status", "attempt", "code", "retryable", "delay_seconds",
+    "tool_code", "tool_version", "input_hash", "output_hash",
+    "error_code", "risk_level", "requires_approval", "approval_required",
+    "tool_call_id", "tool_status",
 }
 
 
@@ -75,7 +89,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
         or item.get("status") in {"failed", "unknown_outcome"}
     )
     outcome = run.status
-    if outcome not in {"completed", "failed"}:
+    if outcome not in TERMINAL_RUN_OUTCOMES:
         raise ValueError("Experience extraction requires a terminal Run outcome.")
     details = {
         "outcome": outcome,
@@ -120,7 +134,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
         })
     records = [{
         "experience_type": "execution_pattern",
-        "title": "Execution pattern: " + ("completed" if outcome == "completed" else "failed"),
+        "title": f"Execution pattern: {outcome}",
         "summary": (
             f"Run {outcome} after {int(run.attempt_count or 0)} attempt(s); "
             f"{len(tool_codes)} distinct tool(s) were used and {retry_count} retry event(s) occurred."
