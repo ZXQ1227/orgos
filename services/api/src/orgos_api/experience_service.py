@@ -248,6 +248,12 @@ async def process_extraction_job(
         job.completed_at = datetime.now(UTC)
         job.lease_owner = None
         job.lease_expires_at = None
+        session.add(AgentRunEvent(
+            organization_id=job.organization_id,
+            run_id=job.source_run_id,
+            event_type="experience.extraction_failed",
+            payload={"job_id": str(job.id), "error_code": job.error_code},
+        ))
         await session.commit()
         return True
     try:
@@ -365,7 +371,10 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
         )
         | (
             (ExperienceExtractionJob.status == "running")
-            & (ExperienceExtractionJob.lease_expires_at < now)
+            & (
+                ExperienceExtractionJob.lease_expires_at.is_(None)
+                | (ExperienceExtractionJob.lease_expires_at <= now)
+            )
         )
     ).order_by(ExperienceExtractionJob.created_at).with_for_update(skip_locked=True).limit(1))
     if job is None:
@@ -377,6 +386,12 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
         job.completed_at = now
         job.lease_owner = None
         job.lease_expires_at = None
+        session.add(AgentRunEvent(
+            organization_id=job.organization_id,
+            run_id=job.source_run_id,
+            event_type="experience.extraction_failed",
+            payload={"job_id": str(job.id), "error_code": job.error_code},
+        ))
         await session.commit()
         return None
     job.status = "running"
