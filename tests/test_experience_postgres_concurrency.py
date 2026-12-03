@@ -1712,6 +1712,25 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                 )
             )
             assert persisted_count == 1
+            trigger_inventory = await mutation.scalar(text(
+                """
+                SELECT COALESCE(
+                    json_agg(json_build_object(
+                        'schema', namespace.nspname,
+                        'table', relation.relname,
+                        'trigger', trigger.tgname,
+                        'enabled', trigger.tgenabled,
+                        'definition', pg_get_triggerdef(trigger.oid)
+                    )),
+                    '[]'::json
+                )
+                FROM pg_trigger AS trigger
+                JOIN pg_class AS relation ON relation.oid = trigger.tgrelid
+                JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+                WHERE relation.relname = 'experience_occurrences'
+                  AND NOT trigger.tgisinternal
+                """
+            ))
             trigger_exists = await mutation.scalar(text(
                 """
                 SELECT EXISTS (
@@ -1719,11 +1738,11 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                     FROM pg_trigger
                     WHERE tgname = 'trg_experience_occurrences_append_only'
                       AND NOT tgisinternal
-                      AND tgrelid = 'public.experience_occurrences'::regclass
+                      AND tgrelid = to_regclass('experience_occurrences')
                 )
                 """
             ))
-            assert trigger_exists is True
+            assert trigger_exists is True, f"Occurrence trigger inventory: {trigger_inventory}"
             with pytest.raises(DBAPIError, match="append-only"):
                 await mutation.execute(
                     update(ExperienceOccurrence)
