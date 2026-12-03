@@ -1131,6 +1131,54 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
                     ]),
                 )
             ) == 0
+
+        # A restarted worker must reclaim the expired lease and complete the
+        # same job with a higher fencing generation.
+        monkeypatch.setattr(
+            service_module, "_finalize_job_with_fencing", _finalize_job_with_fencing
+        )
+        async with session_factory() as expire:
+            await expire.execute(
+                update(ExperienceExtractionJob)
+                .where(ExperienceExtractionJob.id == job_id)
+                .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
+            )
+            await expire.commit()
+
+        async with session_factory() as restarted:
+            claim = await claim_extraction_job(restarted, "worker-restarted")
+        assert claim is not None
+        reclaimed_job_id, reclaimed_generation = claim
+        assert reclaimed_job_id == job_id
+        assert reclaimed_generation == 2
+
+        async with session_factory() as restarted:
+            completed = await process_extraction_job(
+                restarted, job_id, "worker-restarted", reclaimed_generation
+            )
+            assert completed is True
+
+        async with session_factory() as verify:
+            persisted_job = await verify.get(ExperienceExtractionJob, job_id)
+            assert persisted_job is not None
+            assert persisted_job.status == "completed"
+            assert persisted_job.lease_owner is None
+            assert await verify.scalar(
+                select(func.count()).select_from(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.extraction_completed",
+                )
+            ) == 1
     finally:
         await worker_session.close()
         async with session_factory() as cleanup:
