@@ -20,6 +20,7 @@ from orgos_api.models import (
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    ExperienceOccurrence,
     Task,
 )
 from orgos_api.worker_identity import (
@@ -592,11 +593,23 @@ async def process_extraction_job(
         )
         session.add(experience)
         await session.flush()
+        occurrence = ExperienceOccurrence(
+            organization_id=job.organization_id,
+            experience_id=experience.id,
+            extraction_job_id=job.id,
+            source_run_id=run.id,
+            source_agent_id=job.source_agent_id,
+            fingerprint=record["fingerprint"],
+            observed_at=run.completed_at or datetime.now(UTC),
+        )
+        session.add(occurrence)
+        await session.flush()
         created_experience_ids.append(str(experience.id))
         for ref in record["evidence"]:
             session.add(ExperienceEvidenceRef(
                 organization_id=job.organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 **ref,
             ))
         session.add(AgentRunEvent(
