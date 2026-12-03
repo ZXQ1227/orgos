@@ -57,3 +57,8 @@ class ExperienceRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     evidence: list[ExperienceEvidenceRead] = Field(default_factory=list)
+
+
+class ExperienceArchive(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+    expected_version: int = Field(ge=1)
