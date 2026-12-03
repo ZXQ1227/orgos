@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.experience_service import archive_experience
 from orgos_api.models import AuditEvent
