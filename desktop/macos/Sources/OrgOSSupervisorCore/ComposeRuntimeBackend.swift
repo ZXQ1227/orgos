@@ -97,6 +97,7 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
     private let requiredServices: [String]
     private let runner: any RuntimeCommandRunning
     private let baseEnvironment: [String: String]
+    private let secretsProvider: @Sendable () throws -> [String: String]
 
     public init(
         runtimeDirectory: URL,
@@ -105,7 +106,8 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
         projectName: String = "orgos-local",
         requiredServices: [String] = ["postgres", "redis", "minio", "api", "web", "worker", "tool-worker", "sandbox"],
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        runner: any RuntimeCommandRunning = SystemRuntimeCommandRunner()
+        runner: any RuntimeCommandRunning = SystemRuntimeCommandRunner(),
+        secretsProvider: @escaping @Sendable () throws -> [String: String] = { [:] }
     ) {
         self.runtimeDirectory = runtimeDirectory
         self.composeFile = runtimeDirectory.appendingPathComponent("docker-compose.yml")
@@ -115,6 +117,7 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
         self.requiredServices = requiredServices
         self.baseEnvironment = environment
         self.runner = runner
+        self.secretsProvider = secretsProvider
     }
 
     public func inspect() async throws -> RuntimeObservedState {
@@ -202,6 +205,9 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
         arguments += ["-f", composeFile.path]
         arguments += composeArguments
         var environment = baseEnvironment
+        // Runtime secrets are read at operation time by the Supervisor. They are
+        // passed only to the child CLI process and are never written to .env.
+        environment.merge(try secretsProvider()) { _, secret in secret }
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Applications/Docker.app/Contents/Resources/bin"
         return try runner.run(
             executable: dockerExecutable,
