@@ -160,7 +160,7 @@ Every migration must have a tested downgrade. Do not combine schema backfill, de
 
 ### Occurrence and Evidence ownership foundation
 
-Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occurrence_ownership`:
+Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occurrence`:
 
 - Adds `experience_occurrences` with organization, canonical Experience, extraction job, source Run, source Agent, fingerprint, observation time, and creation time.
 - Backfills one initial occurrence for every existing Experience.
