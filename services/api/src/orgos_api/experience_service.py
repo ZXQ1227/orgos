@@ -142,7 +142,7 @@ async def create_extraction_job(
         if key_owner is not None:
             if key_owner.source_run_id == run_id and key_owner.extractor_version == EXTRACTOR_VERSION:
                 return key_owner
-            raise HTTPException(409, "This idempotency key is already used by another Run.")
+            raise HTTPException(409, "This idempotency key is already used by another Run.") from exc
         existing = await session.scalar(
             select(ExperienceExtractionJob).where(
                 ExperienceExtractionJob.organization_id == organization_id,
@@ -153,7 +153,7 @@ async def create_extraction_job(
         if existing is not None:
             if existing.idempotency_key == idempotency_key:
                 return existing
-            raise HTTPException(409, "This Run already has an extraction job.")
+            raise HTTPException(409, "This Run already has an extraction job.") from exc
         raise
     await session.refresh(job)
     return job
