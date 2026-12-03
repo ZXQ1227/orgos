@@ -1,0 +1,115 @@
+"""Versioned canonical identity helpers for CE-1.2.
+
+These pure functions are intentionally not wired into persistence yet. V1 hashes
+remain untouched until the occurrence observation migration and dual-read path land.
+"""
+import hashlib
+import json
+from typing import Any
+
+FINGERPRINT_VERSION = 2
+_ALLOWED_EXPERIENCE_TYPES = {
+    "execution_pattern",
+    "tool_usage_pattern",
+    "failure_pattern",
+    "decision_pattern",
+}
+_ALLOWED_OUTCOMES = {"completed", "failed", "cancelled", "rejected"}
+
+
+def canonical_json(value: Any) -> str:
+    """Serialize JSON data deterministically; reject NaN/Infinity and non-JSON values."""
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+def canonical_sha256(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def normalize_pattern_v2(
+    *,
+    experience_type: str,
+    outcome: str,
+    tool_codes: list[str] | tuple[str, ...],
+) -> dict[str, Any]:
+    """Return only stable, allowlisted pattern semantics for Fingerprint v2."""
+    if experience_type not in _ALLOWED_EXPERIENCE_TYPES:
+        raise ValueError("Unsupported experience_type for Fingerprint v2")
+    if outcome not in _ALLOWED_OUTCOMES:
+        raise ValueError("Unsupported terminal outcome for Fingerprint v2")
+    if not isinstance(tool_codes, (list, tuple)):
+        raise ValueError("tool_codes must be a list or tuple")
+
+    normalized_codes = set()
+    for code in tool_codes:
+        if not isinstance(code, str) or not code or len(code) > 128:
+            raise ValueError("tool_codes must contain non-empty strings up to 128 characters")
+        if code.strip() != code:
+            raise ValueError("tool_codes must not contain surrounding whitespace")
+        normalized_codes.add(code)
+
+    return {
+        "experience_type": experience_type,
+        "outcome": outcome,
+        "tool_codes": sorted(normalized_codes),
+    }
+
+
+def fingerprint_v2(pattern: dict[str, Any]) -> str:
+    """Hash a normalized pattern payload, excluding owner and occurrence identifiers."""
+    expected = {"experience_type", "outcome", "tool_codes"}
+    if not isinstance(pattern, dict) or set(pattern) != expected:
+        raise ValueError("Fingerprint v2 requires the exact normalized pattern schema")
+    normalized = normalize_pattern_v2(
+        experience_type=pattern["experience_type"],
+        outcome=pattern["outcome"],
+        tool_codes=pattern["tool_codes"],
+    )
+    if normalized != pattern:
+        raise ValueError("Pattern is not in canonical normalized form")
+    return canonical_sha256({"fingerprint_version": FINGERPRINT_VERSION, "pattern": normalized})
+
+
+def canonical_experience_identity(
+    *,
+    organization_id: str,
+    owner_issuer: str,
+    owner_subject_id: str,
+    owner_actor_type: str,
+    source_agent_id: str,
+    experience_type: str,
+    fingerprint: str,
+) -> tuple[str, str, str, str, str, str, int, str]:
+    """Build the owner-scoped identity tuple; never use display names or labels."""
+    fields = {
+        "organization_id": organization_id,
+        "owner_issuer": owner_issuer,
+        "owner_subject_id": owner_subject_id,
+        "owner_actor_type": owner_actor_type,
+        "source_agent_id": source_agent_id,
+        "experience_type": experience_type,
+        "fingerprint": fingerprint,
+    }
+    for name, value in fields.items():
+        if not isinstance(value, str) or not value or len(value) > 255 or value.strip() != value:
+            raise ValueError(f"{name} must be a non-empty canonical string")
+    if experience_type not in _ALLOWED_EXPERIENCE_TYPES:
+        raise ValueError("Unsupported experience_type for canonical identity")
+    if len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
+        raise ValueError("fingerprint must be a lowercase SHA-256 hex digest")
+    return (
+        organization_id,
+        owner_issuer,
+        owner_subject_id,
+        owner_actor_type,
+        source_agent_id,
+        experience_type,
+        FINGERPRINT_VERSION,
+        fingerprint,
+    )
