@@ -20,7 +20,7 @@ def test_fingerprint_v2_golden_vector_execution_completed():
         "outcome": "completed",
         "tool_codes": ["search", "summarize"],
     }
-    assert fingerprint_v2(pattern) == "GOLDEN_VECTOR_PLACEHOLDER"
+    assert fingerprint_v2(pattern) == "02c8b8f7a03cce58d4216bbafbeac6e8c51f15b4ed65f96ef5ebaad6d28a771b"
 
 
 def test_fingerprint_v2_is_order_independent_and_deduplicates_tool_codes():
