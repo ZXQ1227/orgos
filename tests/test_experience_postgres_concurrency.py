@@ -2,6 +2,8 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import asyncio
+
 import pytest
 
 from orgos_api.experience_service import claim_extraction_job
@@ -224,6 +226,91 @@ async def test_postgres_experience_evidence_event_and_job_commit_atomically(
                     AgentRunEvent.event_type == "experience.record_created",
                 )
             ) == 0
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_run_row_lock_serializes_experience_with_delegation_revocation(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    run_id = None
+    try:
+        async with session_factory() as lookup:
+            job = await lookup.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            run_id = job.source_run_id
+
+        extractor = session_factory()
+        revoker = session_factory()
+        revoke_started = asyncio.Event()
+        revoke_finished = asyncio.Event()
+
+        async def revoke_source_run() -> None:
+            revoke_started.set()
+            run = await revoker.scalar(
+                select(AgentRun)
+                .where(
+                    AgentRun.id == run_id,
+                    AgentRun.organization_id == organization_id,
+                )
+                .with_for_update()
+            )
+            assert run is not None
+            run.delegation_revoked_at = datetime.now(UTC)
+            await revoker.commit()
+            revoke_finished.set()
+
+        try:
+            # This is the same row lock now acquired by process_extraction_job
+            # before provenance/revocation checks and held through its commit.
+            await extractor.scalar(
+                select(AgentRun)
+                .where(
+                    AgentRun.id == run_id,
+                    AgentRun.organization_id == organization_id,
+                )
+                .with_for_update()
+            )
+            task = asyncio.create_task(revoke_source_run())
+            await revoke_started.wait()
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(revoke_finished.wait(), timeout=0.15)
+
+            # Once extraction's transaction commits, the revoker obtains the
+            # row lock and its revocation becomes visible to subsequent workers.
+            await extractor.commit()
+            await asyncio.wait_for(revoke_finished.wait(), timeout=2)
+            await task
+
+            async with session_factory() as verifier:
+                revoked_run = await verifier.get(AgentRun, run_id)
+                assert revoked_run is not None
+                assert revoked_run.delegation_revoked_at is not None
+        finally:
+            await extractor.rollback()
+            await revoker.rollback()
+            await extractor.close()
+            await revoker.close()
     finally:
         async with session_factory() as cleanup:
             await cleanup.execute(
