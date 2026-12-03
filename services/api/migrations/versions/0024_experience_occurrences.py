@@ -48,6 +48,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("experience_id", "source_run_id"),
+        sa.UniqueConstraint("id", "organization_id", "experience_id"),
     )
     op.create_index(
         "ix_experience_occurrences_org_run",
