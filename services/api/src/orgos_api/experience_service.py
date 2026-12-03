@@ -527,19 +527,44 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
         return None
     db_now = await session.scalar(select(func.clock_timestamp()))
     if job.attempt_count >= job.max_attempts:
-        job.status = "failed"
-        job.error_code = "max_attempts_exceeded"
-        job.error_message = "The extraction job exhausted its retry budget."
-        job.completed_at = db_now
-        job.lease_owner = None
-        job.lease_expires_at = None
-        session.add(AgentRunEvent(
-            organization_id=job.organization_id,
-            run_id=job.source_run_id,
-            event_type="experience.extraction_failed",
-            payload={"job_id": str(job.id), "error_code": job.error_code},
-        ))
-        await session.commit()
+        exhausted = await session.execute(
+            update(ExperienceExtractionJob)
+            .where(
+                ExperienceExtractionJob.id == job.id,
+                ExperienceExtractionJob.attempt_count >= ExperienceExtractionJob.max_attempts,
+                (
+                    (ExperienceExtractionJob.status == "queued")
+                    | (
+                        (ExperienceExtractionJob.status == "running")
+                        & (
+                            ExperienceExtractionJob.lease_expires_at.is_(None)
+                            | (ExperienceExtractionJob.lease_expires_at <= func.clock_timestamp())
+                        )
+                    )
+                ),
+            )
+            .values(
+                status="failed",
+                error_code="max_attempts_exceeded",
+                error_message="The extraction job exhausted its retry budget.",
+                completed_at=func.clock_timestamp(),
+                lease_owner=None,
+                lease_expires_at=None,
+                updated_at=func.clock_timestamp(),
+            )
+            .returning(ExperienceExtractionJob.id)
+            .execution_options(synchronize_session=False)
+        )
+        if exhausted.scalar_one_or_none() is not None:
+            session.add(AgentRunEvent(
+                organization_id=job.organization_id,
+                run_id=job.source_run_id,
+                event_type="experience.extraction_failed",
+                payload={"job_id": str(job.id), "error_code": "max_attempts_exceeded"},
+            ))
+            await session.commit()
+        else:
+            await session.rollback()
         return None
     job.status = "running"
     job.attempt_count += 1
