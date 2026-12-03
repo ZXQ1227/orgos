@@ -136,7 +136,9 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
             }
             return .degraded
         }
-        let unhealthy = present.contains { $0.health?.lowercased() == "unhealthy" }
+        let unhealthy = present.contains {
+            ["unhealthy", "starting"].contains($0.health?.lowercased() ?? "")
+        }
         return unhealthy ? .degraded : .healthy
     }
 
