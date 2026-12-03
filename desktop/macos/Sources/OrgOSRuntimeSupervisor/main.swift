@@ -96,7 +96,26 @@ private struct UnixSocketServer {
         var bytes = [UInt8](repeating: 0, count: 65_537)
         let count = recv(fd, &bytes, 65_537, 0)
         guard count > 0, count <= 65_536 else { return }
-        let data = Data(bytes.prefix(Int(count)))
+        var data = Data(bytes.prefix(Int(count)))
+        // Stream sockets may split a single write across recv calls. The protocol
+        // is newline-delimited JSON; read until the frame terminator or size cap.
+        while !data.contains(0x0A) && data.count < 65_536 {
+            let remaining = 65_537 - data.count
+            var chunk = [UInt8](repeating: 0, count: remaining)
+            let next = recv(fd, &chunk, remaining, 0)
+            if next <= 0 { break }
+            data.append(contentsOf: chunk.prefix(Int(next)))
+        }
+        guard let newline = data.firstIndex(of: 0x0A) else {
+            send(SupervisorResponse(
+                requestID: "unknown",
+                success: false,
+                errorCode: "invalid_request",
+                message: "Request frame must end with newline and be no larger than 64 KiB."
+            ), to: fd)
+            return
+        }
+        data = data.prefix(upTo: newline)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let request = try? decoder.decode(SupervisorRequest.self, from: data) else {
@@ -119,7 +138,15 @@ private struct UnixSocketServer {
         data.append(0x0A)
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
-            _ = Darwin.send(fd, base, raw.count, 0)
+            var offset = 0
+            while offset < raw.count {
+                let sent = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, 0)
+                if sent <= 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                offset += sent
+            }
         }
     }
 
