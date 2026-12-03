@@ -5,12 +5,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from orgos_api.config import settings
 from orgos_api.api_authorization import current_actor_context
-from orgos_api.experience_service import create_extraction_job
+from orgos_api.config import settings
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
+    create_extraction_job,
     process_extraction_job,
 )
 from orgos_api.identity_revocation import assert_identity_active, revoke_identity
@@ -33,7 +33,6 @@ from orgos_api.worker_identity import create_worker_delegation
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 
 async def _seed_jobs(session_factory, count: int = 2):
     organization_id = uuid4()
@@ -133,6 +132,7 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
             run = await setup.get(AgentRun, job.source_run_id)
             assert run is not None
             task_id = run.task_id
+            agent_id = job.source_agent_id
             payload, signature = create_worker_delegation(
                 {
                     "iss": "orgos",
@@ -157,7 +157,7 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
                 "sub": subject_id,
                 "actor_type": "human",
                 "org_ids": [str(organization_id)],
-                "agent_ids": ["*"],
+                "agent_ids": [str(agent_id)],
                 "permissions": ["org.read", "org.write", "tool.invoke"],
             })
             try:
