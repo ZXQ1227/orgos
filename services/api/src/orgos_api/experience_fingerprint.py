@@ -39,9 +39,9 @@ def normalize_pattern_v2(
     tool_codes: list[str] | tuple[str, ...],
 ) -> dict[str, Any]:
     """Return only stable, allowlisted pattern semantics for Fingerprint v2."""
-    if experience_type not in _ALLOWED_EXPERIENCE_TYPES:
+    if not isinstance(experience_type, str) or experience_type not in _ALLOWED_EXPERIENCE_TYPES:
         raise ValueError("Unsupported experience_type for Fingerprint v2")
-    if outcome not in _ALLOWED_OUTCOMES:
+    if not isinstance(outcome, str) or outcome not in _ALLOWED_OUTCOMES:
         raise ValueError("Unsupported terminal outcome for Fingerprint v2")
     if not isinstance(tool_codes, (list, tuple)):
         raise ValueError("tool_codes must be a list or tuple")
