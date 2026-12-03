@@ -2,8 +2,21 @@
 import PackageDescription
 
 let package = Package(
-    name: "OrgOSLauncher",
+    name: "OrgOSRuntimeSupervisor",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "OrgOSLauncher", targets: ["OrgOSLauncher"])],
-    targets: [.executableTarget(name: "OrgOSLauncher")]
+    products: [
+        .library(name: "OrgOSSupervisorCore", targets: ["OrgOSSupervisorCore"]),
+        .executable(name: "orgos-runtime-supervisor", targets: ["OrgOSRuntimeSupervisor"])
+    ],
+    targets: [
+        .target(name: "OrgOSSupervisorCore"),
+        .executableTarget(
+            name: "OrgOSRuntimeSupervisor",
+            dependencies: ["OrgOSSupervisorCore"]
+        ),
+        .testTarget(
+            name: "OrgOSSupervisorCoreTests",
+            dependencies: ["OrgOSSupervisorCore"]
+        )
+    ]
 )
