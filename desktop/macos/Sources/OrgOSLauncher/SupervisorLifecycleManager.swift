@@ -92,6 +92,27 @@ final class SupervisorLifecycleManager {
         try? fileManager.removeItem(at: root.appendingPathComponent("bin/orgos-runtime-supervisor"))
     }
 
+    /// All Runtime mutations cross the Supervisor IPC boundary. The Launcher
+    /// never invokes Docker/Compose start or stop directly.
+    func perform(_ operation: String) async throws -> SupervisorResponse {
+        guard ["Start", "Stop", "Restart"].contains(operation) else {
+            throw SupervisorLifecycleError.launchctl("Unsupported Runtime operation: \(operation)")
+        }
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 240)
+        let request = SupervisorRequest(
+            operationID: UUID().uuidString,
+            operation: operation,
+            deadline: Date().addingTimeInterval(210)
+        )
+        let response = try await Task.detached(priority: .userInitiated) {
+            try client.send(request)
+        }.value
+        guard response.success else {
+            throw SupervisorLifecycleError.launchctl(response.message ?? response.errorCode ?? "Runtime operation failed.")
+        }
+        return response
+    }
+
     func status() async throws -> SupervisorResponse {
         let client = SupervisorIPCClient(socketURL: socketURL, timeout: 0.75)
         let request = SupervisorRequest(operation: "GetStatus")
