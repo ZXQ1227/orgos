@@ -3,14 +3,18 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from orgos_api.experience_service import claim_extraction_job
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
+    Experience,
+    ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    AgentRunEvent,
     Organization,
     Role,
     Task,
@@ -123,6 +127,97 @@ async def test_postgres_skip_locked_claims_a_different_job_while_first_is_locked
             ).all()
             assert {job.lease_owner for job in jobs} == {"worker-b", "worker-c"}
             assert {job.lease_generation for job in jobs} == {1}
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_experience_evidence_event_and_job_commit_atomically(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+
+    try:
+        async with session_factory() as session:
+            job = await session.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            experience = Experience(
+                organization_id=organization_id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type="human",
+                experience_type="execution_pattern",
+                title="Atomicity test",
+                summary="Must roll back as a unit",
+                details_json={"pattern": "test"},
+                confidence=0.9,
+                status="invalid_status",
+                fingerprint="a" * 64,
+                content_hash="b" * 64,
+                extractor_version=job.extractor_version,
+            )
+            session.add(experience)
+            await session.flush()
+            session.add(ExperienceEvidenceRef(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                source_type="agent_run",
+                source_id=job.source_run_id,
+                source_hash="c" * 64,
+            ))
+            session.add(AgentRunEvent(
+                organization_id=organization_id,
+                run_id=job.source_run_id,
+                event_type="experience.record_created",
+                payload={"experience_id": str(experience.id)},
+            ))
+            job.status = "completed"
+
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
+        async with session_factory() as verify:
+            persisted_job = await verify.get(ExperienceExtractionJob, job_ids[0])
+            assert persisted_job is not None
+            assert persisted_job.status == "queued"
+            assert await verify.scalar(
+                select(func.count()).select_from(Experience).where(
+                    Experience.extraction_job_id == job_ids[0]
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            ) == 0
+            assert await verify.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.record_created",
+                )
+            ) == 0
     finally:
         async with session_factory() as cleanup:
             await cleanup.execute(
