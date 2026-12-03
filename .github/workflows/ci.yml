@@ -71,6 +71,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Test and build Runtime Supervisor
+        working-directory: desktop/macos
+        run: |
+          swift test
+          swift build -c release --arch arm64 --product orgos-runtime-supervisor
       - name: Build native launcher and DMG
         env:
           ARCH: arm64
