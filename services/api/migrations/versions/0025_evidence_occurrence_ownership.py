@@ -117,8 +117,26 @@ def downgrade() -> None:
         "experience_evidence_refs",
         type_="unique",
     )
+    occurrence_fk = next(
+        (
+            constraint["name"]
+            for constraint in sa.inspect(op.get_bind()).get_foreign_keys(
+                "experience_evidence_refs"
+            )
+            if constraint["constrained_columns"]
+            == ["occurrence_id", "organization_id", "experience_id"]
+            and constraint["referred_table"] == "experience_occurrences"
+            and constraint["referred_columns"]
+            == ["id", "organization_id", "experience_id"]
+        ),
+        None,
+    )
+    if occurrence_fk is None:
+        raise RuntimeError(
+            "Expected Evidence-to-Occurrence ownership foreign key not found"
+        )
     op.drop_constraint(
-        "fk_experience_evidence_refs_occurrence_owner",
+        occurrence_fk,
         "experience_evidence_refs",
         type_="foreignkey",
     )
