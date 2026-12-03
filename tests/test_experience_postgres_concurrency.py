@@ -290,8 +290,8 @@ async def test_postgres_run_row_lock_serializes_experience_with_delegation_revoc
             revoke_finished.set()
 
         try:
-            # This is the same row lock now acquired by process_extraction_job
-            # before provenance/revocation checks and held through its commit.
+            # process_extraction_job acquires this Run lock only at the
+            # persistence boundary, after extraction, and holds it through commit.
             await extractor.scalar(
                 select(AgentRun)
                 .where(
@@ -305,8 +305,8 @@ async def test_postgres_run_row_lock_serializes_experience_with_delegation_revoc
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(revoke_finished.wait(), timeout=0.15)
 
-            # Once extraction's transaction commits, the revoker obtains the
-            # row lock and its revocation becomes visible to subsequent workers.
+            # Once the persistence transaction commits, the revoker obtains
+            # the row lock and subsequent workers observe the revocation.
             await extractor.commit()
             await asyncio.wait_for(revoke_finished.wait(), timeout=2)
             await task
