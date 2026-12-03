@@ -3,10 +3,10 @@ import pytest
 from orgos_api.experience_fingerprint import (
     FINGERPRINT_VERSION,
     canonical_experience_identity,
-    fingerprint_v2,
-    normalize_pattern_v2,
-    normalize_occurrence_observation,
     canonical_sha256,
+    fingerprint_v2,
+    normalize_occurrence_observation,
+    normalize_pattern_v2,
 )
 
 
