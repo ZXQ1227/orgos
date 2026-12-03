@@ -103,7 +103,7 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
         runtimeDirectory: URL,
         envFile: URL? = nil,
         dockerExecutable: URL? = nil,
-        projectName: String = "orgos-local",
+        projectName: String = "orgos",
         requiredServices: [String] = ["postgres", "redis", "minio", "api", "web", "worker", "tool-worker", "sandbox"],
         environment: [String: String] = ProcessInfo.processInfo.environment,
         runner: any RuntimeCommandRunning = SystemRuntimeCommandRunner(),
