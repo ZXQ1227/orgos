@@ -12,11 +12,11 @@ from orgos_api.api_authorization import (
     current_actor_context,
     require_current_agent_scope,
 )
-from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.experience_fingerprint import (
     canonical_sha256,
     normalize_occurrence_observation,
 )
+from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.models import (
     AgentRun,
     AgentRunEvent,
