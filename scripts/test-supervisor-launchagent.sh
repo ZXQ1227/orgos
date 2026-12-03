@@ -90,8 +90,19 @@ PY
     fi
     sleep 0.25
   done
-  echo "Supervisor did not become ready; logs:" >&2
+  echo "Supervisor did not become ready; diagnostics follow:" >&2
+  echo "--- launchctl print ---" >&2
+  launchctl print "$DOMAIN/$LABEL" >&2 || true
+  echo "--- process list ---" >&2
+  ps -axo pid,ppid,state,command | grep -E "orgos-runtime-supervisor|PID" >&2 || true
+  echo "--- socket/runtime directory ---" >&2
+  ls -la "$TMP_ROOT" "$TMP_ROOT/run" "$TMP_ROOT/runtime" >&2 || true
+  echo "--- stdout ---" >&2
+  cat "$OUT" >&2 || true
+  echo "--- stderr ---" >&2
   cat "$ERR" >&2 || true
+  echo "--- state ---" >&2
+  cat "$STATE" >&2 || true
   return 1
 }
 
