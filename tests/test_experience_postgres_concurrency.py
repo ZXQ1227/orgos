@@ -27,7 +27,7 @@ from orgos_api.models import (
     Role,
     Task,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -783,6 +783,208 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
         release_extractor.set()
         if processing_task is not None and not processing_task.done():
             await processing_task
+        await old_session.close()
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceEvidenceRef).where(
+                    ExperienceEvidenceRef.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentityRevocation).where(
+                    IdentityRevocation.issuer == "orgos",
+                    IdentityRevocation.subject_id == subject_id,
+                )
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == "orgos",
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_running(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=6, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    job_id = job_ids[0]
+    subject_id = f"cee-takeover-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings, "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+    monkeypatch.setattr(settings, "approval_token_secret", None)
+
+    old_extractor_started = asyncio.Event()
+    release_old_extractor = asyncio.Event()
+    calls = 0
+
+    async def controlled_extractor(session, run, job):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            old_extractor_started.set()
+            await release_old_extractor.wait()
+            title = "Stale worker output"
+            fingerprint = "4" * 64
+        else:
+            title = "Replacement worker output"
+            fingerprint = "5" * 64
+        return [{
+            "experience_type": "execution_pattern",
+            "title": title,
+            "summary": "Only the current lease owner may persist this result",
+            "details_json": {"worker_call": calls},
+            "confidence": 0.9,
+            "fingerprint": fingerprint,
+            "content_hash": fingerprint,
+            "evidence": [{
+                "source_type": "agent_run",
+                "source_id": run.id,
+                "source_event_type": None,
+                "source_hash": fingerprint,
+            }],
+        }]
+
+    import orgos_api.experience_extractor as extractor_module
+    monkeypatch.setattr(extractor_module, "extract_experiences", controlled_extractor)
+
+    old_session = session_factory()
+    old_task = None
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_id)
+            assert job is not None
+            run = await setup.get(AgentRun, job.source_run_id)
+            assert run is not None
+            payload, signature = create_worker_delegation(
+                {
+                    "iss": "orgos",
+                    "sub": subject_id,
+                    "actor_type": "human",
+                    "org_ids": [str(organization_id)],
+                    "agent_ids": [str(job.source_agent_id)],
+                    "permissions": ["org.read", "org.write", "tool.invoke"],
+                },
+                run.id,
+                organization_id,
+                job.source_agent_id,
+            )
+            run.delegation_payload = payload
+            run.delegation_signature = signature
+            job.status = "running"
+            job.attempt_count = 1
+            job.lease_owner = "worker-old"
+            job.lease_generation = 4
+            job.lease_expires_at = await setup.scalar(
+                select(func.clock_timestamp() + timedelta(seconds=30))
+            )
+            await setup.commit()
+
+        old_task = asyncio.create_task(
+            process_extraction_job(old_session, job_id, "worker-old", 4)
+        )
+        await asyncio.wait_for(old_extractor_started.wait(), timeout=3)
+
+        async with session_factory() as expire:
+            await expire.execute(
+                update(ExperienceExtractionJob)
+                .where(ExperienceExtractionJob.id == job_id)
+                .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
+            )
+            await expire.commit()
+
+        async with session_factory() as replacement:
+            claim = await claim_extraction_job(replacement, "worker-new")
+        assert claim == (job_id, 5)
+
+        async with session_factory() as new_worker:
+            new_processed = await asyncio.wait_for(
+                process_extraction_job(new_worker, job_id, "worker-new", 5),
+                timeout=3,
+            )
+        assert new_processed is True
+
+        # The replacement has committed while the original worker is still
+        # blocked inside its extractor and has not yet been released.
+        async with session_factory() as verify_new:
+            persisted = await verify_new.get(ExperienceExtractionJob, job_id)
+            assert persisted is not None
+            assert persisted.status == "completed"
+            assert persisted.lease_generation == 5
+            records = list((await verify_new.scalars(
+                select(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            )).all())
+            assert len(records) == 1
+            assert records[0].title == "Replacement worker output"
+
+        release_old_extractor.set()
+        old_processed = await asyncio.wait_for(old_task, timeout=3)
+        assert old_processed is False
+
+        async with session_factory() as verify_final:
+            persisted = await verify_final.get(ExperienceExtractionJob, job_id)
+            assert persisted is not None
+            assert persisted.status == "completed"
+            assert persisted.lease_generation == 5
+            records = list((await verify_final.scalars(
+                select(Experience).where(
+                    Experience.extraction_job_id == job_id
+                )
+            )).all())
+            assert len(records) == 1
+            assert records[0].title == "Replacement worker output"
+            assert await verify_final.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.record_created",
+                )
+            ) == 1
+            assert await verify_final.scalar(
+                select(func.count()).select_from(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id,
+                    AgentRunEvent.event_type == "experience.extraction_completed",
+                )
+            ) == 1
+    finally:
+        release_old_extractor.set()
+        if old_task is not None and not old_task.done():
+            await old_task
         await old_session.close()
         async with session_factory() as cleanup:
             await cleanup.execute(
