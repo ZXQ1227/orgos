@@ -497,6 +497,7 @@ async def process_extraction_job(
         await session.rollback()
         return False
 
+    created_experience_ids: list[str] = []
     for record in records:
         experience = Experience(
             organization_id=job.organization_id,
@@ -517,6 +518,7 @@ async def process_extraction_job(
         )
         session.add(experience)
         await session.flush()
+        created_experience_ids.append(str(experience.id))
         for ref in record["evidence"]:
             session.add(ExperienceEvidenceRef(
                 organization_id=job.organization_id,
@@ -544,7 +546,7 @@ async def process_extraction_job(
         aggregate_id=job.id,
         payload={
             "run_id": str(run.id),
-            "experience_ids": [str(item.id) for item in []],
+            "experience_ids": created_experience_ids,
             "record_count": len(records),
             "extractor_version": job.extractor_version,
         },
