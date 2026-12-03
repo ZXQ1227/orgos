@@ -16,6 +16,8 @@ swift build -c release --arch "$ARCH"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RUNTIME"
 cp ".build/${ARCH}-apple-macosx/release/OrgOSLauncher" "$APP/Contents/MacOS/OrgOSLauncher"
+cp ".build/${ARCH}-apple-macosx/release/orgos-runtime-supervisor" "$RESOURCES/orgos-runtime-supervisor"
+chmod 700 "$RESOURCES/orgos-runtime-supervisor"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
