@@ -57,7 +57,7 @@ def upgrade() -> None:
         nullable=False,
     )
     op.drop_constraint(
-        "experience_evidence_refs_experience_id_source_type_source_id_key",
+        "experience_evidence_refs_experience_id_source_type_source_id_ke",
         "experience_evidence_refs",
         type_="unique",
     )
@@ -88,7 +88,7 @@ def downgrade() -> None:
         type_="foreignkey",
     )
     op.create_unique_constraint(
-        "experience_evidence_refs_experience_id_source_type_source_id_key",
+        "uq_experience_evidence_legacy_source",
         "experience_evidence_refs",
         ["experience_id", "source_type", "source_id"],
     )
