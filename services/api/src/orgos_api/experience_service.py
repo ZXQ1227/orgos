@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_context
+from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.models import (
     AgentRun, AgentRunEvent, AuditEvent, Experience, ExperienceEvidenceRef,
@@ -44,6 +44,7 @@ async def create_extraction_job(
     )
     if run is None:
         raise HTTPException(404, "Execution run not found.")
+    require_current_agent_scope(str(run.agent_id))
     if run.status not in TERMINAL_RUN_STATUSES:
         raise HTTPException(409, "Experience extraction requires a completed or failed Run.")
     try:
@@ -243,7 +244,15 @@ async def process_extraction_job(
         from orgos_api.experience_extractor import extract_experiences
         records = await extract_experiences(session, run, job)
     except Exception as exc:
-        job.attempt_count += 1
+        await session.rollback()
+        job = await session.scalar(select(ExperienceExtractionJob).where(
+            ExperienceExtractionJob.id == job_id
+        ).with_for_update())
+        if (
+            job is None or job.status != "running" or job.lease_owner != worker_id
+            or job.lease_generation != lease_generation
+        ):
+            return False
         job.error_code = "experience_extraction_failed"
         job.error_message = type(exc).__name__
         job.lease_owner = None
@@ -298,7 +307,6 @@ async def process_extraction_job(
             payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
         ))
     job.status = "completed"
-    job.attempt_count += 1
     job.completed_at = datetime.now(UTC)
     job.lease_owner = None
     job.lease_expires_at = None
@@ -326,7 +334,17 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
     ).order_by(ExperienceExtractionJob.created_at).with_for_update(skip_locked=True).limit(1))
     if job is None:
         return None
+    if job.attempt_count >= job.max_attempts:
+        job.status = "failed"
+        job.error_code = "max_attempts_exceeded"
+        job.error_message = "The extraction job exhausted its retry budget."
+        job.completed_at = now
+        job.lease_owner = None
+        job.lease_expires_at = None
+        await session.commit()
+        return None
     job.status = "running"
+    job.attempt_count += 1
     job.lease_owner = worker_id
     job.lease_generation += 1
     job.lease_expires_at = now + timedelta(seconds=lease_seconds)
