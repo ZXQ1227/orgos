@@ -105,6 +105,10 @@ These read-only extraction jobs do not use Tool Recovery. Tool Recovery remains 
 
 The extraction request accepts an idempotency key only. Owner identity is always derived server-side. The decision and archive endpoints are owner-only, human-only, and use optimistic version checking. Archive is restricted to reviewed records and requires a reason. Evidence is re-resolved and hash-verified on reads.
 
+## Next phase
+
+CE-1.2's occurrence-aware exact deduplication, evidence lineage, deterministic quality assessment, and Skill Candidate gate are specified in [CE-1.2 Experience Deduplication & Quality Governance](ce-1.2-experience-dedup-quality-design.md). This is a proposed design, not an implementation claim. The occurrence model is required before cross-Run deduplication because current evidence references are bound to a single source Run.
+
 ## Explicit non-goals
 
 - LLM-based extraction from raw prompts or provider transcripts.
