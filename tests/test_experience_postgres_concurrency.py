@@ -710,6 +710,34 @@ async def test_postgres_real_worker_processing_is_reclaimed_and_stale_result_rol
         )
         await asyncio.wait_for(extractor_started.wait(), timeout=3)
 
+        # Neither the source Run lock nor the subject revocation lock may be
+        # held while the extractor is paused.
+        async with session_factory() as run_probe:
+            unlocked_run = await run_probe.scalar(
+                select(AgentRun)
+                .where(AgentRun.id == (await run_probe.get(
+                    ExperienceExtractionJob, job_id
+                )).source_run_id)
+                .with_for_update(nowait=True)
+            )
+            assert unlocked_run is not None
+            await run_probe.commit()
+
+        async with session_factory() as revoker:
+            await revoke_identity(
+                revoker,
+                revocation_type="subject",
+                issuer="orgos",
+                subject_id=subject_id,
+                identifier=None,
+                organization_id=None,
+                request_key=f"cee-revoke-{uuid4().hex}",
+                actor_type="human",
+                actor_id="cee-test-admin",
+                reason="Verify extraction does not hold revocation lock.",
+            )
+            await revoker.commit()
+
         async with session_factory() as expire:
             await expire.execute(
                 update(ExperienceExtractionJob)
@@ -787,6 +815,12 @@ async def test_postgres_real_worker_processing_is_reclaimed_and_stale_result_rol
             await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentityRevocation).where(
+                    IdentityRevocation.issuer == "orgos",
+                    IdentityRevocation.subject_id == subject_id,
+                )
             )
             await cleanup.execute(
                 delete(IdentitySubjectLock).where(
