@@ -126,7 +126,7 @@ async def test_evidence_occurrence_must_belong_to_experience_and_organization() 
     session = SimpleNamespace(scalar=AsyncMock(return_value=occurrence))
 
     assert await _verify_evidence_reference(session, item, evidence) is False
-    session.scalar.assert_awaited_once()
+    assert session.scalar.await_count == 2
 
 
 @pytest.mark.asyncio
