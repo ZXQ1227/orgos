@@ -28,6 +28,37 @@ final class SupervisorServiceTests: XCTestCase {
         XCTAssertEqual(second.operationID, "op-start-1")
     }
 
+    func testStartAndStopMutationsAreOwnedByInjectedBackend() async throws {
+        let backend = TestBackend(initial: .stopped)
+        let store = MemoryStateStore()
+        let service = try SupervisorService(store: store, backend: backend)
+
+        let start = await service.handle(SupervisorRequest(
+            operationID: "supervisor-start-1",
+            operation: "Start",
+            deadline: Date().addingTimeInterval(10)
+        ))
+        XCTAssertTrue(start.success)
+        XCTAssertEqual(start.runtime?.desiredState, .running)
+        XCTAssertEqual(start.runtime?.observedState, .healthy)
+
+        let stop = await service.handle(SupervisorRequest(
+            operationID: "supervisor-stop-1",
+            operation: "Stop",
+            deadline: Date().addingTimeInterval(10)
+        ))
+        XCTAssertTrue(stop.success)
+        XCTAssertEqual(stop.runtime?.desiredState, .stopped)
+        XCTAssertEqual(stop.runtime?.observedState, .stopped)
+
+        let startCount = await backend.startCount
+        let stopCount = await backend.stopCount
+        XCTAssertEqual(startCount, 1)
+        XCTAssertEqual(stopCount, 1)
+        let persisted = try store.load()
+        XCTAssertEqual(persisted.operations.map(\.status), ["succeeded", "succeeded"])
+    }
+
     func testUnsupportedProtocolIsRejected() async throws {
         let service = try SupervisorService(store: MemoryStateStore())
         let request = SupervisorRequest(protocolVersion: 99, operation: "GetStatus")
