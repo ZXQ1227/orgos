@@ -175,3 +175,19 @@ def test_occurrence_observation_rejects_unallowlisted_fields():
 def test_occurrence_observation_rejects_invalid_or_unbounded_values(observation):
     with pytest.raises(ValueError):
         normalize_occurrence_observation(observation)
+
+
+
+def test_occurrence_observation_bounds_event_sequence_and_records_truncation():
+    observation = normalize_occurrence_observation({
+        "outcome": "completed",
+        "attempt_count": 1,
+        "retry_event_count": 0,
+        "tool_codes": [],
+        "failed_tool_event_count": 0,
+        "event_types": ["run.completed"] * 750,
+    })
+
+    assert len(observation["event_types"]) == 500
+    assert observation["event_type_count"] == 750
+    assert observation["event_types_truncated"] is True
