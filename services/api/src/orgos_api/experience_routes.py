@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
+from orgos_api.experience_extractor import _canonical_hash
 from orgos_api.experience_schemas import (
     ExperienceDecision,
     ExperienceEvidenceRead,
@@ -19,7 +20,12 @@ from orgos_api.experience_service import (
     get_owned_job,
     list_owned_experiences,
 )
-from orgos_api.models import ExperienceEvidenceRef
+from orgos_api.models import (
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    ExperienceEvidenceRef,
+)
 from orgos_api.services import require_organization
 
 router = APIRouter(tags=["capability-evolution"])
@@ -54,14 +60,71 @@ async def get_experience_extraction(
     return await get_owned_job(session, organization_id, job_id)
 
 
+async def _verify_evidence_reference(
+    session: AsyncSession, item, evidence: ExperienceEvidenceRef
+) -> bool:
+    """Resolve a polymorphic evidence reference inside its owning Run and verify its hash."""
+    if evidence.source_type == "agent_run":
+        if evidence.source_id != item.source_run_id or evidence.source_event_type is not None:
+            return False
+        source = await session.scalar(select(AgentRun).where(
+            AgentRun.id == evidence.source_id,
+            AgentRun.organization_id == item.organization_id,
+            AgentRun.agent_id == item.source_agent_id,
+        ))
+        if source is None:
+            return False
+        current_hash = _canonical_hash({
+            "run_id": str(source.id),
+            "status": source.status,
+            "attempt_count": source.attempt_count,
+            "action_hash": source.action_hash,
+        })
+        return current_hash == evidence.source_hash
+
+    if evidence.source_type == "agent_run_event":
+        source = await session.scalar(select(AgentRunEvent).where(
+            AgentRunEvent.id == evidence.source_id,
+            AgentRunEvent.organization_id == item.organization_id,
+            AgentRunEvent.run_id == item.source_run_id,
+            AgentRunEvent.event_type == evidence.source_event_type,
+        ))
+        if source is None:
+            return False
+        current_hash = _canonical_hash({
+            "event_type": source.event_type,
+            "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
+            "payload": source.payload or {},
+        })
+        return current_hash == evidence.source_hash
+
+    if evidence.source_type == "agent_run_deliverable":
+        if evidence.source_event_type != "deliverable.reference":
+            return False
+        source = await session.scalar(select(AgentRunDeliverable).where(
+            AgentRunDeliverable.id == evidence.source_id,
+            AgentRunDeliverable.organization_id == item.organization_id,
+            AgentRunDeliverable.run_id == item.source_run_id,
+        ))
+        return source is not None and source.content_hash == evidence.source_hash
+
+    return False
+
+
 async def _experience_read(session: AsyncSession, item) -> ExperienceRead:
     rows = await session.scalars(select(ExperienceEvidenceRef).where(
         ExperienceEvidenceRef.experience_id == item.id,
         ExperienceEvidenceRef.organization_id == item.organization_id,
     ).order_by(ExperienceEvidenceRef.created_at, ExperienceEvidenceRef.id))
+    evidence_rows = list(rows.all())
+    for evidence in evidence_rows:
+        if not await _verify_evidence_reference(session, item, evidence):
+            # Fail closed: never present a reference as verified when its source
+            # is missing, outside this Run, or no longer matches the recorded hash.
+            raise HTTPException(409, "Experience evidence is unavailable or has changed.")
     payload = ExperienceRead.model_validate(item).model_dump()
     payload["evidence"] = [
-        ExperienceEvidenceRead.model_validate(row).model_dump() for row in rows.all()
+        ExperienceEvidenceRead.model_validate(row).model_dump() for row in evidence_rows
     ]
     return ExperienceRead.model_validate(payload)
 
