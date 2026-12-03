@@ -6,7 +6,7 @@ Revises: 0026_occurrence_observations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0027_occurrence_observation_version"
+revision = "0027_obs_schema_v1"
 down_revision = "0026_occurrence_observations"
 branch_labels = None
 depends_on = None
