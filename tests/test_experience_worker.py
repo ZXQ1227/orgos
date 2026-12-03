@@ -4,9 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from sqlalchemy.dialects import postgresql
-
 from orgos_api.experience_service import claim_extraction_job, process_extraction_job
+from sqlalchemy.dialects import postgresql
 
 
 def _job(**overrides):
