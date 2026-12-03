@@ -113,7 +113,7 @@ Before enabling v2 writes, define a deterministic normalizer and golden test vec
 
 ### CE-1.2.2.3 observation schema versioning
 
-Migration `0027_occurrence_observation_version` adds a non-null `observation_schema_version`. Historical rows are marked version 0 because their payload is copied verbatim from legacy `Experience.details_json`; their hash remains null. New extraction writes use schema version 1 and calculate `observation_hash` over both the version number and normalized payload. This prevents a future schema change from silently sharing the same hash namespace with older representations. Version 0 does not imply the old payload was normalized or independently validated.
+Migration file `0027_occurrence_observation_version.py` (Alembic revision `0027_obs_schema_v1`) adds a non-null `observation_schema_version`. Historical rows are marked version 0 because their payload is copied verbatim from legacy `Experience.details_json`; their hash remains null. New extraction writes use schema version 1 and calculate `observation_hash` over both the version number and normalized payload. This prevents a future schema change from silently sharing the same hash namespace with older representations. Version 0 does not imply the old payload was normalized or independently validated.
 
 ### CE-1.2.2.2 occurrence observation storage
 
