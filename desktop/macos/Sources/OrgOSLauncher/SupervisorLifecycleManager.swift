@@ -49,6 +49,11 @@ final class SupervisorLifecycleManager {
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": [installedHelper.path],
+            "EnvironmentVariables": [
+                "ORGOS_RUNTIME_DIRECTORY": (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+                    .appendingPathComponent("OrgOSRuntime", isDirectory: true).path,
+                "ORGOS_RUNTIME_ENV_FILE": root.appendingPathComponent(".env").path
+            ],
             "RunAtLoad": true,
             "KeepAlive": true,
             "ProcessType": "Background",
