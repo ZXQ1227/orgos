@@ -135,6 +135,7 @@ async def get_owned_job(
     ))
     if job is None:
         raise HTTPException(404, "Experience extraction job not found.")
+    require_current_agent_scope(str(job.source_agent_id))
     return job
 
 
@@ -153,7 +154,11 @@ async def list_owned_experiences(
         Experience.owner_issuer == actor.get("iss", "orgos"),
         Experience.owner_subject_id == actor["sub"],
     )
+    allowed_agent_ids = current_actor_agent_ids()
+    if allowed_agent_ids is not None:
+        query = query.where(Experience.source_agent_id.in_(allowed_agent_ids))
     if agent_id is not None:
+        require_current_agent_scope(str(agent_id))
         query = query.where(Experience.source_agent_id == agent_id)
     if status is not None:
         query = query.where(Experience.status == status)
@@ -175,6 +180,7 @@ async def get_owned_experience(
     ))
     if item is None:
         raise HTTPException(404, "Experience not found.")
+    require_current_agent_scope(str(item.source_agent_id))
     return item
 
 
@@ -195,6 +201,7 @@ async def decide_experience(
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Experience not found.")
+    require_current_agent_scope(str(item.source_agent_id))
     if item.version != expected_version:
         raise HTTPException(409, "Experience version conflict.")
     if item.status != "pending_review":
@@ -253,6 +260,8 @@ async def process_extraction_job(
         await assert_identity_active(provenance, session, job.organization_id)
         from orgos_api.experience_extractor import extract_experiences
         records = await extract_experiences(session, run, job)
+        if job.lease_expires_at is None or job.lease_expires_at <= datetime.now(UTC):
+            raise RuntimeError("Experience extraction lease expired before commit.")
     except Exception as exc:
         await session.rollback()
         job = await session.scalar(select(ExperienceExtractionJob).where(
