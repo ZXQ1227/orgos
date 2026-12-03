@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.experience_extractor import _canonical_hash
 from orgos_api.experience_routes import _verify_evidence_reference
 
