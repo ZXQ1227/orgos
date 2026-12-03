@@ -40,6 +40,14 @@ def permission_for_request(method: str, path: str) -> str:
         return "tool.grant"
     if "/tool-calls/" in normalized and normalized.endswith("/approval"):
         return "tool.approve"
+    if "/experience-extractions" in normalized and verb == "POST" and normalized.endswith("/experience-extractions"):
+        return "experience.write"
+    if "/experience-extractions/" in normalized:
+        return "experience.read"
+    if "/experiences/" in normalized and normalized.endswith("/decision"):
+        return "experience.review"
+    if normalized.endswith("/experiences") and verb == "GET":
+        return "experience.read"
     if "/execution-runs/" in normalized and "/tool-calls" in normalized and verb == "POST":
         return "tool.invoke"
     if "/execution-runs/" in normalized and normalized.endswith("/approval"):
