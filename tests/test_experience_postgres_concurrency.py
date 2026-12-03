@@ -1712,6 +1712,18 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                 )
             )
             assert persisted_count == 1
+            database_diagnostics = await mutation.execute(text(
+                """
+                SELECT
+                    current_database() AS database_name,
+                    current_user AS database_user,
+                    current_schema() AS current_schema,
+                    current_setting('search_path') AS search_path,
+                    (SELECT version_num FROM alembic_version) AS alembic_revision,
+                    to_regclass('public.experience_occurrences')::text AS occurrence_table
+                """
+            ))
+            database_context = dict(database_diagnostics.mappings().one())
             trigger_inventory = await mutation.scalar(text(
                 """
                 SELECT COALESCE(
@@ -1738,11 +1750,14 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                     FROM pg_trigger
                     WHERE tgname = 'trg_experience_occurrences_append_only'
                       AND NOT tgisinternal
-                      AND tgrelid = to_regclass('experience_occurrences')
+                      AND tgrelid = to_regclass('public.experience_occurrences')
                 )
                 """
             ))
-            assert trigger_exists is True, f"Occurrence trigger inventory: {trigger_inventory}"
+            assert trigger_exists is True, (
+                f"Occurrence trigger missing; database={database_context}; "
+                f"inventory={trigger_inventory}"
+            )
             with pytest.raises(DBAPIError, match="append-only"):
                 await mutation.execute(
                     update(ExperienceOccurrence)
