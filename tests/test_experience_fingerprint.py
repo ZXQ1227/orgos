@@ -43,6 +43,8 @@ def test_fingerprint_v2_is_order_independent_and_deduplicates_tool_codes():
     ("experience_type", "outcome", "tool_codes"),
     [
         ("unknown", "completed", []),
+        ([], "completed", []),
+        ("execution_pattern", [], []),
         ("execution_pattern", "running", []),
         ("execution_pattern", "completed", [" search"]),
         ("execution_pattern", "completed", [""]),
