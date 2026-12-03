@@ -27,6 +27,7 @@ from orgos_api.models import (
     AgentRunDeliverable,
     AgentRunEvent,
     ExperienceEvidenceRef,
+    ExperienceOccurrence,
 )
 from orgos_api.services import require_organization
 
@@ -65,30 +66,50 @@ async def get_experience_extraction(
 async def _verify_evidence_reference(
     session: AsyncSession, item, evidence: ExperienceEvidenceRef
 ) -> bool:
-    """Resolve a polymorphic evidence reference inside its owning Run and verify its hash."""
+    """Verify evidence against the exact Run occurrence that owns the reference."""
+    if evidence.source_type not in {
+        "agent_run",
+        "agent_run_event",
+        "agent_run_deliverable",
+    }:
+        return False
+
+    occurrence = await session.scalar(
+        select(ExperienceOccurrence).where(
+            ExperienceOccurrence.id == evidence.occurrence_id,
+            ExperienceOccurrence.organization_id == item.organization_id,
+            ExperienceOccurrence.experience_id == item.id,
+        )
+    )
+    if occurrence is None:
+        return False
+
+    run = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.id == occurrence.source_run_id,
+            AgentRun.organization_id == occurrence.organization_id,
+            AgentRun.agent_id == occurrence.source_agent_id,
+        )
+    )
+    if run is None:
+        return False
+
     if evidence.source_type == "agent_run":
-        if evidence.source_id != item.source_run_id or evidence.source_event_type is not None:
-            return False
-        source = await session.scalar(select(AgentRun).where(
-            AgentRun.id == evidence.source_id,
-            AgentRun.organization_id == item.organization_id,
-            AgentRun.agent_id == item.source_agent_id,
-        ))
-        if source is None:
+        if evidence.source_id != run.id or evidence.source_event_type is not None:
             return False
         current_hash = _canonical_hash({
-            "run_id": str(source.id),
-            "status": source.status,
-            "attempt_count": source.attempt_count,
-            "action_hash": source.action_hash,
+            "run_id": str(run.id),
+            "status": run.status,
+            "attempt_count": run.attempt_count,
+            "action_hash": run.action_hash,
         })
         return current_hash == evidence.source_hash
 
     if evidence.source_type == "agent_run_event":
         source = await session.scalar(select(AgentRunEvent).where(
             AgentRunEvent.id == evidence.source_id,
-            AgentRunEvent.organization_id == item.organization_id,
-            AgentRunEvent.run_id == item.source_run_id,
+            AgentRunEvent.organization_id == occurrence.organization_id,
+            AgentRunEvent.run_id == occurrence.source_run_id,
             AgentRunEvent.event_type == evidence.source_event_type,
         ))
         if source is None:
@@ -100,17 +121,14 @@ async def _verify_evidence_reference(
         })
         return current_hash == evidence.source_hash
 
-    if evidence.source_type == "agent_run_deliverable":
-        if evidence.source_event_type != "deliverable.reference":
-            return False
-        source = await session.scalar(select(AgentRunDeliverable).where(
-            AgentRunDeliverable.id == evidence.source_id,
-            AgentRunDeliverable.organization_id == item.organization_id,
-            AgentRunDeliverable.run_id == item.source_run_id,
-        ))
-        return source is not None and source.content_hash == evidence.source_hash
-
-    return False
+    if evidence.source_event_type != "deliverable.reference":
+        return False
+    source = await session.scalar(select(AgentRunDeliverable).where(
+        AgentRunDeliverable.id == evidence.source_id,
+        AgentRunDeliverable.organization_id == occurrence.organization_id,
+        AgentRunDeliverable.run_id == occurrence.source_run_id,
+    ))
+    return source is not None and source.content_hash == evidence.source_hash
 
 
 async def _experience_read(session: AsyncSession, item) -> ExperienceRead:
