@@ -28,7 +28,7 @@ from orgos_api.worker_identity import (
 )
 
 EXTRACTOR_VERSION = "ce1-deterministic-v1"
-TERMINAL_RUN_STATUSES = {"completed", "failed"}
+TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "rejected"}
 
 
 def _current_human() -> dict:
