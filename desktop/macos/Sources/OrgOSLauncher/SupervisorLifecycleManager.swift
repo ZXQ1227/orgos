@@ -62,16 +62,22 @@ final class SupervisorLifecycleManager {
             "StandardErrorPath": root.appendingPathComponent("logs/supervisor/stderr.log").path
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        try data.write(to: plistURL, options: .atomic)
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        let oldPlistData = try? Data(contentsOf: plistURL)
+        let plistChanged = oldPlistData != data
+        if plistChanged {
+            try data.write(to: plistURL, options: .atomic)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
+        }
 
         let domain = "gui/\(getuid())"
-        if (try? runLaunchctl(["print", "\(domain)/\(label)"])) == nil {
+        let loaded = (try? runLaunchctl(["print", "\(domain)/\(label)"])) != nil
+        if loaded && (helperChanged || plistChanged) {
+            // launchd does not reread a modified plist on kickstart. Unload and
+            // bootstrap so ProgramArguments and EnvironmentVariables are refreshed.
+            _ = try runLaunchctl(["bootout", domain, plistURL.path])
             _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
-        } else if helperChanged {
-            // The on-disk executable has changed, but launchd may still have the
-            // old process mapped. Restart only on an actual binary change.
-            _ = try runLaunchctl(["kickstart", "-k", "\(domain)/\(label)"])
+        } else if !loaded {
+            _ = try runLaunchctl(["bootstrap", domain, plistURL.path])
         }
     }
 
