@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from orgos_api.experience_service import claim_extraction_job
+from orgos_api.identity_revocation import assert_identity_active, revoke_identity
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
@@ -13,6 +14,8 @@ from orgos_api.models import (
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    IdentityRevocation,
+    IdentitySubjectLock,
     Organization,
     Role,
     Task,
@@ -326,5 +329,94 @@ async def test_postgres_run_row_lock_serializes_experience_with_delegation_revoc
             )
             await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
             await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_identity_check_shared_lock_blocks_subject_revocation(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    issuer = "orgos"
+    subject_id = f"cee-lock-{uuid4().hex}"
+    organization_id = uuid4()
+    request_key = f"cee-revoke-{uuid4().hex}"
+    actor = {
+        "iss": issuer,
+        "sub": subject_id,
+        "actor_type": "human",
+        "jti": f"token-{uuid4().hex}",
+        "sid": f"session-{uuid4().hex}",
+    }
+    reader = session_factory()
+    revoker = session_factory()
+    revoke_started = asyncio.Event()
+    revoke_finished = asyncio.Event()
+
+    async def revoke_subject() -> None:
+        revoke_started.set()
+        await revoke_identity(
+            revoker,
+            revocation_type="subject",
+            issuer=issuer,
+            subject_id=subject_id,
+            identifier=None,
+            organization_id=organization_id,
+            request_key=request_key,
+            actor_type="human",
+            actor_id="cee-test-admin",
+            reason="PostgreSQL lock-ordering test",
+        )
+        await revoker.commit()
+        revoke_finished.set()
+
+    try:
+        # This is the real authorization path. Its FOR SHARE lock must remain
+        # held until the reader transaction ends.
+        await assert_identity_active(actor, reader, organization_id)
+        task = asyncio.create_task(revoke_subject())
+        await revoke_started.wait()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(revoke_finished.wait(), timeout=0.15)
+
+        await reader.commit()
+        await asyncio.wait_for(revoke_finished.wait(), timeout=2)
+        await task
+
+        async with session_factory() as verify:
+            revocation = await verify.scalar(
+                select(IdentityRevocation).where(
+                    IdentityRevocation.issuer == issuer,
+                    IdentityRevocation.subject_id == subject_id,
+                    IdentityRevocation.request_key == request_key,
+                )
+            )
+            assert revocation is not None
+            assert await verify.scalar(
+                select(IdentitySubjectLock.generation).where(
+                    IdentitySubjectLock.issuer == issuer,
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            ) == 1
+    finally:
+        await reader.rollback()
+        await revoker.rollback()
+        await reader.close()
+        await revoker.close()
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(IdentityRevocation).where(
+                    IdentityRevocation.issuer == issuer,
+                    IdentityRevocation.subject_id == subject_id,
+                )
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == issuer,
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
             await cleanup.commit()
         await engine.dispose()
