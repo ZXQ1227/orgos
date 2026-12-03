@@ -81,7 +81,11 @@ async def _verify_evidence_reference(
             ExperienceOccurrence.experience_id == item.id,
         )
     )
-    if occurrence is None:
+    if (
+        occurrence is None
+        or occurrence.organization_id != item.organization_id
+        or occurrence.experience_id != item.id
+    ):
         return False
 
     run = await session.scalar(
