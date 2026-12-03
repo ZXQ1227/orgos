@@ -111,6 +111,14 @@ Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing o
 
 Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
 
+### CE-1.2.2.2 occurrence observation storage
+
+The additive migration `0026_occurrence_observations` adds `observation_json` and nullable `observation_hash` to `experience_occurrences`. Existing occurrences are backfilled from their paired Experience `details_json` without rewriting historical Experience rows or inventing a hash for legacy payloads. The JSON column is then made non-null. Legacy hashes remain null until an explicit, versioned backfill is designed.
+
+New extraction writes pass the existing deterministic extractor details through `normalize_occurrence_observation()`, which accepts only the fixed observation keys, validates non-negative integer counters, validates bounded tool/event strings, caps the stored event sequence at 500 entries, and records the original event count plus a truncation flag. The canonical SHA-256 of that normalized observation is stored separately. This does not yet remove observation fields from legacy Experience `details_json`, and does not activate Fingerprint v2 or cross-Run deduplication.
+
+The occurrence payload is an allowlisted operational summary, not an immutable event ledger. Its Evidence references remain the authoritative source links and are independently verified against the source Run/Agent and current source hashes. Database-level append-only enforcement and a legacy observation-hash backfill remain separate follow-up work; do not describe the current model as database-immutable.
+
 ### CE-1.2.2.1 implementation boundary
 
 An isolated pure-function module now exists at `services/api/src/orgos_api/experience_fingerprint.py`. It defines `FINGERPRINT_VERSION = 2`, deterministic canonical JSON/SHA-256 helpers, strict normalization of the allowlisted pattern fields (`experience_type`, terminal `outcome`, sorted/deduplicated `tool_codes`), and the owner-scoped identity tuple including `owner_actor_type` and fingerprint version. Golden tests pin a known v2 digest and cover order independence, duplicate tool-code elimination, unsupported values, non-normalized payload rejection, and owner identity validation.
