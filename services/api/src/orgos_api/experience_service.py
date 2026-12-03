@@ -259,6 +259,53 @@ async def decide_experience(
     return item
 
 
+async def archive_experience(
+    session: AsyncSession,
+    organization_id: UUID,
+    experience_id: UUID,
+    reason: str,
+    expected_version: int,
+) -> Experience:
+    """Archive a reviewed Experience without deleting its evidence or history."""
+    actor = _current_human()
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise HTTPException(422, "An archive reason is required.")
+    item = await session.scalar(select(Experience).where(
+        Experience.id == experience_id,
+        Experience.organization_id == organization_id,
+        Experience.owner_issuer == actor.get("iss", "orgos"),
+        Experience.owner_subject_id == actor["sub"],
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Experience not found.")
+    require_current_agent_scope(str(item.source_agent_id))
+    if item.version != expected_version:
+        raise HTTPException(409, "Experience version conflict.")
+    if item.status not in {"accepted", "rejected"}:
+        raise HTTPException(409, "Only reviewed experiences can be archived.")
+    previous_status = item.status
+    item.status = "archived"
+    item.version += 1
+    item.updated_at = datetime.now(UTC)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="experience.archived",
+        aggregate_type="experience",
+        aggregate_id=item.id,
+        payload={
+            "reason": normalized_reason,
+            "previous_status": previous_status,
+            "version": item.version,
+        },
+    ))
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
 async def _finalize_job_with_fencing(
     session: AsyncSession,
     job: ExperienceExtractionJob,
