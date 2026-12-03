@@ -13,8 +13,9 @@ from orgos_api.api_authorization import (
     require_current_agent_scope,
 )
 from orgos_api.experience_fingerprint import (
-    canonical_sha256,
+    OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
     normalize_occurrence_observation,
+    occurrence_observation_hash,
 )
 from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.models import (
@@ -605,8 +606,10 @@ async def process_extraction_job(
             source_agent_id=job.source_agent_id,
             fingerprint=record["fingerprint"],
             observation_json=normalize_occurrence_observation(record["details_json"]),
-            observation_hash=canonical_sha256(
-                normalize_occurrence_observation(record["details_json"])
+            observation_schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+            observation_hash=occurrence_observation_hash(
+                normalize_occurrence_observation(record["details_json"]),
+                schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
             ),
             observed_at=run.completed_at or datetime.now(UTC),
         )
