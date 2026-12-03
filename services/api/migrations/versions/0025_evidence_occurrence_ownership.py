@@ -56,37 +56,27 @@ def upgrade() -> None:
         existing_type=sa.Uuid(),
         nullable=False,
     )
-    # The original migration left this PostgreSQL constraint unnamed.
-    # Resolve it by table + exact column definition rather than guessing the
-    # server-truncated identifier.
-    op.execute(
-        sa.text(
-            """
-            DO $
-            DECLARE
-                legacy_constraint text;
-            BEGIN
-                SELECT conname
-                INTO legacy_constraint
-                FROM pg_constraint
-                WHERE conrelid = 'experience_evidence_refs'::regclass
-                  AND contype = 'u'
-                  AND pg_get_constraintdef(oid) =
-                      'UNIQUE (experience_id, source_type, source_id)';
-
-                IF legacy_constraint IS NULL THEN
-                    RAISE EXCEPTION
-                        'Expected legacy Experience-scoped Evidence uniqueness constraint not found';
-                END IF;
-
-                EXECUTE format(
-                    'ALTER TABLE experience_evidence_refs DROP CONSTRAINT %I',
-                    legacy_constraint
-                );
-            END
-            $;
-            """
+    # Resolve the original unnamed PostgreSQL constraint through schema
+    # inspection instead of depending on PostgreSQL's truncated auto-name.
+    legacy_constraint = next(
+        (
+            constraint["name"]
+            for constraint in sa.inspect(op.get_bind()).get_unique_constraints(
+                "experience_evidence_refs"
+            )
+            if constraint["column_names"]
+            == ["experience_id", "source_type", "source_id"]
+        ),
+        None,
+    )
+    if legacy_constraint is None:
+        raise RuntimeError(
+            "Expected legacy Experience-scoped Evidence uniqueness constraint not found"
         )
+    op.drop_constraint(
+        legacy_constraint,
+        "experience_evidence_refs",
+        type_="unique",
     )
     op.create_foreign_key(
         "fk_experience_evidence_refs_occurrence_owner",
