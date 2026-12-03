@@ -33,7 +33,7 @@ public struct SupervisorIPCClient: Sendable {
 
         var timeoutValue = timeval(
             tv_sec: Int(timeout),
-            tv_usec: Int((timeout - Double(Int(timeout))) * 1_000_000)
+            tv_usec: Int32((timeout - Double(Int(timeout))) * 1_000_000)
         )
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeoutValue, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeoutValue, socklen_t(MemoryLayout<timeval>.size))
