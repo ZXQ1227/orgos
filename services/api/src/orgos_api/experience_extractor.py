@@ -35,6 +35,8 @@ def _canonical_hash(value: Any) -> str:
 
 def sanitize_event_payload(payload: dict) -> dict:
     """Keep only explicitly allowlisted scalar metadata, never arbitrary nested values."""
+    if not isinstance(payload, dict):
+        return {}
     clean = {}
     for key in SAFE_EVENT_FIELDS:
         value = payload.get(key)
@@ -92,7 +94,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
             "source_hash": _canonical_hash({
                 "event_type": event.event_type,
                 "occurred_at": event.occurred_at.isoformat() if event.occurred_at else None,
-                "payload": payload,
+                "payload": event.payload or {},
             }),
         })
     deliverables = await session.scalars(
