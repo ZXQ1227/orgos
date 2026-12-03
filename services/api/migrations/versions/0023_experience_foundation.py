@@ -79,7 +79,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint(
-            "experience_type IN ('execution_pattern', 'tool_usage_pattern', 'failure_pattern', 'decision_pattern')"
+            "experience_type IN ('execution_pattern', 'tool_usage_pattern', "
+            "'failure_pattern', 'decision_pattern')"
         ),
         sa.CheckConstraint("status IN ('pending_review', 'accepted', 'rejected', 'archived')"),
         sa.CheckConstraint("confidence >= 0 AND confidence <= 1"),
