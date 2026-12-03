@@ -33,6 +33,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+
 async def _seed_jobs(session_factory, count: int = 2):
     organization_id = uuid4()
     role_id = uuid4()
@@ -179,7 +180,7 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
             "sub": subject_id,
             "actor_type": "human",
             "org_ids": [str(organization_id)],
-            "agent_ids": ["*"],
+            "agent_ids": [str(agent_id)],
             "permissions": ["org.read", "org.write", "tool.invoke"],
         })
         try:
