@@ -68,14 +68,14 @@ try:
         "requestID": request_id,
         "operation": "GetStatus",
         "runtimeID": "local"
-    }) + "\\n").encode())
+    }) + "\n").encode())
     data = b""
-    while b"\\n" not in data and len(data) < 65536:
+    while b"\n" not in data and len(data) < 65536:
         chunk = client.recv(4096)
         if not chunk:
             break
         data += chunk
-    response = json.loads(data.split(b"\\n", 1)[0])
+    response = json.loads(data.split(b"\n", 1)[0])
     if response.get("requestID") != request_id or response.get("success") is not True:
         raise SystemExit(1)
 except Exception:
