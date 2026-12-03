@@ -696,6 +696,8 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
             )
             run.delegation_payload = payload
             run.delegation_signature = signature
+            job.owner_subject_id = subject_id
+            job.requested_by = subject_id
             job.status = "running"
             job.attempt_count = 1
             job.lease_owner = "worker-old"
@@ -905,6 +907,8 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
             )
             run.delegation_payload = payload
             run.delegation_signature = signature
+            job.owner_subject_id = subject_id
+            job.requested_by = subject_id
             job.status = "running"
             job.attempt_count = 1
             job.lease_owner = "worker-old"
