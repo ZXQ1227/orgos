@@ -85,6 +85,9 @@ async def test_claim_marks_exhausted_job_failed_without_reissuing_lease() -> Non
     job = _job(attempt_count=3, lease_owner="worker-old", lease_generation=3)
     session = _session(job)
     session.scalar = AsyncMock(side_effect=[job, datetime.now(UTC)])
+    result = Mock()
+    result.scalar_one_or_none.return_value = job.id
+    session.execute = AsyncMock(return_value=result)
 
     claim = await claim_extraction_job(session, "worker-new")
 
