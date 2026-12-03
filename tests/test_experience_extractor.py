@@ -1,3 +1,8 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
 from orgos_api.experience_extractor import (
     ALLOWED_EVENTS,
     TERMINAL_RUN_OUTCOMES,
@@ -79,3 +84,46 @@ def test_canonical_hash_is_stable_and_rejects_non_finite_numbers() -> None:
 def test_sanitizer_handles_non_object_payload() -> None:
     assert sanitize_event_payload(None) == {}
     assert sanitize_event_payload(["unexpected"]) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", sorted(TERMINAL_RUN_OUTCOMES))
+async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome: str) -> None:
+    from orgos_api.experience_extractor import extract_experiences
+
+    event = SimpleNamespace(
+        id=__import__("uuid").uuid4(),
+        event_type="tool.call_unknown_outcome",
+        occurred_at=None,
+        payload={
+            "tool_code": "http.fetch",
+            "output_hash": "b" * 64,
+            "provider_message": "must never enter experience details",
+        },
+    )
+    session = Mock()
+    session.scalars = AsyncMock(side_effect=[
+        Mock(all=Mock(return_value=[event])),
+        Mock(all=Mock(return_value=[])),
+    ])
+    run = SimpleNamespace(
+        id=__import__("uuid").uuid4(),
+        organization_id=__import__("uuid").uuid4(),
+        status=outcome,
+        attempt_count=1,
+        action_hash="c" * 64,
+    )
+    job = SimpleNamespace(
+        organization_id=run.organization_id,
+        owner_issuer="orgos",
+        owner_subject_id="user:test",
+        source_agent_id=__import__("uuid").uuid4(),
+    )
+
+    records = await extract_experiences(session, run, job)
+
+    assert records[0]["details_json"]["outcome"] == outcome
+    assert "provider_message" not in records[0]["details_json"]
+    assert records[0]["evidence"][1]["source_hash"]
+    if outcome == "cancelled":
+        assert records[0]["title"] == "Execution pattern: cancelled"
