@@ -168,7 +168,7 @@ def test_occurrence_observation_rejects_unallowlisted_fields():
             "retry_event_count": 0,
             "tool_codes": [],
             "failed_tool_event_count": 0,
-            "event_types": ["run.completed"] * 501,
+            "event_types": ["run.completed"] * 10001,
         },
     ],
 )
