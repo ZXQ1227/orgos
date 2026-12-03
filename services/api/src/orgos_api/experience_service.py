@@ -278,10 +278,10 @@ async def _finalize_job_with_fencing(
         )
         .values(
             status="completed",
-            completed_at=func.now(),
+            completed_at=func.clock_timestamp(),
             lease_owner=None,
             lease_expires_at=None,
-            updated_at=func.now(),
+            updated_at=func.clock_timestamp(),
         )
         .returning(ExperienceExtractionJob.id)
         .execution_options(synchronize_session=False)
