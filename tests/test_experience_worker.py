@@ -203,6 +203,7 @@ async def test_exhausted_claim_does_not_emit_event_when_transition_loses_race() 
     job = _job(attempt_count=3, lease_owner="worker-old", lease_generation=3)
     session = _session(job)
     session.scalar = AsyncMock(side_effect=[job, datetime.now(UTC)])
+    session.rollback = AsyncMock()
     result = Mock()
     result.scalar_one_or_none.return_value = None
     session.execute.return_value = result
