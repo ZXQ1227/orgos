@@ -1,6 +1,5 @@
-from sqlalchemy import UniqueConstraint
-
 from orgos_api.models import ExperienceOccurrence
+from sqlalchemy import UniqueConstraint
 
 
 def test_occurrence_records_run_scoped_observation_identity() -> None:
