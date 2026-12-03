@@ -95,16 +95,16 @@ def normalize_occurrence_observation(value: dict[str, Any]) -> dict[str, Any]:
     event_types = value["event_types"]
     if not isinstance(event_types, list) or len(event_types) > 500:
         raise ValueError("event_types must be a bounded list")
-    normalized_events = []
     for event_type in event_types:
         if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
             raise ValueError("Invalid occurrence event type")
-        normalized_events.append(event_type)
     return {
         "outcome": outcome,
         **counters,
         "tool_codes": normalized_codes,
-        "event_types": normalized_events,
+        "event_types": event_types[:500],
+        "event_type_count": len(event_types),
+        "event_types_truncated": len(event_types) > 500,
     }
 
 
