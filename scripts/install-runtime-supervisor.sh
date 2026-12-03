@@ -17,13 +17,16 @@ DOMAIN="gui/$(id -u)"
 mkdir -p "$ROOT/bin" "$ROOT/run" "$ROOT/runtime" "$ROOT/logs/supervisor" "$AGENTS"
 chmod 700 "$ROOT" "$ROOT/bin" "$ROOT/run" "$ROOT/runtime" "$ROOT/logs" "$ROOT/logs/supervisor"
 
-# Replace the helper atomically while preserving an already loaded LaunchAgent.
-TMP="$BIN.new"
-install -m 700 "$SOURCE" "$TMP"
-mv -f "$TMP" "$BIN"
+binary_changed=false
+if ! cmp -s "$SOURCE" "$BIN" 2>/dev/null; then
+  TMP="$BIN.new"
+  install -m 700 "$SOURCE" "$TMP"
+  mv -f "$TMP" "$BIN"
+  binary_changed=true
+fi
 
-if [[ ! -f "$PLIST" ]]; then
-  cat > "$PLIST" <<EOF
+PLIST_TMP="$PLIST.new"
+cat > "$PLIST_TMP" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -40,14 +43,26 @@ if [[ ! -f "$PLIST" ]]; then
 </dict>
 </plist>
 EOF
+plutil -lint "$PLIST_TMP" >/dev/null
+plist_changed=false
+if ! cmp -s "$PLIST_TMP" "$PLIST" 2>/dev/null; then
+  mv -f "$PLIST_TMP" "$PLIST"
   chmod 600 "$PLIST"
+  plist_changed=true
+else
+  rm -f "$PLIST_TMP"
 fi
 
-plutil -lint "$PLIST" >/dev/null
-if ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+loaded=false
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+  loaded=true
+fi
+
+if [[ "$loaded" == false ]]; then
   launchctl bootstrap "$DOMAIN" "$PLIST"
+elif [[ "$binary_changed" == true || "$plist_changed" == true ]]; then
+  # Relaunch only when the installed executable or service definition changed.
+  launchctl kickstart -k "$DOMAIN/$LABEL"
 fi
 
-# Do not kickstart -k here: an already-running Supervisor is independent of
-# the Desktop app and must not be restarted just because the UI was reopened.
 echo "OrgOS Runtime Supervisor is installed and loaded."
