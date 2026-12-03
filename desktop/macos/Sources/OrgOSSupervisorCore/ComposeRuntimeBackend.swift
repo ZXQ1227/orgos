@@ -257,7 +257,8 @@ private struct ComposeServiceStatus {
               let state = (value["State"] ?? value["state"]) as? String else { return nil }
         self.name = name
         self.state = state
-        self.health = (value["Health"] ?? value["health"]) as? String
+        let rawHealth = (value["Health"] ?? value["health"]) as? String
+        self.health = rawHealth?.isEmpty == true ? nil : rawHealth
     }
 }
 
