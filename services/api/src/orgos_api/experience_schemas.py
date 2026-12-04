@@ -132,6 +132,14 @@ class SkillCandidateProposal(BaseModel):
 
         if len(set(self.allowed_tool_codes)) != len(self.allowed_tool_codes):
             raise ValueError("allowed_tool_codes must be unique")
+        if any(
+            not code
+            or len(code) > 100
+            or not code.isascii()
+            or any(not (char.isalnum() or char in "_.:-") for char in code)
+            for code in self.allowed_tool_codes
+        ):
+            raise ValueError("allowed_tool_codes must use the canonical tool-code format")
         referenced = {
             step.tool_code for step in self.steps if step.kind == "tool_reference"
         }

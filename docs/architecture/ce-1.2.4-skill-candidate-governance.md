@@ -2,7 +2,13 @@
 
 ## Status
 
-CE-1.2.4.1 schema/persistence foundation is implemented on the current branch: SkillCandidate, SkillCandidateRevision, SkillCandidateDecision ORM models, read schemas, migration 0031, provenance-bound composite foreign keys, PostgreSQL immutability/source-binding triggers, and canonical proposal JSON/hash helpers. API creation/review, candidate policy gate, evaluator, publisher, and runtime installation are not implemented. Candidate proposal hash generation is available as a pure helper; persistence-time hash verification is still pending. The 2026-12-04 CI run for commit `84a38b7` completed all four jobs successfully (Python, Web, Compose Smoke, Desktop Package).
+CE-1.2.4.1 persistence foundation is implemented on the current branch: Candidate, Revision, and Decision models; read schemas; immutable history/source-binding protections; migration 0031; and forward migration 0032 for exact revision referential integrity. The canonical proposal JSON/hash helper and read-boundary hash verification are implemented.
+
+The bounded, inert Candidate proposal contract is now defined in API schemas. It rejects unknown/executable fields, requires tool references to be explicitly allowlisted, bounds collection sizes and total canonical payload size to 64 KiB, and stores tool codes only as references. Unit coverage includes malformed, unallowlisted, unknown-field, missing-reference, and oversized proposals.
+
+Candidate write service/API, policy registry, review separation policy, evaluation, publication, and runtime installation remain unimplemented. Candidate creation must remain fail-closed until a versioned Candidate Policy is explicitly configured and approved. Do not infer eligibility from Assessment score alone.
+
+CI run 1124 for commit `40ea4d5` completed successfully across Python, Web, Compose Smoke, and Desktop Package. The current proposal-contract commit requires its own CI run.
 
 ## 1. Purpose and non-goals
 
