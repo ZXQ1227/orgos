@@ -116,6 +116,68 @@ async def _seed_jobs(session_factory, count: int = 2):
 
 
 @pytest.mark.asyncio
+async def test_postgres_v2_canonical_identity_is_unique_without_merging_v1(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=4)
+
+    def experience_for(job: ExperienceExtractionJob, fingerprint_version: int) -> Experience:
+        return Experience(
+            organization_id=organization_id,
+            extraction_job_id=job.id,
+            source_run_id=job.source_run_id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type=job.owner_actor_type,
+            experience_type="execution_pattern",
+            title="Canonical identity test",
+            summary="Same owner-scoped pattern",
+            details_json={"outcome": "completed"},
+            confidence=0.8,
+            fingerprint="c" * 64,
+            fingerprint_version=fingerprint_version,
+            content_hash="d" * 64,
+            extractor_version=job.extractor_version,
+        )
+
+    try:
+        async with session_factory() as session:
+            jobs = [
+                await session.get(ExperienceExtractionJob, job_id)
+                for job_id in job_ids
+            ]
+            assert all(job is not None for job in jobs)
+
+            # Legacy v1 rows may contain duplicate patterns across Runs. They
+            # remain separate and must not be merged by the v2 migration.
+            session.add_all([
+                experience_for(jobs[0], 1),
+                experience_for(jobs[1], 1),
+            ])
+            await session.flush()
+
+            session.add(experience_for(jobs[2], 2))
+            await session.flush()
+
+            # The v2 partial unique index is the cross-Run concurrency
+            # boundary for the complete owner/Agent/type/fingerprint tuple.
+            session.add(experience_for(jobs[3], 2))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_postgres_concurrent_extraction_requests_are_idempotent(
     test_database_url: str,
     monkeypatch: pytest.MonkeyPatch,
