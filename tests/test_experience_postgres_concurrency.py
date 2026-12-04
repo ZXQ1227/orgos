@@ -36,6 +36,9 @@ from orgos_api.models import (
     IdentitySubjectLock,
     Organization,
     Role,
+    SkillCandidate,
+    SkillCandidateDecision,
+    SkillCandidateRevision,
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
@@ -179,6 +182,35 @@ async def test_postgres_v2_canonical_identity_is_unique_without_merging_v1(
             await session.rollback()
     finally:
         async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )
@@ -2381,6 +2413,162 @@ async def test_postgres_assessment_composite_foreign_key_rejects_cross_tenant_bi
                 delete(Organization).where(
                     Organization.id.in_([organization_id, foreign_organization_id])
                 )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_postgres_skill_candidate_provenance_and_immutable_history(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(
+        session_factory, organization_id, job_ids[0]
+    )
+    candidate_id = uuid4()
+    revision_id = uuid4()
+    decision_id = uuid4()
+
+    try:
+        async with session_factory() as session:
+            job = await session.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            assessment = ExperienceAssessment(
+                organization_id=organization_id,
+                experience_id=experience_id,
+                experience_version=1,
+                content_hash="f" * 64,
+                occurrence_set_hash="a" * 64,
+                assessment_schema_version=1,
+                scoring_policy_version="ce1-quality-v1",
+                assessment_type="deterministic",
+                assessment_hash="b" * 64,
+                score=77,
+                dimension_scores_json={},
+                signals_json={},
+                evidence_snapshot_json={},
+                integrity_status="verified",
+                assessed_by_type="system",
+                assessed_by_id="ce1-quality-engine",
+            )
+            session.add(assessment)
+            await session.flush()
+
+            session.add(SkillCandidate(
+                id=candidate_id,
+                organization_id=organization_id,
+                experience_id=experience_id,
+                assessment_id=assessment.id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type=job.owner_actor_type,
+                source_experience_version=assessment.experience_version,
+                source_content_hash=assessment.content_hash,
+                source_occurrence_set_hash=assessment.occurrence_set_hash,
+                source_assessment_hash=assessment.assessment_hash,
+                source_assessment_schema_version=assessment.assessment_schema_version,
+                source_scoring_policy_version=assessment.scoring_policy_version,
+                source_integrity_status=assessment.integrity_status,
+                candidate_policy_version="ce1-candidate-v1",
+                status="draft",
+                current_revision=1,
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            ))
+            session.add(SkillCandidateRevision(
+                id=revision_id,
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision=1,
+                schema_version=1,
+                proposal_json={"name": "Evidence summary", "steps": []},
+                content_hash="c" * 64,
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            ))
+            session.add(SkillCandidateDecision(
+                id=decision_id,
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision_id=revision_id,
+                expected_revision=1,
+                decision_type="submitted",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            await session.commit()
+
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate_id)
+                .values(status="in_review")
+            )
+            await session.commit()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidate)
+                    .where(SkillCandidate.id == candidate_id)
+                    .values(source_scoring_policy_version="forged-policy")
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidateRevision)
+                    .where(SkillCandidateRevision.id == revision_id)
+                    .values(proposal_json={"name": "rewritten"})
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidateDecision)
+                    .where(SkillCandidateDecision.id == decision_id)
+                    .values(reason="rewritten decision history")
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            forged = SkillCandidate(
+                organization_id=organization_id,
+                experience_id=experience_id,
+                assessment_id=assessment.id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type=job.owner_actor_type,
+                source_experience_version=1,
+                source_content_hash="f" * 64,
+                source_occurrence_set_hash="a" * 64,
+                source_assessment_hash="b" * 64,
+                source_assessment_schema_version=1,
+                source_scoring_policy_version="forged-policy",
+                source_integrity_status="verified",
+                candidate_policy_version="ce1-candidate-v1-forged",
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            )
+            session.add(forged)
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
             )
             await cleanup.commit()
         await engine.dispose()

@@ -978,6 +978,12 @@ class SkillCandidate(TimestampMixin, Base):
             name="fk_skill_candidates_experience_provenance",
         ),
         ForeignKeyConstraint(
+            ["source_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="CASCADE",
+            name="fk_skill_candidates_source_agent_org",
+        ),
+        ForeignKeyConstraint(
             [
                 "assessment_id", "organization_id", "experience_id",
                 "source_experience_version", "source_content_hash",

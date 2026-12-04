@@ -3,7 +3,6 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.experience_schemas import (
     SkillCandidateDecisionRead,
     SkillCandidateRead,
@@ -52,6 +51,11 @@ def test_skill_candidate_binds_exact_experience_and_assessment_provenance() -> N
     )
     assert any(
         isinstance(c, CheckConstraint) and "source_integrity_status = 'verified'" in str(c.sqltext)
+        for c in table.constraints
+    )
+    assert any(
+        isinstance(c, ForeignKeyConstraint)
+        and c.name == "fk_skill_candidates_source_agent_org"
         for c in table.constraints
     )
     assert any(

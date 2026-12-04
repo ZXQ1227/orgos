@@ -143,7 +143,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["source_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skill_candidates_source_agent_org",
         ),
         sa.ForeignKeyConstraint(
