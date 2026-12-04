@@ -1858,3 +1858,212 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
             )
             await cleanup.commit()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_review_state(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent Runs converge on one pattern while retaining independent evidence."""
+    from orgos_api.experience_fingerprint import (
+        FINGERPRINT_VERSION,
+        canonical_sha256,
+        fingerprint_v2,
+        normalize_pattern_v2,
+    )
+
+    engine = create_async_engine(test_database_url, pool_size=6, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=3)
+    subject_id = f"cee-v2-owner-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings,
+        "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+
+    pattern = normalize_pattern_v2(
+        experience_type="execution_pattern",
+        outcome="completed",
+        tool_codes=["http.fetch"],
+    )
+    fingerprint = fingerprint_v2(pattern)
+    both_extracting = asyncio.Event()
+    extraction_count = 0
+
+    async def fake_extract(session, run, job):
+        nonlocal extraction_count
+        extraction_count += 1
+        if extraction_count <= 2:
+            if extraction_count == 2:
+                both_extracting.set()
+            await both_extracting.wait()
+        observation = {
+            "outcome": "completed",
+            "attempt_count": int(run.attempt_count or 0),
+            "retry_event_count": 0,
+            "tool_codes": ["http.fetch"],
+            "failed_tool_event_count": 0,
+            "event_types": ["tool.call_completed"],
+        }
+        return [{
+            "experience_type": "execution_pattern",
+            "title": "Execution pattern: completed",
+            "summary": "Observed completed with 1 distinct allowlisted tool(s).",
+            "details_json": observation,
+            "pattern_json": pattern,
+            "fingerprint": fingerprint,
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": canonical_sha256({
+                "fingerprint_version": FINGERPRINT_VERSION,
+                "pattern": pattern,
+            }),
+            "confidence": 0.8,
+            "evidence": [{
+                "source_type": "agent_run",
+                "source_id": run.id,
+                "source_event_type": None,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
+            }],
+        }]
+
+    monkeypatch.setattr(
+        "orgos_api.experience_extractor.extract_experiences",
+        fake_extract,
+    )
+
+    try:
+        async with session_factory() as setup:
+            for job_id in job_ids:
+                job = await setup.get(ExperienceExtractionJob, job_id)
+                assert job is not None
+                job.extractor_version = "ce1-deterministic-v2"
+                run = await setup.get(AgentRun, job.source_run_id)
+                assert run is not None
+                payload, signature = create_worker_delegation(
+                    {
+                        "iss": "orgos",
+                        "sub": subject_id,
+                        "actor_type": "human",
+                        "org_ids": [str(organization_id)],
+                        "agent_ids": [str(job.source_agent_id)],
+                        "permissions": ["org.read", "org.write", "tool.invoke"],
+                    },
+                    run.id,
+                    organization_id,
+                    job.source_agent_id,
+                )
+                run.delegation_payload = payload
+                run.delegation_signature = signature
+            await setup.commit()
+
+        claims = []
+        for index in range(3):
+            async with session_factory() as claim_session:
+                claim = await claim_extraction_job(claim_session, f"v2-worker-{index}")
+                assert claim is not None
+                claims.append(claim)
+
+        async def process(claim):
+            async with session_factory() as worker_session:
+                return await process_extraction_job(
+                    worker_session, claim[0], f"v2-worker-{claims.index(claim)}", claim[1]
+                )
+
+        # Both extraction tasks reach the persistence boundary together. The
+        # PostgreSQL partial unique index, not an application read-before-write,
+        # arbitrates the canonical Experience row.
+        first_results = await asyncio.gather(process(claims[0]), process(claims[1]))
+        assert first_results == [True, True]
+
+        async with session_factory() as review:
+            canonical = await review.scalar(
+                select(Experience).where(
+                    Experience.organization_id == organization_id,
+                    Experience.fingerprint == fingerprint,
+                    Experience.fingerprint_version == FINGERPRINT_VERSION,
+                )
+            )
+            assert canonical is not None
+            canonical.status = "accepted"
+            canonical.title = "Human-reviewed canonical title"
+            await review.commit()
+
+        assert await process(claims[2]) is True
+
+        # A completed job cannot be replayed by the same lease generation.
+        async with session_factory() as replay:
+            assert await process_extraction_job(
+                replay, claims[0][0], "v2-worker-0", claims[0][1]
+            ) is False
+
+        async with session_factory() as verify:
+            experiences = (
+                await verify.scalars(
+                    select(Experience).where(
+                        Experience.organization_id == organization_id,
+                        Experience.fingerprint == fingerprint,
+                        Experience.fingerprint_version == FINGERPRINT_VERSION,
+                    )
+                )
+            ).all()
+            assert len(experiences) == 1
+            assert experiences[0].status == "accepted"
+            assert experiences[0].title == "Human-reviewed canonical title"
+
+            occurrences = (
+                await verify.scalars(
+                    select(ExperienceOccurrence).where(
+                        ExperienceOccurrence.experience_id == experiences[0].id
+                    )
+                )
+            ).all()
+            assert len(occurrences) == 3
+            assert {item.source_run_id for item in occurrences} == {
+                (await verify.get(ExperienceExtractionJob, job_id)).source_run_id
+                for job_id in job_ids
+            }
+
+            evidence = (
+                await verify.scalars(
+                    select(ExperienceEvidenceRef).where(
+                        ExperienceEvidenceRef.experience_id == experiences[0].id
+                    )
+                )
+            ).all()
+            assert len(evidence) == 3
+            occurrence_by_id = {item.id: item for item in occurrences}
+            assert {
+                (occurrence_by_id[item.occurrence_id].source_run_id, item.source_id)
+                for item in evidence
+            } == {
+                (occurrence_by_id[item.occurrence_id].source_run_id, item.source_id)
+                for item in evidence
+            }
+            assert all(
+                item.source_id == occurrence_by_id[item.occurrence_id].source_run_id
+                for item in evidence
+            )
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id,
+                    ExperienceExtractionJob.status == "completed",
+                )
+            ) == 3
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == "orgos",
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()

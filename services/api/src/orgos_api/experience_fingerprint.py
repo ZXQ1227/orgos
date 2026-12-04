@@ -1,7 +1,7 @@
-"""Versioned canonical identity helpers for CE-1.2.
+"""Versioned canonical identity and immutable observation helpers for CE-1.2.
 
-These pure functions are intentionally not wired into persistence yet. V1 hashes
-remain untouched until the occurrence observation migration and dual-read path land.
+Fingerprint v2 is used by the extraction Worker for new writes. Historical v1
+fingerprints remain in their original namespace and are never silently rewritten.
 """
 import hashlib
 import json
