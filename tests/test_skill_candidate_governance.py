@@ -47,7 +47,8 @@ def test_skill_candidate_binds_exact_experience_and_assessment_provenance() -> N
         "experience_assessments.id", "experience_assessments.organization_id",
         "experience_assessments.experience_id", "experience_assessments.experience_version",
         "experience_assessments.content_hash", "experience_assessments.occurrence_set_hash",
-        "experience_assessments.assessment_hash",
+        "experience_assessments.assessment_hash", "experience_assessments.assessment_schema_version",
+        "experience_assessments.scoring_policy_version", "experience_assessments.integrity_status",
     )
     assert any(
         isinstance(c, CheckConstraint) and "source_integrity_status = 'verified'" in str(c.sqltext)
@@ -101,3 +102,22 @@ def test_candidate_decision_read_requires_rejection_reason_at_schema_boundary() 
     }
     with pytest.raises(ValidationError):
         SkillCandidateDecisionRead.model_validate(payload)
+
+
+
+def test_candidate_revision_read_schema_requires_human_author() -> None:
+    payload = {
+        "id": uuid4(),
+        "organization_id": uuid4(),
+        "candidate_id": uuid4(),
+        "revision": 1,
+        "schema_version": 1,
+        "proposal_json": {"name": "Example"},
+        "content_hash": "d" * 64,
+        "created_by_issuer": "orgos",
+        "created_by_subject_id": "agent-1",
+        "created_by_actor_type": "agent",
+        "created_at": "2026-12-04T00:00:00Z",
+    }
+    with pytest.raises(ValidationError):
+        SkillCandidateRevisionRead.model_validate(payload)

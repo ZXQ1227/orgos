@@ -894,6 +894,7 @@ class ExperienceAssessment(Base):
         UniqueConstraint(
             "id", "organization_id", "experience_id", "experience_version",
             "content_hash", "occurrence_set_hash", "assessment_hash",
+            "assessment_schema_version", "scoring_policy_version", "integrity_status",
             name="uq_experience_assessments_candidate_source",
         ),
         Index(
@@ -981,6 +982,8 @@ class SkillCandidate(TimestampMixin, Base):
                 "assessment_id", "organization_id", "experience_id",
                 "source_experience_version", "source_content_hash",
                 "source_occurrence_set_hash", "source_assessment_hash",
+                "source_assessment_schema_version", "source_scoring_policy_version",
+                "source_integrity_status",
             ],
             [
                 "experience_assessments.id", "experience_assessments.organization_id",
@@ -989,6 +992,9 @@ class SkillCandidate(TimestampMixin, Base):
                 "experience_assessments.content_hash",
                 "experience_assessments.occurrence_set_hash",
                 "experience_assessments.assessment_hash",
+                "experience_assessments.assessment_schema_version",
+                "experience_assessments.scoring_policy_version",
+                "experience_assessments.integrity_status",
             ],
             ondelete="RESTRICT",
             name="fk_skill_candidates_assessment_snapshot",
