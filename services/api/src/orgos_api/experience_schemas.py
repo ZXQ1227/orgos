@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -87,6 +88,76 @@ class ExperienceAssessmentRead(BaseModel):
     assessed_by_type: str = Field(pattern="^(system|human)$")
     assessed_by_id: str
     assessed_at: datetime
+
+
+class SkillCandidateProposalStep(BaseModel):
+    """Inert declarative step; it cannot carry tool arguments or executable code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["instruction", "condition", "tool_reference", "human_review", "output"]
+    description: str = Field(min_length=1, max_length=2000)
+    tool_code: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_.:-]{1,100}$")
+
+    @model_validator(mode="after")
+    def validate_tool_reference(self):
+        if self.kind == "tool_reference" and self.tool_code is None:
+            raise ValueError("tool_reference steps require a tool_code reference")
+        if self.kind != "tool_reference" and self.tool_code is not None:
+            raise ValueError("tool_code is only valid for tool_reference steps")
+        return self
+
+
+class SkillCandidateProposal(BaseModel):
+    """Bounded, non-executable proposal payload stored as a canonical revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(min_length=1, max_length=120)
+    purpose: str = Field(min_length=1, max_length=2000)
+    trigger_conditions: list[str] = Field(min_length=1, max_length=20)
+    required_inputs: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+    steps: list[SkillCandidateProposalStep] = Field(min_length=1, max_length=50)
+    allowed_tool_codes: list[str] = Field(default_factory=list, max_length=20)
+    expected_output: dict[str, Any] = Field(default_factory=dict)
+    failure_modes: list[str] = Field(default_factory=list, max_length=20)
+    stop_conditions: list[str] = Field(default_factory=list, max_length=20)
+    escalation_conditions: list[str] = Field(default_factory=list, max_length=20)
+    limitations: list[str] = Field(default_factory=list, max_length=20)
+    excluded_scenarios: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_bounded_inert_payload(self):
+        from orgos_api.experience_candidate import canonical_candidate_proposal_json
+
+        if len(set(self.allowed_tool_codes)) != len(self.allowed_tool_codes):
+            raise ValueError("allowed_tool_codes must be unique")
+        referenced = {
+            step.tool_code for step in self.steps if step.kind == "tool_reference"
+        }
+        if not referenced <= set(self.allowed_tool_codes):
+            raise ValueError("tool_reference steps must reference an allowed_tool_code")
+        for field_name in (
+            "trigger_conditions", "failure_modes", "stop_conditions",
+            "escalation_conditions", "limitations", "excluded_scenarios",
+        ):
+            values = getattr(self, field_name)
+            if any(not value or value.strip() != value or len(value) > 1000 for value in values):
+                raise ValueError(f"{field_name} entries must be bounded canonical text")
+        serialized = canonical_candidate_proposal_json(self.model_dump(mode="json"))
+        if len(serialized.encode("utf-8")) > 65536:
+            raise ValueError("Candidate proposal exceeds the 64 KiB limit")
+        return self
+
+
+class SkillCandidateCreate(BaseModel):
+    """Explicit human request to derive a non-executable Candidate from an Assessment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assessment_id: UUID
+    idempotency_key: str = Field(min_length=8, max_length=160)
+    proposal: SkillCandidateProposal
 
 
 class SkillCandidateRevisionRead(BaseModel):

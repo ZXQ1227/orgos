@@ -31,3 +31,72 @@ def test_candidate_proposal_requires_json_object(proposal: object) -> None:
 def test_candidate_proposal_rejects_non_finite_numbers() -> None:
     with pytest.raises(ValueError, match="finite JSON"):
         canonical_candidate_proposal_json({"threshold": float("nan")})
+
+
+def _valid_candidate_proposal() -> dict:
+    return {
+        "display_name": "Evidence summary",
+        "purpose": "Summarize verified evidence for human review",
+        "trigger_conditions": ["A case has verified evidence"],
+        "required_inputs": [{"name": "case_id", "type": "string"}],
+        "steps": [
+            {"kind": "instruction", "description": "Review the linked evidence references"},
+            {"kind": "tool_reference", "description": "Reference the read-only lookup tool", "tool_code": "evidence.lookup"},
+            {"kind": "human_review", "description": "Require a human to confirm conclusions"},
+        ],
+        "allowed_tool_codes": ["evidence.lookup"],
+        "expected_output": {"type": "object", "required": ["summary"]},
+        "failure_modes": ["Evidence is unavailable"],
+        "stop_conditions": ["Source integrity cannot be verified"],
+        "escalation_conditions": ["Conflicting source records are found"],
+        "limitations": ["Does not make enforcement decisions"],
+        "excluded_scenarios": ["Unverified evidence"],
+    }
+
+
+def test_candidate_proposal_schema_accepts_bounded_inert_payload() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    proposal = SkillCandidateProposal.model_validate(_valid_candidate_proposal())
+    assert proposal.steps[1].kind == "tool_reference"
+    assert proposal.steps[1].tool_code == "evidence.lookup"
+
+
+def test_candidate_proposal_schema_rejects_unallowlisted_tool_reference() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["steps"][1]["tool_code"] = "evidence.write"
+    with pytest.raises(ValueError, match="allowed_tool_code"):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_schema_rejects_executable_or_unknown_fields() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["steps"][0]["shell_command"] = "rm -rf /"
+    with pytest.raises(ValueError):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_schema_rejects_missing_tool_reference() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["steps"][1].pop("tool_code")
+    with pytest.raises(ValueError, match="require a tool_code"):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_schema_rejects_oversized_payload() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["purpose"] = "x" * 2000
+    payload["steps"] = [
+        {"kind": "instruction", "description": "x" * 2000}
+        for _ in range(40)
+    ]
+    with pytest.raises(ValueError, match="64 KiB"):
+        SkillCandidateProposal.model_validate(payload)
