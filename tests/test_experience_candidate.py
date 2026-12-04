@@ -165,3 +165,167 @@ def test_candidate_proposal_requires_declared_json_output_fields() -> None:
     payload["expected_output"]["fields"] = []
     with pytest.raises(ValueError, match="at least one declared field"):
         SkillCandidateProposal.model_validate(payload)
+
+
+def _candidate_policy_payload(**overrides):
+    from uuid import uuid4
+
+    payload = {
+        "organization_id": uuid4(),
+        "version": "candidate-eligibility-v1",
+        "status": "approved",
+        "min_occurrences": 3,
+        "min_score": 80,
+        "allowed_scoring_policy_versions": ["ce1-quality-v1"],
+        "created_by_issuer": "orgos",
+        "created_by_subject_id": "policy-author",
+        "approved_by_issuer": "orgos",
+        "approved_by_subject_id": "policy-reviewer",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _candidate_eligibility_inputs(policy):
+    organization_id = policy.organization_id
+    return {
+        "organization_id": organization_id,
+        "owner_issuer": "orgos",
+        "owner_subject_id": "experience-owner",
+        "owner_actor_type": "human",
+        "actor_issuer": "orgos",
+        "actor_subject_id": "experience-owner",
+        "actor_type": "human",
+        "experience_status": "accepted",
+        "experience_version": 4,
+        "experience_content_hash": "a" * 64,
+        "assessment_organization_id": organization_id,
+        "assessment_experience_version": 4,
+        "assessment_content_hash": "a" * 64,
+        "assessment_occurrence_set_hash": "b" * 64,
+        "current_occurrence_set_hash": "b" * 64,
+        "occurrence_count": 5,
+        "assessment_score": 90,
+        "assessment_integrity_status": "verified",
+        "assessment_type": "deterministic",
+        "scoring_policy_version": "ce1-quality-v1",
+    }
+
+
+def test_candidate_policy_is_fail_closed_when_unconfigured() -> None:
+    from uuid import uuid4
+    from orgos_api.experience_candidate_policy import evaluate_candidate_eligibility
+
+    decision = evaluate_candidate_eligibility(
+        None,
+        organization_id=uuid4(),
+        owner_issuer="orgos",
+        owner_subject_id="owner",
+        owner_actor_type="human",
+        actor_issuer="orgos",
+        actor_subject_id="owner",
+        actor_type="human",
+        experience_status="accepted",
+        experience_version=1,
+        experience_content_hash="a" * 64,
+        assessment_organization_id=uuid4(),
+        assessment_experience_version=1,
+        assessment_content_hash="a" * 64,
+        assessment_occurrence_set_hash="b" * 64,
+        current_occurrence_set_hash="b" * 64,
+        occurrence_count=10,
+        assessment_score=100,
+        assessment_integrity_status="verified",
+        assessment_type="deterministic",
+        scoring_policy_version="ce1-quality-v1",
+    )
+    assert decision.eligible is False
+    assert decision.policy_version is None
+    assert decision.reason_codes == ("candidate_policy_unconfigured",)
+
+
+def test_candidate_policy_requires_separate_human_approval() -> None:
+    from orgos_api.experience_candidate_policy import CandidateEligibilityPolicy
+
+    with pytest.raises(ValueError, match="cannot approve their own"):
+        CandidateEligibilityPolicy.model_validate(
+            _candidate_policy_payload(approved_by_subject_id="policy-author")
+        )
+
+
+@pytest.mark.parametrize("status", ["draft", "disabled"])
+def test_candidate_policy_rejects_non_approved_policy(status: str) -> None:
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(
+        _candidate_policy_payload(status=status, approved_by_issuer=None, approved_by_subject_id=None)
+    )
+    decision = evaluate_candidate_eligibility(
+        policy, **_candidate_eligibility_inputs(policy)
+    )
+    assert decision.eligible is False
+    assert "candidate_policy_not_approved" in decision.reason_codes
+
+
+def test_candidate_policy_accepts_only_explicitly_approved_matching_snapshot() -> None:
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(_candidate_policy_payload())
+    decision = evaluate_candidate_eligibility(
+        policy, **_candidate_eligibility_inputs(policy)
+    )
+    assert decision.eligible is True
+    assert decision.policy_version == "candidate-eligibility-v1"
+    assert decision.reason_codes == ()
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("experience_status", "archived", "experience_not_accepted"),
+        ("assessment_experience_version", 3, "assessment_experience_version_stale"),
+        ("assessment_content_hash", "c" * 64, "assessment_content_hash_stale"),
+        ("current_occurrence_set_hash", "d" * 64, "assessment_occurrence_set_stale"),
+        ("assessment_integrity_status", "incomplete", "assessment_integrity_not_verified"),
+        ("occurrence_count", 2, "candidate_recurrence_below_policy"),
+        ("assessment_score", 79, "candidate_quality_below_policy"),
+        ("scoring_policy_version", "unknown-policy", "assessment_scoring_policy_not_allowed"),
+        ("actor_subject_id", "another-user", "candidate_owner_mismatch"),
+        ("actor_type", "service", "human_owner_and_actor_required"),
+    ],
+)
+def test_candidate_policy_returns_stable_rejection_reasons(
+    field: str, value: object, reason: str
+) -> None:
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(_candidate_policy_payload())
+    inputs = _candidate_eligibility_inputs(policy)
+    inputs[field] = value
+    decision = evaluate_candidate_eligibility(policy, **inputs)
+    assert decision.eligible is False
+    assert reason in decision.reason_codes
+
+
+def test_candidate_policy_rejects_organization_scope_mismatch() -> None:
+    from uuid import uuid4
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(_candidate_policy_payload())
+    inputs = _candidate_eligibility_inputs(policy)
+    inputs["organization_id"] = uuid4()
+    decision = evaluate_candidate_eligibility(policy, **inputs)
+    assert decision.eligible is False
+    assert "candidate_policy_scope_mismatch" in decision.reason_codes
