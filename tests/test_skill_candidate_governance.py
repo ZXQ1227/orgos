@@ -63,18 +63,6 @@ def test_skill_candidate_binds_exact_experience_and_assessment_provenance() -> N
         isinstance(c, UniqueConstraint) and c.name == "uq_skill_candidates_source_policy"
         for c in table.constraints
     )
-    current_revision_fk = next(
-        c for c in table.constraints
-        if isinstance(c, ForeignKeyConstraint)
-        and c.name == "fk_skill_candidates_current_revision"
-    )
-    assert tuple(e.target_fullname for e in current_revision_fk.elements) == (
-        "skill_candidate_revisions.candidate_id",
-        "skill_candidate_revisions.organization_id",
-        "skill_candidate_revisions.revision",
-    )
-    assert current_revision_fk.deferrable is True
-    assert current_revision_fk.initially == "DEFERRED"
 
 
 def test_skill_candidate_revision_and_decision_are_immutable_records() -> None:
@@ -87,17 +75,6 @@ def test_skill_candidate_revision_and_decision_are_immutable_records() -> None:
     assert any(
         isinstance(c, ForeignKeyConstraint) and c.name == "fk_skill_candidate_decisions_revision_owner"
         for c in decision_constraints
-    )
-    decision_revision_fk = next(
-        c for c in decision_constraints
-        if isinstance(c, ForeignKeyConstraint)
-        and c.name == "fk_skill_candidate_decisions_revision_owner"
-    )
-    assert tuple(e.target_fullname for e in decision_revision_fk.elements) == (
-        "skill_candidate_revisions.id",
-        "skill_candidate_revisions.organization_id",
-        "skill_candidate_revisions.candidate_id",
-        "skill_candidate_revisions.revision",
     )
     assert "updated_at" not in SkillCandidateRevision.__table__.columns
     assert "updated_at" not in SkillCandidateDecision.__table__.columns

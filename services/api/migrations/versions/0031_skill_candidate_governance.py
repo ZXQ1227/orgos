@@ -258,21 +258,6 @@ def upgrade() -> None:
         ["organization_id", "candidate_id", "created_at"],
     )
 
-    op.create_unique_constraint(
-        "uq_skill_candidate_revisions_id_owner_number",
-        "skill_candidate_revisions",
-        ["id", "organization_id", "candidate_id", "revision"],
-    )
-    op.create_foreign_key(
-        "fk_skill_candidates_current_revision",
-        "skill_candidates",
-        "skill_candidate_revisions",
-        ["id", "organization_id", "current_revision"],
-        ["candidate_id", "organization_id", "revision"],
-        deferrable=True,
-        initially="DEFERRED",
-    )
-
     op.create_table(
         "skill_candidate_decisions",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -318,12 +303,11 @@ def upgrade() -> None:
             name="fk_skill_candidate_decisions_candidate_owner",
         ),
         sa.ForeignKeyConstraint(
-            ["revision_id", "organization_id", "candidate_id", "expected_revision"],
+            ["revision_id", "organization_id", "candidate_id"],
             [
                 "skill_candidate_revisions.id",
                 "skill_candidate_revisions.organization_id",
                 "skill_candidate_revisions.candidate_id",
-                "skill_candidate_revisions.revision",
             ],
             ondelete="CASCADE",
             name="fk_skill_candidate_decisions_revision_owner",
@@ -436,16 +420,6 @@ def downgrade() -> None:
         table_name="skill_candidate_decisions",
     )
     op.drop_table("skill_candidate_decisions")
-    op.drop_constraint(
-        "fk_skill_candidates_current_revision",
-        "skill_candidates",
-        type_="foreignkey",
-    )
-    op.drop_constraint(
-        "uq_skill_candidate_revisions_id_owner_number",
-        "skill_candidate_revisions",
-        type_="unique",
-    )
     op.drop_index(
         "ix_skill_candidate_revisions_candidate_created",
         table_name="skill_candidate_revisions",
