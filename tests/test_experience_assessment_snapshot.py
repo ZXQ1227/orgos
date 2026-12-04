@@ -67,13 +67,13 @@ async def test_loader_verifies_source_rows_and_returns_trusted_status():
 
 
 @pytest.mark.asyncio
-async def test_loader_marks_missing_source_as_mismatch():
+async def test_loader_marks_missing_source_as_incomplete_evidence():
     item, occurrence, _, evidence = _context()
     session = SimpleNamespace(scalars=AsyncMock(side_effect=[
         _Rows([occurrence]), _Rows([evidence]), _Rows([]),
     ]))
     snapshot = await load_assessment_snapshot(session, item)
-    assert snapshot["evidence"][0]["verification_status"] == "mismatch"
+    assert snapshot["evidence"][0]["verification_status"] == "missing"
 
 
 @pytest.mark.asyncio
@@ -200,3 +200,16 @@ async def test_loader_rejects_evidence_limit_plus_one():
     ]))
     with pytest.raises(ValueError, match="evidence count exceeds"):
         await load_assessment_snapshot(session, item)
+
+
+@pytest.mark.asyncio
+async def test_loader_marks_missing_run_event_as_missing_not_hash_mismatch():
+    item, occurrence, run, evidence = _context()
+    evidence.source_type = "agent_run_event"
+    evidence.source_event_type = "run.completed"
+    evidence.source_id = uuid4()
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]), _Rows([]),
+    ]))
+    snapshot = await load_assessment_snapshot(session, item)
+    assert snapshot["evidence"][0]["verification_status"] == "missing"

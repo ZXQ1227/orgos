@@ -11,3 +11,6 @@ Snapshot consistency: assessment creation holds the canonical Experience row loc
 
 
 The POST assessment operation is idempotent for a fixed Experience version, content hash, occurrence-set hash, assessment schema, and scoring policy. The database unique constraint is the final concurrency guard. The GET history operation is owner/Agent-scoped and caps page size at 50. API input contains no scoring or verification fields.
+
+
+Evidence state semantics are explicit: a source row that no longer exists is `missing` and makes the assessment `incomplete`; a present source whose owner/run linkage or content hash no longer matches is `mismatch` and makes integrity `failed`. Unsupported source types remain a hard mismatch.

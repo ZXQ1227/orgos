@@ -154,60 +154,79 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         deliverables_by_id = {row.id: row for row in deliverable_result.all()}
 
     verified_evidence = []
+    supported_source_types = {
+        "agent_run", "agent_run_event", "agent_run_deliverable"
+    }
     for evidence in evidence_rows:
-        if evidence.organization_id != item.organization_id or evidence.experience_id != item.id:
-            verified_evidence.append({
-                "id": str(evidence.id), "occurrence_id": str(evidence.occurrence_id),
-                "source_type": evidence.source_type, "source_id": str(evidence.source_id),
-                "source_hash": evidence.source_hash, "verification_status": "mismatch",
-            })
-            continue
-        occurrence = occurrence_by_id.get(evidence.occurrence_id)
-        run = runs_by_id.get(occurrence.source_run_id) if occurrence else None
-        verified = bool(
-            occurrence and run
-            and occurrence.organization_id == item.organization_id
-            and occurrence.experience_id == item.id
-            and occurrence.source_agent_id == item.source_agent_id
-            and run.organization_id == item.organization_id
-            and run.agent_id == item.source_agent_id
-        )
-        if verified and evidence.source_type == "agent_run":
-            verified = (
-                evidence.source_id == run.id and evidence.source_event_type is None
-                and _canonical_hash({
-                    "run_id": str(run.id), "status": run.status,
-                    "attempt_count": run.attempt_count, "action_hash": run.action_hash,
-                }) == evidence.source_hash
-            )
-        elif verified and evidence.source_type == "agent_run_event":
-            source = events_by_id.get(evidence.source_id)
-            verified = bool(
-                source and source.organization_id == item.organization_id
-                and source.run_id == occurrence.source_run_id
-                and source.event_type == evidence.source_event_type
-            )
-            if verified:
-                verified = _canonical_hash({
-                    "event_type": source.event_type,
-                    "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
-                    "payload": source.payload or {},
-                }) == evidence.source_hash
-        elif verified and evidence.source_type == "agent_run_deliverable":
-            source = deliverables_by_id.get(evidence.source_id)
-            verified = bool(
-                source and source.organization_id == item.organization_id
-                and evidence.source_event_type == "deliverable.reference"
-                and source.run_id == occurrence.source_run_id
-                and source.content_hash == evidence.source_hash
-            )
+        verification_status = "mismatch"
+        if (
+            evidence.organization_id != item.organization_id
+            or evidence.experience_id != item.id
+        ):
+            verification_status = "mismatch"
+        elif evidence.source_type not in supported_source_types:
+            # Tool Call references remain explicitly unsupported until a
+            # provider-specific verifier is implemented.
+            verification_status = "mismatch"
         else:
-            verified = False
+            occurrence = occurrence_by_id.get(evidence.occurrence_id)
+            if occurrence is None:
+                verification_status = "mismatch"
+            else:
+                run = runs_by_id.get(occurrence.source_run_id)
+                if run is None:
+                    verification_status = "missing"
+                elif (
+                    occurrence.organization_id != item.organization_id
+                    or occurrence.experience_id != item.id
+                    or occurrence.source_agent_id != item.source_agent_id
+                    or run.organization_id != item.organization_id
+                    or run.agent_id != item.source_agent_id
+                ):
+                    verification_status = "mismatch"
+                elif evidence.source_type == "agent_run":
+                    if evidence.source_id == run.id and evidence.source_event_type is None:
+                        current_hash = _canonical_hash({
+                            "run_id": str(run.id), "status": run.status,
+                            "attempt_count": run.attempt_count, "action_hash": run.action_hash,
+                        })
+                        verification_status = (
+                            "verified" if current_hash == evidence.source_hash else "mismatch"
+                        )
+                elif evidence.source_type == "agent_run_event":
+                    source = events_by_id.get(evidence.source_id)
+                    if source is None:
+                        verification_status = "missing"
+                    elif (
+                        source.organization_id == item.organization_id
+                        and source.run_id == occurrence.source_run_id
+                        and source.event_type == evidence.source_event_type
+                    ):
+                        current_hash = _canonical_hash({
+                            "event_type": source.event_type,
+                            "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
+                            "payload": source.payload or {},
+                        })
+                        verification_status = (
+                            "verified" if current_hash == evidence.source_hash else "mismatch"
+                        )
+                elif evidence.source_type == "agent_run_deliverable":
+                    source = deliverables_by_id.get(evidence.source_id)
+                    if source is None:
+                        verification_status = "missing"
+                    elif (
+                        source.organization_id == item.organization_id
+                        and evidence.source_event_type == "deliverable.reference"
+                        and source.run_id == occurrence.source_run_id
+                    ):
+                        verification_status = (
+                            "verified" if source.content_hash == evidence.source_hash else "mismatch"
+                        )
         verified_evidence.append({
             "id": str(evidence.id), "occurrence_id": str(evidence.occurrence_id),
             "source_type": evidence.source_type, "source_id": str(evidence.source_id),
             "source_hash": evidence.source_hash,
-            "verification_status": "verified" if verified else "mismatch",
+            "verification_status": verification_status,
         })
 
     occurrences = []
