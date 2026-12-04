@@ -159,7 +159,8 @@ def upgrade() -> None:
                OR NEW.version IS DISTINCT FROM OLD.version
                OR NEW.min_occurrences IS DISTINCT FROM OLD.min_occurrences
                OR NEW.min_score IS DISTINCT FROM OLD.min_score
-               OR NEW.allowed_scoring_policy_versions IS DISTINCT FROM OLD.allowed_scoring_policy_versions
+               OR NEW.allowed_scoring_policy_versions IS DISTINCT FROM
+                  OLD.allowed_scoring_policy_versions
                OR NEW.created_by_issuer IS DISTINCT FROM OLD.created_by_issuer
                OR NEW.created_by_subject_id IS DISTINCT FROM OLD.created_by_subject_id
                OR NEW.created_by_actor_type IS DISTINCT FROM OLD.created_by_actor_type
@@ -221,9 +222,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_skill_candidate_policy_decision_immutable ON skill_candidate_policy_decisions")
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_skill_candidate_policy_decision_immutable "
+        "ON skill_candidate_policy_decisions"
+    )
     op.execute("DROP FUNCTION IF EXISTS reject_skill_candidate_policy_decision_update()")
-    op.execute("DROP TRIGGER IF EXISTS trg_skill_candidate_policy_update_guard ON skill_candidate_policies")
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_skill_candidate_policy_update_guard "
+        "ON skill_candidate_policies"
+    )
     op.execute("DROP FUNCTION IF EXISTS guard_skill_candidate_policy_update()")
     op.drop_index(
         "ix_skill_candidate_policy_decisions_history",
