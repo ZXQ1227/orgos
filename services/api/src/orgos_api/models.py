@@ -1010,6 +1010,17 @@ class SkillCandidate(TimestampMixin, Base):
             name="uq_skill_candidates_source_policy",
         ),
         UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
+        ForeignKeyConstraint(
+            ["id", "organization_id", "current_revision"],
+            [
+                "skill_candidate_revisions.candidate_id",
+                "skill_candidate_revisions.organization_id",
+                "skill_candidate_revisions.revision",
+            ],
+            deferrable=True,
+            initially="DEFERRED",
+            name="fk_skill_candidates_current_revision",
+        ),
         Index(
             "ix_skill_candidates_owner_status_created",
             "organization_id", "owner_issuer", "owner_subject_id", "status", "created_at",
@@ -1073,6 +1084,10 @@ class SkillCandidateRevision(Base):
             "id", "organization_id", "candidate_id",
             name="uq_skill_candidate_revisions_id_owner",
         ),
+        UniqueConstraint(
+            "id", "organization_id", "candidate_id", "revision",
+            name="uq_skill_candidate_revisions_id_owner_number",
+        ),
         Index(
             "ix_skill_candidate_revisions_candidate_created",
             "organization_id", "candidate_id", "created_at",
@@ -1120,11 +1135,12 @@ class SkillCandidateDecision(Base):
             name="fk_skill_candidate_decisions_candidate_owner",
         ),
         ForeignKeyConstraint(
-            ["revision_id", "organization_id", "candidate_id"],
+            ["revision_id", "organization_id", "candidate_id", "expected_revision"],
             [
                 "skill_candidate_revisions.id",
                 "skill_candidate_revisions.organization_id",
                 "skill_candidate_revisions.candidate_id",
+                "skill_candidate_revisions.revision",
             ],
             ondelete="CASCADE",
             name="fk_skill_candidate_decisions_revision_owner",

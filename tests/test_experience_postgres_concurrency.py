@@ -2527,6 +2527,23 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
             await session.rollback()
 
         async with session_factory() as session:
+            forged_decision = SkillCandidateDecision(
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision_id=revision_id,
+                expected_revision=2,
+                decision_type="submitted",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            )
+            session.add(forged_decision)
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+
+        async with session_factory() as session:
             with pytest.raises(DBAPIError):
                 await session.execute(
                     update(SkillCandidateRevision)
