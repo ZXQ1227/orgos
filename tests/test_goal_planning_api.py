@@ -2,9 +2,9 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from conftest import reset_test_schema
 from fastapi.testclient import TestClient
 from orgos_api.main import app
-from orgos_api.models import Base
 from orgos_api.planner import PlannerNotConfiguredError
 from orgos_api.planning_schemas import PlanDraft
 from sqlalchemy import create_engine
@@ -14,9 +14,7 @@ from sqlalchemy.engine import Engine
 @pytest.fixture(autouse=True)
 def clean_database(test_database_url: str) -> Iterator[None]:
     engine: Engine = create_engine(test_database_url)
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
-        Base.metadata.create_all(connection)
+    reset_test_schema(engine)
     # Reset before each test, but preserve the migrated shared schema for
     # later PostgreSQL integration tests in the same pytest session.
     yield

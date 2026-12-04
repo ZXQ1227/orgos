@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -672,7 +674,21 @@ class Experience(TimestampMixin, Base):
             "status IN ('pending_review', 'accepted', 'rejected', 'archived')"
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1"),
+        CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
         UniqueConstraint("extraction_job_id", "fingerprint"),
+        Index(
+            "uq_experiences_canonical_identity_v2",
+            "organization_id",
+            "owner_issuer",
+            "owner_subject_id",
+            "owner_actor_type",
+            "source_agent_id",
+            "experience_type",
+            "fingerprint_version",
+            "fingerprint",
+            unique=True,
+            postgresql_where=text("fingerprint_version = 2"),
+        ),
         Index(
             "ix_experiences_owner_created",
             "organization_id",
@@ -708,9 +724,75 @@ class Experience(TimestampMixin, Base):
         String(24), default="pending_review", server_default="pending_review", nullable=False
     )
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    fingerprint_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+
+
+class ExperienceOccurrence(Base):
+    """One immutable observation of a canonical Experience in a specific Run."""
+
+    __tablename__ = "experience_occurrences"
+    __table_args__ = (
+        CheckConstraint(
+            "fingerprint_version IN (1, 2)",
+            name="ck_experience_occurrences_fingerprint_version",
+        ),
+        CheckConstraint(
+            "observation_schema_version >= 0 AND "
+            "((observation_schema_version = 0 AND observation_hash IS NULL) OR "
+            "(observation_schema_version > 0 AND observation_hash IS NOT NULL "
+            "AND length(observation_hash) = 64))",
+            name="ck_experience_occurrence_observation_version_hash",
+        ),
+        UniqueConstraint("experience_id", "source_run_id"),
+        UniqueConstraint("id", "organization_id", "experience_id"),
+        Index(
+            "ix_experience_occurrences_org_run",
+            "organization_id",
+            "source_run_id",
+        ),
+        Index(
+            "uq_experience_occurrences_job_fingerprint",
+            "extraction_job_id",
+            "fingerprint_version",
+            "fingerprint",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    experience_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
+    )
+    extraction_job_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("experience_extraction_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_agent_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("agent_instances.id", ondelete="RESTRICT"), nullable=False
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    fingerprint_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+    observation_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    observation_schema_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    observation_hash: Mapped[str | None] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ExperienceEvidenceRef(Base):
@@ -720,7 +802,16 @@ class ExperienceEvidenceRef(Base):
             "source_type IN ('agent_run', 'agent_run_event', "
             "'agent_run_deliverable', 'agent_tool_call')"
         ),
-        UniqueConstraint("experience_id", "source_type", "source_id"),
+        ForeignKeyConstraint(
+            ["occurrence_id", "organization_id", "experience_id"],
+            [
+                "experience_occurrences.id",
+                "experience_occurrences.organization_id",
+                "experience_occurrences.experience_id",
+            ],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("occurrence_id", "source_type", "source_id"),
         Index("ix_experience_evidence_org_source", "organization_id", "source_type", "source_id"),
     )
 
@@ -731,6 +822,7 @@ class ExperienceEvidenceRef(Base):
     experience_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
     )
+    occurrence_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_type: Mapped[str] = mapped_column(String(40), nullable=False)
     source_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_event_type: Mapped[str | None] = mapped_column(String(100))

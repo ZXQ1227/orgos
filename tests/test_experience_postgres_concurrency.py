@@ -22,6 +22,7 @@ from orgos_api.models import (
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    ExperienceOccurrence,
     IdentityRevocation,
     IdentitySubjectLock,
     Organization,
@@ -29,8 +30,8 @@ from orgos_api.models import (
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -112,6 +113,68 @@ async def _seed_jobs(session_factory, count: int = 2):
             ))
         await session.commit()
     return organization_id, job_ids
+
+
+@pytest.mark.asyncio
+async def test_postgres_v2_canonical_identity_is_unique_without_merging_v1(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=4)
+
+    def experience_for(job: ExperienceExtractionJob, fingerprint_version: int) -> Experience:
+        return Experience(
+            organization_id=organization_id,
+            extraction_job_id=job.id,
+            source_run_id=job.source_run_id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type=job.owner_actor_type,
+            experience_type="execution_pattern",
+            title="Canonical identity test",
+            summary="Same owner-scoped pattern",
+            details_json={"outcome": "completed"},
+            confidence=0.8,
+            fingerprint="c" * 64,
+            fingerprint_version=fingerprint_version,
+            content_hash="d" * 64,
+            extractor_version=job.extractor_version,
+        )
+
+    try:
+        async with session_factory() as session:
+            jobs = [
+                await session.get(ExperienceExtractionJob, job_id)
+                for job_id in job_ids
+            ]
+            assert all(job is not None for job in jobs)
+
+            # Legacy v1 rows may contain duplicate patterns across Runs. They
+            # remain separate and must not be merged by the v2 migration.
+            session.add_all([
+                experience_for(jobs[0], 1),
+                experience_for(jobs[1], 1),
+            ])
+            await session.flush()
+
+            session.add(experience_for(jobs[2], 2))
+            await session.flush()
+
+            # The v2 partial unique index is the cross-Run concurrency
+            # boundary for the complete owner/Agent/type/fingerprint tuple.
+            session.add(experience_for(jobs[3], 2))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -359,9 +422,21 @@ async def test_postgres_experience_evidence_event_and_job_commit_atomically(
             )
             session.add(experience)
             await session.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observed_at=datetime.now(UTC),
+            )
+            session.add(occurrence)
+            await session.flush()
             session.add(ExperienceEvidenceRef(
                 organization_id=organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 source_type="not_allowed",
                 source_id=job.source_run_id,
                 source_hash="c" * 64,
@@ -723,9 +798,21 @@ async def test_postgres_expired_lease_reclaim_fences_old_transaction_and_rolls_b
             )
             old_worker.add(experience)
             await old_worker.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=old_job.id,
+                source_run_id=old_job.source_run_id,
+                source_agent_id=old_job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observed_at=datetime.now(UTC),
+            )
+            old_worker.add(occurrence)
+            await old_worker.flush()
             old_worker.add(ExperienceEvidenceRef(
                 organization_id=organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 source_type="agent_run",
                 source_id=old_job.source_run_id,
                 source_hash="f" * 64,
@@ -826,7 +913,14 @@ async def test_postgres_real_worker_allows_revocation_during_extraction_and_fail
             "experience_type": "execution_pattern",
             "title": "Revoked result",
             "summary": "Must not survive subject revocation",
-            "details_json": {"outcome": "completed"},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.8,
             "fingerprint": "1" * 64,
             "content_hash": "2" * 64,
@@ -1028,7 +1122,14 @@ async def test_postgres_real_worker_rejects_run_delegation_revoked_during_extrac
             "experience_type": "execution_pattern",
             "title": "Revoked result",
             "summary": "Must not survive source Run delegation revocation",
-            "details_json": {"outcome": "completed"},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.8,
             "fingerprint": "1" * 64,
             "content_hash": "2" * 64,
@@ -1210,7 +1311,14 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
             "experience_type": "execution_pattern",
             "title": "Uncommitted worker output",
             "summary": "All artifacts must roll back if final job commit fails",
-            "details_json": {"checkpoint": "before_job_finalize"},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.9,
             "fingerprint": "6" * 64,
             "content_hash": "7" * 64,
@@ -1432,7 +1540,14 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
             "experience_type": "execution_pattern",
             "title": title,
             "summary": "Only the current lease owner may persist this result",
-            "details_json": {"worker_call": calls},
+            "details_json": {
+                "outcome": "completed",
+                "attempt_count": 1,
+                "retry_event_count": 0,
+                "tool_codes": [],
+                "failed_tool_event_count": 0,
+                "event_types": [],
+            },
             "confidence": 0.9,
             "fingerprint": fingerprint,
             "content_hash": fingerprint,
@@ -1596,6 +1711,150 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
                     IdentitySubjectLock.issuer == "orgos",
                     IdentitySubjectLock.subject_id == subject_id,
                 )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_experience_occurrence_rejects_updates_but_allows_retention_delete(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    occurrence_id = None
+    experience_id = None
+    try:
+        async with session_factory() as session:
+            job = await session.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            experience = Experience(
+                organization_id=organization_id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type="human",
+                experience_type="execution_pattern",
+                title="Append-only test",
+                summary="Occurrence updates must be rejected",
+                details_json={"outcome": "completed"},
+                confidence=0.8,
+                status="pending_review",
+                fingerprint="a" * 64,
+                content_hash="b" * 64,
+                extractor_version=job.extractor_version,
+            )
+            session.add(experience)
+            await session.flush()
+            occurrence = ExperienceOccurrence(
+                organization_id=organization_id,
+                experience_id=experience.id,
+                extraction_job_id=job.id,
+                source_run_id=job.source_run_id,
+                source_agent_id=job.source_agent_id,
+                fingerprint=experience.fingerprint,
+                observation_json={},
+                observation_schema_version=0,
+                observation_hash=None,
+                observed_at=datetime.now(UTC),
+            )
+            session.add(occurrence)
+            await session.commit()
+            occurrence_id = occurrence.id
+            experience_id = experience.id
+
+        async with session_factory() as mutation:
+            persisted_count = await mutation.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.id == occurrence_id
+                )
+            )
+            assert persisted_count == 1
+            database_diagnostics = await mutation.execute(text(
+                """
+                SELECT
+                    current_database() AS database_name,
+                    current_user AS database_user,
+                    current_schema() AS current_schema,
+                    current_setting('search_path') AS search_path,
+                    (SELECT version_num FROM alembic_version) AS alembic_revision,
+                    to_regclass('public.experience_occurrences')::text AS occurrence_table
+                """
+            ))
+            database_context = dict(database_diagnostics.mappings().one())
+            trigger_inventory = await mutation.scalar(text(
+                """
+                SELECT COALESCE(
+                    json_agg(json_build_object(
+                        'schema', namespace.nspname,
+                        'table', relation.relname,
+                        'trigger', trigger.tgname,
+                        'enabled', trigger.tgenabled,
+                        'definition', pg_get_triggerdef(trigger.oid)
+                    )),
+                    '[]'::json
+                )
+                FROM pg_trigger AS trigger
+                JOIN pg_class AS relation ON relation.oid = trigger.tgrelid
+                JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+                WHERE relation.relname = 'experience_occurrences'
+                  AND NOT trigger.tgisinternal
+                """
+            ))
+            trigger_exists = await mutation.scalar(text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_trigger
+                    WHERE tgname = 'trg_experience_occurrences_append_only'
+                      AND NOT tgisinternal
+                      AND tgrelid = to_regclass('public.experience_occurrences')
+                )
+                """
+            ))
+            assert trigger_exists is True, (
+                f"Occurrence trigger missing; database={database_context}; "
+                f"inventory={trigger_inventory}"
+            )
+            with pytest.raises(DBAPIError, match="append-only"):
+                await mutation.execute(
+                    update(ExperienceOccurrence)
+                    .where(ExperienceOccurrence.id == occurrence_id)
+                    .values(observation_json={"outcome": "tampered"})
+                )
+                await mutation.commit()
+            await mutation.rollback()
+
+        async with session_factory() as retention:
+            await retention.execute(
+                delete(Experience).where(Experience.id == experience_id)
+            )
+            await retention.commit()
+            assert await retention.get(ExperienceOccurrence, occurrence_id) is None
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Experience).where(Experience.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
             )
             await cleanup.commit()
         await engine.dispose()

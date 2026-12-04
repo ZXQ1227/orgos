@@ -12,6 +12,11 @@ from orgos_api.api_authorization import (
     current_actor_context,
     require_current_agent_scope,
 )
+from orgos_api.experience_fingerprint import (
+    OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+    normalize_occurrence_observation,
+    occurrence_observation_hash,
+)
 from orgos_api.identity_revocation import assert_identity_active
 from orgos_api.models import (
     AgentRun,
@@ -20,6 +25,7 @@ from orgos_api.models import (
     Experience,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
+    ExperienceOccurrence,
     Task,
 )
 from orgos_api.worker_identity import (
@@ -259,6 +265,53 @@ async def decide_experience(
     return item
 
 
+async def archive_experience(
+    session: AsyncSession,
+    organization_id: UUID,
+    experience_id: UUID,
+    reason: str,
+    expected_version: int,
+) -> Experience:
+    """Archive a reviewed Experience without deleting its evidence or history."""
+    actor = _current_human()
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise HTTPException(422, "An archive reason is required.")
+    item = await session.scalar(select(Experience).where(
+        Experience.id == experience_id,
+        Experience.organization_id == organization_id,
+        Experience.owner_issuer == actor.get("iss", "orgos"),
+        Experience.owner_subject_id == actor["sub"],
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Experience not found.")
+    require_current_agent_scope(str(item.source_agent_id))
+    if item.version != expected_version:
+        raise HTTPException(409, "Experience version conflict.")
+    if item.status not in {"accepted", "rejected"}:
+        raise HTTPException(409, "Only reviewed experiences can be archived.")
+    previous_status = item.status
+    item.status = "archived"
+    item.version += 1
+    item.updated_at = datetime.now(UTC)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="experience.archived",
+        aggregate_type="experience",
+        aggregate_id=item.id,
+        payload={
+            "reason": normalized_reason,
+            "previous_status": previous_status,
+            "version": item.version,
+        },
+    ))
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
 async def _finalize_job_with_fencing(
     session: AsyncSession,
     job: ExperienceExtractionJob,
@@ -393,6 +446,19 @@ async def process_extraction_job(
             event_type="experience.extraction_failed",
             payload={"job_id": str(job.id), "error_code": "source_unavailable"},
         ))
+        session.add(AuditEvent(
+            organization_id=job.organization_id,
+            actor_type="service",
+            actor_id=worker_id,
+            action="experience.extraction.failed",
+            aggregate_type="experience_extraction_job",
+            aggregate_id=job.id,
+            payload={
+                "run_id": str(job.source_run_id),
+                "error_code": "source_unavailable",
+                "attempt_count": job.attempt_count,
+            },
+        ))
         await session.commit()
         return True
     try:
@@ -483,6 +549,20 @@ async def process_extraction_job(
             event_type=event_type,
             payload={"job_id": str(job.id), "error_code": error_code},
         ))
+        if terminal_failure:
+            session.add(AuditEvent(
+                organization_id=job.organization_id,
+                actor_type="service",
+                actor_id=worker_id,
+                action="experience.extraction.failed",
+                aggregate_type="experience_extraction_job",
+                aggregate_id=job.id,
+                payload={
+                    "run_id": str(job.source_run_id),
+                    "error_code": error_code,
+                    "attempt_count": job.attempt_count,
+                },
+            ))
         await session.commit()
         return True
 
@@ -497,6 +577,7 @@ async def process_extraction_job(
         await session.rollback()
         return False
 
+    created_experience_ids: list[str] = []
     for record in records:
         experience = Experience(
             organization_id=job.organization_id,
@@ -517,10 +598,30 @@ async def process_extraction_job(
         )
         session.add(experience)
         await session.flush()
+        observation = normalize_occurrence_observation(record["details_json"])
+        occurrence = ExperienceOccurrence(
+            organization_id=job.organization_id,
+            experience_id=experience.id,
+            extraction_job_id=job.id,
+            source_run_id=run.id,
+            source_agent_id=job.source_agent_id,
+            fingerprint=record["fingerprint"],
+            observation_json=observation,
+            observation_schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+            observation_hash=occurrence_observation_hash(
+                observation,
+                schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
+            ),
+            observed_at=run.completed_at or datetime.now(UTC),
+        )
+        session.add(occurrence)
+        await session.flush()
+        created_experience_ids.append(str(experience.id))
         for ref in record["evidence"]:
             session.add(ExperienceEvidenceRef(
                 organization_id=job.organization_id,
                 experience_id=experience.id,
+                occurrence_id=occurrence.id,
                 **ref,
             ))
         session.add(AgentRunEvent(
@@ -534,6 +635,20 @@ async def process_extraction_job(
         run_id=run.id,
         event_type="experience.extraction_completed",
         payload={"job_id": str(job.id), "record_count": len(records)},
+    ))
+    session.add(AuditEvent(
+        organization_id=job.organization_id,
+        actor_type="service",
+        actor_id=worker_id,
+        action="experience.extraction.completed",
+        aggregate_type="experience_extraction_job",
+        aggregate_id=job.id,
+        payload={
+            "run_id": str(run.id),
+            "experience_ids": created_experience_ids,
+            "record_count": len(records),
+            "extractor_version": job.extractor_version,
+        },
     ))
     await session.commit()
     return True
@@ -594,6 +709,20 @@ async def claim_extraction_job(session: AsyncSession, worker_id: str, lease_seco
                 run_id=job.source_run_id,
                 event_type="experience.extraction_failed",
                 payload={"job_id": str(job.id), "error_code": "max_attempts_exceeded"},
+            ))
+            session.add(AuditEvent(
+                organization_id=job.organization_id,
+                actor_type="service",
+                actor_id=worker_id,
+                action="experience.extraction.failed",
+                aggregate_type="experience_extraction_job",
+                aggregate_id=job.id,
+                payload={
+                    "run_id": str(job.source_run_id),
+                    "error_code": "max_attempts_exceeded",
+                    "attempt_count": job.attempt_count,
+                    "max_attempts": job.max_attempts,
+                },
             ))
             await session.commit()
         else:

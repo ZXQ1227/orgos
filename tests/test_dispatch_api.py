@@ -2,11 +2,11 @@ import os
 from collections.abc import Iterator
 
 import pytest
+from conftest import reset_test_schema
 from fastapi.testclient import TestClient
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.main import app
-from orgos_api.models import Base
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
@@ -44,9 +44,7 @@ def clean_database(
         settings, "api_access_token_secret", "orgos-test-worker-delegation-secret-at-least-32-bytes"
     )
     engine: Engine = create_engine(test_database_url)
-    with engine.begin() as connection:
-        Base.metadata.drop_all(connection)
-        Base.metadata.create_all(connection)
+    reset_test_schema(engine)
     # The next test performs its own drop/create reset. Do not drop the
     # schema during teardown: later PostgreSQL integration tests share this
     # migrated database and rely on the tables remaining available.

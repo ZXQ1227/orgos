@@ -31,6 +31,7 @@ class ExperienceDecision(BaseModel):
 class ExperienceEvidenceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
+    occurrence_id: UUID
     source_type: str
     source_id: UUID
     source_event_type: str | None
@@ -57,3 +58,8 @@ class ExperienceRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     evidence: list[ExperienceEvidenceRead] = Field(default_factory=list)
+
+
+class ExperienceArchive(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+    expected_version: int = Field(ge=1)

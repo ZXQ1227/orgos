@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
+    branches: [main, "phase-ce-1/**", "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
   pull_request:
   workflow_dispatch:
 
@@ -48,6 +48,11 @@ jobs:
       - run: alembic upgrade head
       - run: alembic check
       - run: pytest
+      - name: Verify Experience migration downgrade and re-upgrade
+        run: |
+          alembic downgrade 0023_experience_foundation
+          alembic upgrade head
+          alembic check
 
   web:
     runs-on: ubuntu-latest
