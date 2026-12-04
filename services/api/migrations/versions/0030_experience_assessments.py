@@ -30,6 +30,7 @@ def upgrade() -> None:
         sa.Column("occurrence_set_hash", sa.String(64), nullable=False),
         sa.Column("assessment_schema_version", sa.Integer(), nullable=False),
         sa.Column("scoring_policy_version", sa.String(80), nullable=False),
+        sa.Column("assessment_type", sa.String(24), nullable=False),
         sa.Column("assessment_hash", sa.String(64), nullable=False),
         sa.Column("score", sa.Integer(), nullable=False),
         sa.Column("dimension_scores_json", sa.JSON(), nullable=False),
@@ -62,8 +63,16 @@ def upgrade() -> None:
             name="ck_experience_assessments_integrity_status",
         ),
         sa.CheckConstraint(
+            "assessment_type IN ('deterministic')",
+            name="ck_experience_assessments_type",
+        ),
+        sa.CheckConstraint(
             "assessed_by_type IN ('system', 'human')",
             name="ck_experience_assessments_assessor_type",
+        ),
+        sa.CheckConstraint(
+            "length(trim(scoring_policy_version)) > 0 AND length(trim(assessed_by_id)) > 0",
+            name="ck_experience_assessments_provenance_nonempty",
         ),
         sa.ForeignKeyConstraint(
             ["experience_id", "organization_id"],

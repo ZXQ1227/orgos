@@ -856,8 +856,16 @@ class ExperienceAssessment(Base):
             name="ck_experience_assessments_integrity_status",
         ),
         CheckConstraint(
+            "assessment_type IN ('deterministic')",
+            name="ck_experience_assessments_type",
+        ),
+        CheckConstraint(
             "assessed_by_type IN ('system', 'human')",
             name="ck_experience_assessments_assessor_type",
+        ),
+        CheckConstraint(
+            "length(trim(scoring_policy_version)) > 0 AND length(trim(assessed_by_id)) > 0",
+            name="ck_experience_assessments_provenance_nonempty",
         ),
         ForeignKeyConstraint(
             ["experience_id", "organization_id"],
@@ -891,6 +899,7 @@ class ExperienceAssessment(Base):
     occurrence_set_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     assessment_schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
     scoring_policy_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    assessment_type: Mapped[str] = mapped_column(String(24), nullable=False)
     assessment_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     score: Mapped[int] = mapped_column(Integer, nullable=False)
     dimension_scores_json: Mapped[dict] = mapped_column(JSON, nullable=False)

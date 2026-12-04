@@ -77,6 +77,7 @@ class ExperienceAssessmentRead(BaseModel):
     occurrence_set_hash: str
     assessment_schema_version: int
     scoring_policy_version: str
+    assessment_type: str = Field(pattern="^deterministic$")
     assessment_hash: str
     score: int = Field(ge=0, le=100)
     dimension_scores_json: dict

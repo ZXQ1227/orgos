@@ -31,3 +31,8 @@ This document describes the merged `main` baseline. Work on an unmerged branch o
 HTTP API authentication and tenant authorization are enforced. Per-run execution delegation revocation is enforced for Agent and Tool execution and the current recovery replay path. Global identity-provider revocation, complete resource-level authorization coverage, and Sandbox identity isolation remain incomplete on `main`; deploy only in a trusted local development/test environment. Do not expose the API or sandbox to untrusted networks or users.
 
 The Python sandbox is experimental containment, not a hardened hostile-code or production multi-tenant boundary. Exactly-once external side effects are not guaranteed unless a concrete downstream adapter forwards the original idempotency key to a downstream system that enforces it and that behavior has been verified.
+
+
+## Unmerged Capability Evolution work
+
+PR #30 is a Draft and is not part of the verified mainline baseline. Its current branch includes CE-1.2.2 versioned Experience/Occurrence persistence and the initial CE-1.2.3.1 ExperienceAssessment persistence slice. Migration 0030 adds tenant-bound assessment records, target/policy idempotency, score and integrity constraints, and a database UPDATE guard. The ORM and read schema are present. The assessment evaluator, evidence snapshot loader, write/read API, PostgreSQL migration/immutability tests, and CI verification remain pending. Do not treat this work as production-enforced or merge-ready until all required checks pass on the same PR head.
