@@ -1,0 +1,144 @@
+# CE-1.2.3 Experience Quality Assessment
+
+Status: Design specified; schema, evaluator, API, and tests are not implemented.
+Parent: CE-1 Capability Evolution Engine
+Depends on: CE-1.2.2.2 versioned canonical Experience, immutable Occurrence observations, and occurrence-scoped Evidence
+
+## 1. Goal and non-goals
+
+CE-1.2.3 introduces a reproducible, explainable assessment of whether an accepted Experience is sufficiently supported to be considered for a future Skill Candidate workflow.
+
+It does not:
+- reinterpret extractor `confidence` as quality or probability;
+- use an LLM score as an authoritative decision;
+- mutate Experience content, status, review decision, or version;
+- automatically create, approve, publish, install, or enable a Skill;
+- claim statistical calibration before a labeled evaluation corpus exists.
+
+Assessment is advisory evidence. Human review remains a separate governance decision.
+
+## 2. Domain boundaries
+
+Keep four concepts distinct:
+
+1. **Evidence integrity**: whether each stored reference still resolves to the exact source occurrence and its recorded hash.
+2. **Assessment**: a deterministic, versioned evaluation of evidence coverage and pattern quality at a point in time.
+3. **Experience review**: the human-owned lifecycle decision on the canonical Experience.
+4. **Skill Candidate gate**: a later, separately authorized workflow that may consume an eligible assessment.
+
+A high score cannot compensate for invalid evidence. Invalid or unverifiable evidence is a hard integrity failure, not merely a low weighted score.
+
+## 3. Immutable assessment record
+
+Add an append-only `experience_assessments` table in a dedicated migration. Proposed fields:
+
+| Field | Contract |
+|---|---|
+| `id` | UUID primary key |
+| `organization_id`, `experience_id` | Tenant and canonical Experience scope |
+| `experience_version` | Exact Experience version assessed |
+| `content_hash` | Exact canonical content hash assessed |
+| `assessment_schema_version` | Shape/version of the assessment payload |
+| `scoring_policy_version` | Deterministic policy identifier, e.g. `ce1-quality-v1` |
+| `assessment_hash` | SHA-256 of canonical assessment inputs and outputs |
+| `score` | Integer 0–100; diagnostic index, not probability |
+| `dimension_scores_json` | Per-dimension raw values and normalized scores |
+| `signals_json` | Explainable positive, negative, missing, and contradictory signals |
+| `evidence_snapshot_json` | Bounded IDs, hashes, source types, occurrence IDs, and verification outcomes |
+| `integrity_status` | `verified`, `incomplete`, or `failed` |
+| `assessed_by_type`, `assessed_by_id` | System policy identity or authorized human assessor |
+| `assessed_at` | Assessment timestamp |
+
+The row is immutable after insertion. Reassessment creates a new row; it never updates an earlier result. Enforce tenant/Experience consistency with a composite foreign key where the existing schema supports it. Add a unique idempotency key over the exact assessment target and policy tuple, or equivalent conflict-safe insertion semantics, so retries do not create duplicate identical assessments.
+
+An assessment is current only when all of the following match the live Experience: organization, Experience ID, Experience version, content hash, and scoring policy version. A newer Occurrence does not silently rewrite an earlier snapshot; it makes a fresh assessment necessary because the evidence population changed. The assessment must therefore also bind a deterministic Occurrence-set digest (sorted Occurrence IDs plus observation hashes) into its input snapshot and assessment hash.
+
+## 4. Deterministic scoring policy v1
+
+The evaluator must be a pure domain function: no database calls, network calls, model calls, wall-clock dependencies, or mutable global policy. It accepts validated canonical inputs and returns a versioned result.
+
+Proposed diagnostic dimensions:
+
+| Dimension | Weight | Measurement |
+|---|---:|---|
+| Evidence integrity | 30 | All included references resolve and match their recorded source hashes |
+| Evidence coverage | 20 | Required source/event categories for the Experience type are present |
+| Detail completeness | 20 | Required allowlisted pattern fields and observation fields are present and schema-valid |
+| Independent recurrence | 20 | Distinct source Runs, with bounded diminishing returns |
+| Source diversity | 10 | Distinct relevant evidence source types, not raw event volume |
+
+The weighted score is a transparent engineering index only. It is not a confidence probability, model accuracy estimate, or promotion guarantee. Store raw counts and normalized component scores so the score can be independently recomputed.
+
+Policy v1 must:
+- count distinct Occurrence/Run identities, never event count as recurrence;
+- cap every input collection and reject malformed or out-of-scope records;
+- define required evidence categories by Experience type in versioned constants;
+- report missing evidence separately from contradictory evidence;
+- detect incompatible terminal outcomes or mutually exclusive pattern attributes across Occurrences;
+- never let duplicate evidence refs or repeated events inflate recurrence/diversity;
+- produce stable output for identical canonical inputs, independent of row ordering.
+
+Do not turn the proposed weights into enforcement thresholds until they are tested against a human-labeled dataset. Record the policy version on every result so future policies can coexist without rewriting history.
+
+## 5. Integrity and contradiction rules
+
+- A missing source row, wrong tenant/Run/Agent binding, or source-hash mismatch yields `integrity_status=failed`.
+- A source that cannot be checked due to a supported temporary verifier limitation yields `incomplete`, never `verified`.
+- A valid but insufficient evidence set may be `verified` with low coverage/completeness scores.
+- Contradictory observations are explicit negative signals. They must not be averaged away by recurrence.
+- Evidence verification is performed against the owning Occurrence, preserving the existing rule that one Run's reference cannot be verified against another Run.
+- The assessment snapshot stores only bounded identifiers, hashes, source types, and normalized signal values. Do not copy prompts, raw event payloads, tool inputs/outputs, or deliverable bodies.
+
+## 6. Eligibility is not promotion
+
+The future Skill Candidate gate may require, at minimum:
+
+1. Experience status is `accepted`.
+2. The assessment is current for the exact Experience version/content hash and Occurrence-set digest.
+3. `integrity_status=verified`.
+4. No unresolved contradiction signal exists.
+5. The policy's measured quality and recurrence criteria pass.
+6. A human explicitly approves Candidate creation through a persisted, auditable action.
+
+CE-1.2.3 implements assessment only. It must not implement Candidate creation or Skill promotion as a side effect. Candidate creation, evaluation, approval, release, and installation remain separate state transitions with separate authorization.
+
+## 7. API and service contract
+
+Initial API surface should be owner-scoped and read/write-minimal:
+
+- `POST /organizations/{organization_id}/experiences/{experience_id}/assessments`: request a deterministic assessment; idempotent for the same Experience version, Occurrence-set digest, and policy version.
+- `GET /organizations/{organization_id}/experiences/{experience_id}/assessments`: list immutable assessment history.
+- `GET /organizations/{organization_id}/experience-assessments/{assessment_id}`: fetch one assessment.
+
+The service must use the existing human principal and Agent scope checks. Organization administrators must not bypass owner scoping. Do not expose a generic endpoint that accepts caller-supplied scores, dimension values, evidence verification status, or policy version. The server chooses an enabled policy version and computes all values from persisted source records.
+
+A synchronous first implementation is acceptable only if bounded by a strict maximum Occurrence/evidence count and predictable query budget. If that limit is exceeded, create a durable assessment job in a later phase rather than running unbounded work in an API request.
+
+## 8. Implementation sequence and acceptance
+
+1. Add pure input/output schemas and canonical hash helper with golden vectors.
+2. Add immutable ORM model and Alembic migration, including constraints/indexes and downgrade.
+3. Implement bounded evidence snapshot loading and occurrence-set digest.
+4. Implement pure deterministic scoring and contradiction detection.
+5. Add owner-scoped assessment service and API routes; no caller-supplied scoring data.
+6. Add unit, service, API authorization, PostgreSQL immutability/idempotency, and migration round-trip tests.
+7. Update system status and architecture docs only after implementation lands.
+
+Acceptance requires:
+- identical inputs produce byte-identical assessment hashes and equivalent scores;
+- input ordering and duplicate evidence do not change the result;
+- changing Experience version/content hash, Occurrence set, or policy version makes the old assessment non-current;
+- invalid evidence fails closed and cannot be offset by other dimensions;
+- assessments cannot be updated through ORM/service/API paths;
+- cross-owner, cross-Agent, and cross-organization reads/writes are rejected;
+- concurrent identical requests produce one logical assessment;
+- downgrade/upgrade round-trip preserves the pre-existing CE-1.2.2.2 schema and data;
+- no Skill Candidate, Skill, Agent grant, or runtime configuration is created or changed.
+
+## 9. Explicitly deferred
+
+- LLM-based semantic assessment or clustering;
+- learned weights and probabilistic calibration;
+- automatic assessment scheduling and re-assessment workers;
+- Candidate generation and Skill release/promotion;
+- cross-Agent sharing or organization-wide Experience pooling.

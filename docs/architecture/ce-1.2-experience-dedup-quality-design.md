@@ -1,6 +1,6 @@
 # CE-1.2 Experience Deduplication & Quality Governance
 
-Status: CE-1.2.2.1 schema/model support and CE-1.2.2.2 v2 runtime write path implemented on PR #30; PostgreSQL end-to-end coverage authored, CI validation pending. ExperienceAssessment and Skill Candidate promotion remain unimplemented
+Status: CE-1.2.2.1 schema/model support and CE-1.2.2.2 v2 runtime write path implemented on PR #30; PostgreSQL end-to-end coverage authored but not executed on the current head. CE-1.2.3 is specified separately; ExperienceAssessment persistence/API and Skill Candidate workflow remain unimplemented
 Parent: CE-1 Capability Evolution Engine
 Scope: exact deduplication, provenance-preserving observations, deterministic quality assessment
 
@@ -135,7 +135,7 @@ A PostgreSQL integration test now exercises two concurrent Runs converging on on
 
 An isolated pure-function module now exists at `services/api/src/orgos_api/experience_fingerprint.py`. It defines `FINGERPRINT_VERSION = 2`, deterministic canonical JSON/SHA-256 helpers, strict normalization of the allowlisted pattern fields (`experience_type`, terminal `outcome`, sorted/deduplicated `tool_codes`), and the owner-scoped identity tuple including `owner_actor_type` and fingerprint version. Golden tests pin a known v2 digest and cover order independence, duplicate tool-code elimination, unsupported values, non-normalized payload rejection, and owner identity validation.
 
-This module is deliberately not called by the extractor or persistence service yet. It does not change existing v1 fingerprints, write v2 records, or enable cross-Run canonical upsert. The next implementation gate remains an additive Occurrence observation schema and migration, followed by dual-read/explicit version persistence and integration tests.
+The v2 canonicalizer is now used by the deterministic extractor and persistence service. New extraction jobs use the `ce1-deterministic-v2` namespace and persist versioned canonical Experience records plus immutable Run-specific Occurrence observations. Existing v1 records remain readable and are not rewritten or merged. The remaining gate is validation of the full PostgreSQL concurrency/replay suite and migration round-trip on one CI head.
 
 ### Current extractor compatibility and v2 semantic split
 
@@ -168,7 +168,7 @@ Because the current extractor's `details_json` is observation-heavy, a safe roll
 - Only a newly created canonical Experience receives initial `pending_review`. A duplicate observation never resets or otherwise changes an existing review state. `accepted`, `rejected`, and `archived` content and lifecycle fields remain untouched.
 - The worker's current lease fencing, Run revocation lock, and identity revocation lock remain the commit boundary. Canonical upsert, Occurrence, Evidence, audit events, and extraction-job finalization commit atomically.
 
-The current deterministic extractor includes run outcome and counters in its `details_json`; these are observations, not necessarily stable reusable pattern semantics. CE-1.2.2 must explicitly decide which fields define the reusable pattern and which belong only to occurrence-level observation before enabling cross-Run reuse. Until that distinction is implemented and covered by golden vectors, do not switch on canonical dedup for the current extractor output.
+The v2 extractor now separates reusable pattern semantics from Run-specific observations as specified above. The pattern fingerprint covers normalized experience type, terminal outcome, and sorted distinct allowlisted tool codes; counters and event sequence remain in the versioned Occurrence observation. Cross-Run canonical upsert is implemented behind the v2 partial unique index. Do not treat this implementation as validated until the pending PostgreSQL concurrency and replay tests execute successfully on the same head.
 ## 5. Deterministic quality policy
 
 Quality assessment must be explainable and must not pretend to be statistically calibrated before there is a labeled evaluation corpus.
@@ -242,10 +242,10 @@ Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occur
 - Evidence reads resolve the owning Occurrence, verify its organization and Experience, verify the referenced Run belongs to the recorded Agent, and then validate the exact Run/Event/Deliverable hash.
 - Evidence API reads expose `occurrence_id` for traceability.
 
-The current Experience creation model still produces one canonical Experience per extraction-job fingerprint. Cross-Run canonical deduplication is not enabled. Occurrences are therefore preserved without merging Experience content or review state. Quality Assessment and Skill Candidate workflows remain unimplemented.
+New v2 writes now converge on an owner/Agent/type-scoped canonical Experience across Runs while retaining one immutable Occurrence and its Evidence per source Run. Historical v1 rows remain isolated and are not merged. Quality Assessment persistence and Skill Candidate workflows remain unimplemented.
 
 The migrations and code changes have been committed to the Draft PR. CI run #974 passed on commit `1b925e4`, including PostgreSQL upgrade/check, the full pytest suite, Web build, Compose Smoke, and Desktop packaging. A follow-up CI step exercises downgrade from `0025_evidence_occurrence` through `0024_experience_occurrences` to `0023_experience_foundation`, then upgrades to head and reruns `alembic check`. The first execution exposed that the downgrade path assumed a constraint name rather than resolving the live constraint by columns. The first downgrade correction then exposed a second naming-convention issue: the ownership foreign key name also differed from the literal passed to Alembic. Downgrade now resolves both the occurrence-scoped unique constraint and the composite ownership foreign key by their actual constrained/referred columns through schema inspection. The corrected round-trip is pending CI and is not yet claimed as passed.
 
 ### CE-1.2.2.1 versioned fingerprint namespace migration
 
-Alembic revision `0029_experience_fingerprint_v2` adds non-null `fingerprint_version` columns to Experience and Occurrence. Existing rows are assigned version 1 without rewriting their fingerprints or content hashes. The Experience table receives a PostgreSQL partial unique index over the full canonical owner/Agent/type/version/fingerprint tuple, restricted to version 2. This deliberately leaves legacy v1 duplicates intact and avoids speculative historical merges. Occurrence replay idempotency is enforced by a unique index over `(extraction_job_id, fingerprint_version, fingerprint)`; the previous non-unique lookup index is replaced. Both version columns are constrained to the supported values 1 and 2. The current extractor continues writing v1 until the separate CE-1.2.2.2 persistence integration is validated.
+Alembic revision `0029_experience_fingerprint_v2` adds non-null `fingerprint_version` columns to Experience and Occurrence. Existing rows are assigned version 1 without rewriting their fingerprints or content hashes. The Experience table receives a PostgreSQL partial unique index over the full canonical owner/Agent/type/version/fingerprint tuple, restricted to version 2. This deliberately leaves legacy v1 duplicates intact and avoids speculative historical merges. Occurrence replay idempotency is enforced by a unique index over `(extraction_job_id, fingerprint_version, fingerprint)`; the previous non-unique lookup index is replaced. Both version columns are constrained to the supported values 1 and 2. New extraction jobs now write v2 through the CE-1.2.2.2 persistence path. Historical v1 records and jobs remain in the v1 namespace; no in-place rewrite or automatic merge is performed.
