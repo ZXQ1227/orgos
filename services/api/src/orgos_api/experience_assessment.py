@@ -73,8 +73,8 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
     normalized["source_run_id"] = _require_text(item["source_run_id"], "occurrence.source_run_id")
     for field in ("fingerprint_version", "observation_schema_version"):
         value = item[field]
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f"occurrence.{field} must be a positive integer")
+        if isinstance(value, bool) or not isinstance(value, int) or value not in ({1, 2} if field == "fingerprint_version" else {1}):
+            raise ValueError(f"occurrence.{field} is unsupported")
     normalized["observation_hash"] = _require_hash(item["observation_hash"], "occurrence.observation_hash")
     observation = item["observation"]
     if not isinstance(observation, dict) or not _REQUIRED_OBSERVATION_FIELDS <= set(observation):
@@ -85,7 +85,7 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
     }
     if set(observation) - allowed:
         raise ValueError("Occurrence observation contains unallowlisted fields")
-    if observation["outcome"] not in _ALLOWED_OUTCOMES:
+    if not isinstance(observation["outcome"], str) or observation["outcome"] not in _ALLOWED_OUTCOMES:
         raise ValueError("Occurrence observation has an unsupported outcome")
     for field in ("attempt_count", "retry_event_count", "failed_tool_event_count"):
         value = observation[field]
@@ -114,10 +114,10 @@ def _normalize_evidence(item: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(item)
     for field in ("id", "occurrence_id", "source_id"):
         normalized[field] = _require_text(item[field], f"evidence.{field}")
-    if item["source_type"] not in _ALLOWED_SOURCE_TYPES:
+    if not isinstance(item["source_type"], str) or item["source_type"] not in _ALLOWED_SOURCE_TYPES:
         raise ValueError("Evidence has an unsupported source type")
     normalized["source_hash"] = _require_hash(item["source_hash"], "evidence.source_hash")
-    if item["verification_status"] not in {"verified", "missing", "mismatch"}:
+    if not isinstance(item["verification_status"], str) or item["verification_status"] not in {"verified", "missing", "mismatch"}:
         raise ValueError("Evidence verification status is invalid")
     return normalized
 
@@ -134,6 +134,9 @@ def build_occurrence_set_snapshot(
         _normalize_occurrence(item)
         for item in _unique_snapshots(occurrences, id_field="id", label="occurrence")
     ]
+    run_ids = [item["source_run_id"] for item in normalized_occurrences]
+    if len(run_ids) != len(set(run_ids)):
+        raise ValueError("Occurrence snapshot contains duplicate source Run identities")
     occurrence_ids = {item["id"] for item in normalized_occurrences}
     normalized_evidence = [
         _normalize_evidence(item)
@@ -234,9 +237,9 @@ def evaluate_experience_quality(
         "source_diversity": 10,
         "consistency": 20,
     }
-    score = 0 if integrity_status == "failed" else round(
-        sum(dimensions[key] * weight for key, weight in weights.items()) / 100
-    )
+    weighted_score = sum(dimensions[key] * weight for key, weight in weights.items())
+    # Explicit half-up rounding avoids Python banker-rounding at .5 boundaries.
+    score = 0 if integrity_status == "failed" else (weighted_score + 50) // 100
     result = {
         "assessment_schema_version": ASSESSMENT_SCHEMA_VERSION,
         "scoring_policy_version": scoring_policy_version,

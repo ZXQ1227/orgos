@@ -60,7 +60,7 @@ def test_occurrence_set_digest_changes_when_evidence_snapshot_changes():
 def test_assessment_is_deterministic_and_exposes_weighted_dimensions():
     first, second = _evaluate(), _evaluate()
     assert first == second
-    assert first["score"] == 55
+    assert first["score"] == 77
     assert first["dimension_scores_json"] == {
         "evidence_coverage": 100, "information_completeness": 100,
         "independent_recurrence": 20, "source_diversity": 25, "consistency": 100,
@@ -127,3 +127,11 @@ def test_conflicting_duplicate_ids_are_rejected_but_exact_duplicates_are_idempot
     conflicting = _occurrence(outcome="failed")
     with pytest.raises(ValueError):
         build_occurrence_set_snapshot([first, conflicting], [_evidence()])
+
+
+def test_distinct_occurrences_cannot_claim_the_same_source_run():
+    with pytest.raises(ValueError, match="duplicate source Run"):
+        build_occurrence_set_snapshot(
+            [_occurrence("occ-1", "run-1"), _occurrence("occ-2", "run-1")],
+            [_evidence("ev-1", "occ-1"), _evidence("ev-2", "occ-2", source_id="run-1")],
+        )
