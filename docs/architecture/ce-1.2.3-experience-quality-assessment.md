@@ -151,3 +151,12 @@ Migration `0030_experience_assessments` adds an immutable assessment snapshot ta
 The table stores the deterministic score, dimension breakdown, explainable signals, bounded evidence snapshot, integrity status, and assessor provenance. Check constraints bound versions, hashes, score range, integrity status, and assessor type. A PostgreSQL trigger rejects UPDATE operations. Parent Experience retention may still cascade-delete its assessment history; this is not an externally immutable ledger.
 
 The ORM model and read-only Pydantic schema are present. No assessment creation service, API, scoring evaluator, or automatic Skill Candidate action is included in this slice. Metadata/schema tests are authored but have not been executed against PostgreSQL or the repository test suite.
+
+
+## 11. CE-1.2.3.2 deterministic evaluator implementation
+
+Module `orgos_api.experience_assessment` provides a pure deterministic assessment function and bounded occurrence/evidence snapshot builder. The snapshot is canonicalized, sorted by stable identifiers, exact duplicate rows are collapsed, conflicting duplicate identifiers fail closed, and evidence references outside the assessed occurrence set are rejected.
+
+The evaluator verifies the observation hash against its schema version, checks evidence source-hash shape and trusted internal verification status, computes five weighted dimensions (coverage 30%, information completeness 20%, independent recurrence 20%, source diversity 10%, consistency 20%), and emits contradiction signals for mismatched outcomes, conflicting terminal events, and conflicting hashes for the same source identity. Failed evidence integrity hard-zeros the score; incomplete evidence remains visibly incomplete and cannot be treated as verified.
+
+This is a pure evaluator, not yet a database verifier or API. Verification status is an internal trusted input, never a client field. The next slice must load source records under owner/Agent/organization authorization and derive verification status through source adapters before calling this function. Unit tests are authored but have not been executed.
