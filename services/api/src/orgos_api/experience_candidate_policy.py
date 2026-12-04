@@ -24,8 +24,10 @@ class CandidateEligibilityPolicy(BaseModel):
     allowed_scoring_policy_versions: tuple[str, ...] = Field(min_length=1, max_length=20)
     created_by_issuer: str = Field(min_length=1, max_length=120)
     created_by_subject_id: str = Field(min_length=1, max_length=200)
+    created_by_actor_type: Literal["human"] = "human"
     approved_by_issuer: str | None = Field(default=None, max_length=120)
     approved_by_subject_id: str | None = Field(default=None, max_length=200)
+    approved_by_actor_type: Literal["human"] | None = None
 
     @model_validator(mode="after")
     def validate_policy_governance(self):
@@ -39,14 +41,25 @@ class CandidateEligibilityPolicy(BaseModel):
         ):
             raise ValueError("scoring policy versions must be unique")
         if self.status == "approved":
-            if not self.approved_by_issuer or not self.approved_by_subject_id:
-                raise ValueError("approved policy requires an approver identity")
+            if (
+                not self.approved_by_issuer
+                or not self.approved_by_subject_id
+                or self.approved_by_actor_type != "human"
+            ):
+                raise ValueError("approved policy requires a human approver identity")
             if (
                 self.created_by_issuer == self.approved_by_issuer
                 and self.created_by_subject_id == self.approved_by_subject_id
             ):
                 raise ValueError("policy author cannot approve their own policy")
-        elif self.approved_by_issuer is not None or self.approved_by_subject_id is not None:
+        elif any(
+            value is not None
+            for value in (
+                self.approved_by_issuer,
+                self.approved_by_subject_id,
+                self.approved_by_actor_type,
+            )
+        ):
             raise ValueError("only approved policies may carry an approver identity")
         return self
 
@@ -59,6 +72,14 @@ class CandidateEligibilityDecision(BaseModel):
     eligible: bool
     policy_version: str | None
     reason_codes: tuple[str, ...]
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
 
 
 def evaluate_candidate_eligibility(
@@ -77,6 +98,7 @@ def evaluate_candidate_eligibility(
     assessment_organization_id: UUID,
     assessment_experience_version: int,
     assessment_content_hash: str,
+    assessment_hash: str,
     assessment_occurrence_set_hash: str,
     current_occurrence_set_hash: str,
     occurrence_count: int,
@@ -111,14 +133,16 @@ def evaluate_candidate_eligibility(
     ):
         reasons.append("assessment_experience_version_stale")
     if (
-        not isinstance(experience_content_hash, str)
-        or not experience_content_hash
+        not _is_sha256(experience_content_hash)
+        or not _is_sha256(assessment_content_hash)
         or assessment_content_hash != experience_content_hash
     ):
         reasons.append("assessment_content_hash_stale")
+    if not _is_sha256(assessment_hash):
+        reasons.append("assessment_hash_invalid")
     if (
-        not isinstance(current_occurrence_set_hash, str)
-        or not current_occurrence_set_hash
+        not _is_sha256(current_occurrence_set_hash)
+        or not _is_sha256(assessment_occurrence_set_hash)
         or assessment_occurrence_set_hash != current_occurrence_set_hash
     ):
         reasons.append("assessment_occurrence_set_stale")
@@ -131,6 +155,7 @@ def evaluate_candidate_eligibility(
     if (
         isinstance(occurrence_count, bool)
         or not isinstance(occurrence_count, int)
+        or not 1 <= occurrence_count <= 500
         or occurrence_count < policy.min_occurrences
     ):
         reasons.append("candidate_recurrence_below_policy")

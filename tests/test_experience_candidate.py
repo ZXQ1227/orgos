@@ -181,6 +181,7 @@ def _candidate_policy_payload(**overrides):
         "created_by_subject_id": "policy-author",
         "approved_by_issuer": "orgos",
         "approved_by_subject_id": "policy-reviewer",
+        "approved_by_actor_type": "human",
     }
     payload.update(overrides)
     return payload
@@ -202,6 +203,7 @@ def _candidate_eligibility_inputs(policy):
         "assessment_organization_id": organization_id,
         "assessment_experience_version": 4,
         "assessment_content_hash": "a" * 64,
+        "assessment_hash": "c" * 64,
         "assessment_occurrence_set_hash": "b" * 64,
         "current_occurrence_set_hash": "b" * 64,
         "occurrence_count": 5,
@@ -261,7 +263,7 @@ def test_candidate_policy_rejects_non_approved_policy(status: str) -> None:
     )
 
     policy = CandidateEligibilityPolicy.model_validate(
-        _candidate_policy_payload(status=status, approved_by_issuer=None, approved_by_subject_id=None)
+        _candidate_policy_payload(status=status, approved_by_issuer=None, approved_by_subject_id=None, approved_by_actor_type=None)
     )
     decision = evaluate_candidate_eligibility(
         policy, **_candidate_eligibility_inputs(policy)
@@ -329,3 +331,41 @@ def test_candidate_policy_rejects_organization_scope_mismatch() -> None:
     decision = evaluate_candidate_eligibility(policy, **inputs)
     assert decision.eligible is False
     assert "candidate_policy_scope_mismatch" in decision.reason_codes
+
+
+
+def test_candidate_policy_rejects_non_human_approver() -> None:
+    from orgos_api.experience_candidate_policy import CandidateEligibilityPolicy
+
+    with pytest.raises(ValueError, match="human approver"):
+        CandidateEligibilityPolicy.model_validate(
+            _candidate_policy_payload(approved_by_actor_type=None)
+        )
+
+
+def test_candidate_policy_rejects_malformed_assessment_hashes() -> None:
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(_candidate_policy_payload())
+    inputs = _candidate_eligibility_inputs(policy)
+    inputs["assessment_hash"] = "not-a-sha256"
+    decision = evaluate_candidate_eligibility(policy, **inputs)
+    assert decision.eligible is False
+    assert "assessment_hash_invalid" in decision.reason_codes
+
+
+def test_candidate_policy_rejects_occurrence_counts_outside_snapshot_bound() -> None:
+    from orgos_api.experience_candidate_policy import (
+        CandidateEligibilityPolicy,
+        evaluate_candidate_eligibility,
+    )
+
+    policy = CandidateEligibilityPolicy.model_validate(_candidate_policy_payload())
+    inputs = _candidate_eligibility_inputs(policy)
+    inputs["occurrence_count"] = 501
+    decision = evaluate_candidate_eligibility(policy, **inputs)
+    assert decision.eligible is False
+    assert "candidate_recurrence_below_policy" in decision.reason_codes

@@ -2,13 +2,13 @@
 
 ## Status
 
-CE-1.2.4.1 persistence foundation is implemented on the current branch: Candidate, Revision, and Decision models; read schemas; immutable history/source-binding protections; migration 0031; and forward migration 0032 for exact revision referential integrity. The canonical proposal JSON/hash helper and read-boundary hash verification are implemented.
+CE-1.2.4.1 persistence foundation and bounded inert Proposal contract are implemented. The current branch also contains a pure, versioned Candidate Eligibility Policy contract and evaluator.
 
-The bounded, inert Candidate proposal contract is now defined in API schemas. It rejects unknown/executable fields, requires tool references to be explicitly allowlisted, bounds collection sizes and total canonical payload size to 64 KiB, and stores tool codes only as references. Input fields and JSON output fields use explicit typed declarations; arbitrary nested JSON Schema keywords such as remote references are rejected. Unit coverage includes malformed, unallowlisted, unknown-field, missing-reference, duplicate-field, unsupported-schema-keyword, and oversized proposals.
+The policy evaluator is separate from Experience Assessment scoring. It requires an explicitly approved organization-scoped policy, a different human approver from the policy author, a supported scoring-policy version, a verified deterministic Assessment, an accepted and current Experience snapshot, matching content/occurrence hashes, owner identity match, and explicit recurrence/quality thresholds supplied by the approved policy. It returns stable rejection reason codes and has no persistence or capability-grant side effects.
 
-Candidate write service/API, policy registry, review separation policy, evaluation, publication, and runtime installation remain unimplemented. Candidate creation must remain fail-closed until a versioned Candidate Policy is explicitly configured and approved. Do not infer eligibility from Assessment score alone.
+No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. The evaluator is not yet wired to a persistent policy registry or Candidate write API. Candidate creation therefore remains unavailable and fail-closed. Policy CRUD/approval persistence, transactional Candidate creation, idempotency, and review separation remain pending.
 
-CI run 1124 for commit `40ea4d5` completed successfully across Python, Web, Compose Smoke, and Desktop Package. Run 1125 exposed a Ruff line-length issue, fixed in `5ed7bb5`; Python then passed in run 1126. Run 1127 exposed an unused import in the stricter typed schema, fixed in `216a66d`. The current head's CI run is pending/in progress and must be checked before treating this contract as verified.
+CI run 1128 on commit `9e2ce16` passed Python, Web, Compose Smoke, and Desktop Package. The current policy-evaluator commit requires its own CI run.
 
 ## 1. Purpose and non-goals
 
