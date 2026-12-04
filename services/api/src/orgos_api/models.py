@@ -996,7 +996,7 @@ class SkillCandidate(TimestampMixin, Base):
                 "experience_assessments.scoring_policy_version",
                 "experience_assessments.integrity_status",
             ],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skill_candidates_assessment_snapshot",
         ),
         UniqueConstraint(
