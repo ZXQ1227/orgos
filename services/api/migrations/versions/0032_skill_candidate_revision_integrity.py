@@ -20,6 +20,11 @@ def upgrade() -> None:
         "skill_candidate_revisions",
         ["id", "organization_id", "candidate_id", "revision"],
     )
+    op.drop_constraint(
+        "fk_skill_candidate_decisions_revision_owner",
+        "skill_candidate_decisions",
+        type_="foreignkey",
+    )
     op.create_foreign_key(
         "fk_skill_candidate_decisions_revision_owner",
         "skill_candidate_decisions",
@@ -52,6 +57,14 @@ def downgrade() -> None:
         "fk_skill_candidate_decisions_revision_owner",
         "skill_candidate_decisions",
         type_="foreignkey",
+    )
+    op.create_foreign_key(
+        "fk_skill_candidate_decisions_revision_owner",
+        "skill_candidate_decisions",
+        "skill_candidate_revisions",
+        ["revision_id", "organization_id", "candidate_id"],
+        ["id", "organization_id", "candidate_id"],
+        ondelete="CASCADE",
     )
     op.drop_constraint(
         "uq_skill_candidate_revisions_id_owner_number",
