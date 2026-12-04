@@ -77,7 +77,7 @@ async def test_loader_marks_missing_source_as_mismatch():
 
 @pytest.mark.asyncio
 async def test_loader_rejects_empty_occurrence_set():
-    item, occurrence, run, evidence = _context()
+    item, _, _, _ = _context()
     session = SimpleNamespace(scalars=AsyncMock(return_value=_Rows([])))
     with pytest.raises(ValueError, match="empty or exceeds"):
         await load_assessment_snapshot(session, item)
@@ -85,7 +85,7 @@ async def test_loader_rejects_empty_occurrence_set():
 
 @pytest.mark.asyncio
 async def test_loader_rejects_legacy_occurrence_without_hash():
-    item, occurrence, run, evidence = _context()
+    item, occurrence, _, evidence = _context()
     occurrence.observation_schema_version = 0
     occurrence.observation_hash = None
     session = SimpleNamespace(scalars=AsyncMock(side_effect=[
