@@ -98,7 +98,7 @@ def _audit(
     return AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id=sha256(f"{actor_issuer}\\0{actor_subject_id}".encode("utf-8")).hexdigest(),
+        actor_id=sha256(f"{actor_issuer}\\0{actor_subject_id}".encode()).hexdigest(),
         action=action,
         aggregate_type="skill_candidate_policy",
         aggregate_id=policy_id,
