@@ -74,15 +74,13 @@ An assessment is valid only for the exact Experience version and content hash it
 
 ## 4. Fingerprint and concurrency
 
-Fingerprint v2 is computed from a canonical, normalized payload:
+Fingerprint v2 is computed from a canonical, normalized pattern payload:
 
-- organization ID
-- owner issuer and subject
-- source Agent ID
 - experience type
-- normalized allowlisted details
+- terminal Run outcome
+- sorted, deduplicated allowlisted tool codes
 
-Exclude Run ID, extraction job ID, timestamps, evidence IDs, and display-only title/summary fields. This allows independent Runs to converge on the same pattern while preserving their separate occurrences.
+Organization, owner issuer/subject/actor type, and source Agent are not hashed into the pattern digest. They are explicit columns in the canonical identity tuple and the v2-only unique index. Exclude Run ID, extraction job ID, timestamps, evidence IDs, counters, event ordering, and display-only title/summary fields from the pattern digest. Run-specific counters and event sequences belong to the immutable Occurrence observation. This allows independent Runs in the same owner/Agent namespace to converge on the same pattern while preserving their separate occurrences.
 
 Do not change the existing fingerprint algorithm in place. Introduce a versioned canonicalizer and migration/backfill strategy. During rollout, avoid mixing fingerprint versions in one unique namespace.
 

@@ -6,6 +6,8 @@ def test_occurrence_records_run_scoped_observation_identity() -> None:
     table = ExperienceOccurrence.__table__
 
     assert table.name == "experience_occurrences"
+    assert table.columns["fingerprint_version"].default.arg == 1
+    assert str(table.columns["fingerprint_version"].server_default.arg) == "1"
     assert {
         "organization_id",
         "experience_id",
@@ -51,6 +53,7 @@ def test_v2_canonical_identity_has_a_partial_unique_namespace() -> None:
     table = Experience.__table__
     assert "fingerprint_version" in table.columns
     assert table.columns["fingerprint_version"].default.arg == 1
+    assert str(table.columns["fingerprint_version"].server_default.arg) == "1"
     index = next(
         item for item in table.indexes
         if item.name == "uq_experiences_canonical_identity_v2"
