@@ -174,7 +174,7 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
         })
         # Presentation is pattern-derived, never Run-counter-derived. The
         # variable per-Run counters and event sequence remain in the Occurrence.
-        record["title"] = f"{record['experience_type'].replace('_', ' ').title()}: {outcome}"
+        record["title"] = f"{record['experience_type'].replace('_', ' ').capitalize()}: {outcome}"
         record["summary"] = (
             f"Observed {outcome} with {len(pattern['tool_codes'])} distinct allowlisted tool(s)."
         )
