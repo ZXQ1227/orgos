@@ -63,3 +63,26 @@ class ExperienceRead(BaseModel):
 class ExperienceArchive(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
     expected_version: int = Field(ge=1)
+
+
+class ExperienceAssessmentRead(BaseModel):
+    """Read-only representation of an immutable assessment snapshot."""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    experience_id: UUID
+    experience_version: int
+    content_hash: str
+    occurrence_set_hash: str
+    assessment_schema_version: int
+    scoring_policy_version: str
+    assessment_hash: str
+    score: int = Field(ge=0, le=100)
+    dimension_scores_json: dict
+    signals_json: dict
+    evidence_snapshot_json: dict
+    integrity_status: str = Field(pattern="^(verified|incomplete|failed)$")
+    assessed_by_type: str = Field(pattern="^(system|human)$")
+    assessed_by_id: str
+    assessed_at: datetime

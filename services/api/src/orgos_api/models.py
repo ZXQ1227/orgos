@@ -676,6 +676,7 @@ class Experience(TimestampMixin, Base):
         CheckConstraint("confidence >= 0 AND confidence <= 1"),
         CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
         UniqueConstraint("extraction_job_id", "fingerprint"),
+        UniqueConstraint("id", "organization_id", name="uq_experiences_id_organization"),
         Index(
             "uq_experiences_canonical_identity_v2",
             "organization_id",
@@ -828,5 +829,76 @@ class ExperienceEvidenceRef(Base):
     source_event_type: Mapped[str | None] = mapped_column(String(100))
     source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ExperienceAssessment(Base):
+    """Immutable, version-bound deterministic assessment of an Experience."""
+
+    __tablename__ = "experience_assessments"
+    __table_args__ = (
+        CheckConstraint(
+            "experience_version > 0 AND assessment_schema_version > 0",
+            name="ck_experience_assessments_positive_versions",
+        ),
+        CheckConstraint(
+            "length(content_hash) = 64 AND length(occurrence_set_hash) = 64 "
+            "AND length(assessment_hash) = 64",
+            name="ck_experience_assessments_hash_lengths",
+        ),
+        CheckConstraint(
+            "score >= 0 AND score <= 100",
+            name="ck_experience_assessments_score_range",
+        ),
+        CheckConstraint(
+            "integrity_status IN ('verified', 'incomplete', 'failed')",
+            name="ck_experience_assessments_integrity_status",
+        ),
+        CheckConstraint(
+            "assessed_by_type IN ('system', 'human')",
+            name="ck_experience_assessments_assessor_type",
+        ),
+        ForeignKeyConstraint(
+            ["experience_id", "organization_id"],
+            ["experiences.id", "experiences.organization_id"],
+            ondelete="CASCADE",
+            name="fk_experience_assessments_experience_owner",
+        ),
+        UniqueConstraint(
+            "organization_id",
+            "experience_id",
+            "experience_version",
+            "content_hash",
+            "occurrence_set_hash",
+            "assessment_schema_version",
+            "scoring_policy_version",
+            name="uq_experience_assessments_target_policy",
+        ),
+        Index(
+            "ix_experience_assessments_owner_history",
+            "organization_id",
+            "experience_id",
+            "assessed_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    experience_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    experience_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    occurrence_set_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    assessment_schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    scoring_policy_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    assessment_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    dimension_scores_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    signals_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    evidence_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    integrity_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    assessed_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    assessed_by_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    assessed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

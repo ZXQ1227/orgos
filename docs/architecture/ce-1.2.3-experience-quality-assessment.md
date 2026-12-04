@@ -1,6 +1,6 @@
 # CE-1.2.3 Experience Quality Assessment
 
-Status: Design specified; schema, evaluator, API, and tests are not implemented.
+Status: Assessment ORM, read schema, and migration 0030 implemented on PR #30; evaluator, write/read service, API, and PostgreSQL migration/immutability tests remain pending.
 Parent: CE-1 Capability Evolution Engine
 Depends on: CE-1.2.2.2 versioned canonical Experience, immutable Occurrence observations, and occurrence-scoped Evidence
 
@@ -116,13 +116,13 @@ A synchronous first implementation is acceptable only if bounded by a strict max
 
 ## 8. Implementation sequence and acceptance
 
-1. Add pure input/output schemas and canonical hash helper with golden vectors.
-2. Add immutable ORM model and Alembic migration, including constraints/indexes and downgrade.
+1. Add pure input/output schemas and canonical hash helper with golden vectors. (Read schema added; pure evaluator and hash contract remain pending.)
+2. Add immutable ORM model and Alembic migration, including constraints/indexes and downgrade. (ORM and migration 0030 added; database execution and downgrade validation remain pending.)
 3. Implement bounded evidence snapshot loading and occurrence-set digest.
 4. Implement pure deterministic scoring and contradiction detection.
 5. Add owner-scoped assessment service and API routes; no caller-supplied scoring data.
-6. Add unit, service, API authorization, PostgreSQL immutability/idempotency, and migration round-trip tests.
-7. Update system status and architecture docs only after implementation lands.
+6. Add unit, service, API authorization, PostgreSQL immutability/idempotency, and migration round-trip tests. (Metadata/schema tests authored; PostgreSQL tests remain pending.)
+7. Update system status and architecture docs after each implementation slice.
 
 Acceptance requires:
 - identical inputs produce byte-identical assessment hashes and equivalent scores;
@@ -142,3 +142,12 @@ Acceptance requires:
 - automatic assessment scheduling and re-assessment workers;
 - Candidate generation and Skill release/promotion;
 - cross-Agent sharing or organization-wide Experience pooling.
+
+
+## 10. CE-1.2.3.1 persistence implementation
+
+Migration `0030_experience_assessments` adds an immutable assessment snapshot table. It binds each row to the exact Experience version, canonical content hash, Occurrence-set digest, assessment schema version, and scoring policy version. A composite foreign key binds `experience_id` and `organization_id` together, preventing cross-tenant association. A unique target/policy constraint provides the database idempotency boundary for repeated identical assessment requests.
+
+The table stores the deterministic score, dimension breakdown, explainable signals, bounded evidence snapshot, integrity status, and assessor provenance. Check constraints bound versions, hashes, score range, integrity status, and assessor type. A PostgreSQL trigger rejects UPDATE operations. Parent Experience retention may still cascade-delete its assessment history; this is not an externally immutable ledger.
+
+The ORM model and read-only Pydantic schema are present. No assessment creation service, API, scoring evaluator, or automatic Skill Candidate action is included in this slice. Metadata/schema tests are authored but have not been executed against PostgreSQL or the repository test suite.

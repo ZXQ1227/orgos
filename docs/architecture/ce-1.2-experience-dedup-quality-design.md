@@ -223,7 +223,7 @@ Every migration must have a tested downgrade. Do not combine schema backfill, de
 - A retry of the same extraction job creates neither duplicate Experience nor duplicate occurrence.
 - Cross-owner, cross-Agent, and cross-organization deduplication is impossible.
 - A new occurrence never changes accepted, rejected, or archived content/status implicitly.
-- Assessment records are immutable and tied to the exact version/content hash/policy version.
+- Assessment records are immutable and tied to the exact version/content hash/Occurrence-set digest/policy version.
 - Extraction confidence is not presented as calibrated quality.
 - No Skill is created, published, installed, or enabled by this phase.
 - PostgreSQL migration, downgrade, concurrency, revocation-race, and evidence-integrity tests pass.
@@ -242,7 +242,7 @@ Implemented in migrations `0024_experience_occurrences` and `0025_evidence_occur
 - Evidence reads resolve the owning Occurrence, verify its organization and Experience, verify the referenced Run belongs to the recorded Agent, and then validate the exact Run/Event/Deliverable hash.
 - Evidence API reads expose `occurrence_id` for traceability.
 
-New v2 writes now converge on an owner/Agent/type-scoped canonical Experience across Runs while retaining one immutable Occurrence and its Evidence per source Run. Historical v1 rows remain isolated and are not merged. Quality Assessment persistence and Skill Candidate workflows remain unimplemented.
+New v2 writes now converge on an owner/Agent/type-scoped canonical Experience across Runs while retaining one immutable Occurrence and its Evidence per source Run. Historical v1 rows remain isolated and are not merged. Quality Assessment ORM/schema and persistence migration are implemented on PR #30; assessment evaluator/API and Skill Candidate workflows remain unimplemented.
 
 The migrations and code changes have been committed to the Draft PR. CI run #974 passed on commit `1b925e4`, including PostgreSQL upgrade/check, the full pytest suite, Web build, Compose Smoke, and Desktop packaging. A follow-up CI step exercises downgrade from `0025_evidence_occurrence` through `0024_experience_occurrences` to `0023_experience_foundation`, then upgrades to head and reruns `alembic check`. The first execution exposed that the downgrade path assumed a constraint name rather than resolving the live constraint by columns. The first downgrade correction then exposed a second naming-convention issue: the ownership foreign key name also differed from the literal passed to Alembic. Downgrade now resolves both the occurrence-scoped unique constraint and the composite ownership foreign key by their actual constrained/referred columns through schema inspection. The corrected round-trip is pending CI and is not yet claimed as passed.
 
