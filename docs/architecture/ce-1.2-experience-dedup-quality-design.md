@@ -107,7 +107,7 @@ All identity fields are non-null and compared exactly. The source Agent remains 
 
 Fingerprint v2 is a versioned SHA-256 over a canonical JSON payload containing only the allowlisted, normalized pattern semantics and experience type. It excludes organization/owner/Agent identity because those are explicit columns in the unique key; it also excludes Run/job IDs, timestamps, evidence IDs, and presentation-only title/summary. The algorithm identifier is persisted with both canonical Experience and each Occurrence. Existing v1 fingerprints remain readable and are not rewritten in place.
 
-Before enabling v2 writes, define a deterministic normalizer and golden test vectors. A v2 digest must never be compared with a v1 digest as though they shared a namespace. During backfill, any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
+The v2 rollout prerequisites were completed before the CE-1.2.2.2 write path was enabled: deterministic normalization, golden vectors, explicit fingerprint versioning, and a v2-only uniqueness namespace. A v2 digest must never be compared with a v1 digest as though they shared a namespace. Any ambiguous or conflicting legacy rows remain separate and are surfaced for explicit reconciliation; migration must not guess that two historical rows are equivalent.
 
 ### CE-1.2.2.3 observation schema versioning
 
@@ -141,7 +141,7 @@ The v2 canonicalizer is now used by the deterministic extractor and persistence 
 
 Code inspection of `ce1-deterministic-v1` establishes an important compatibility fact: its current fingerprint input already includes `organization_id`, `owner_issuer`, `owner_subject_id`, `source_agent_id`, `experience_type`, and the entire `details_json`. It does not include `owner_actor_type`. Its content hash includes title, summary, and all details. Therefore the v2 contract above is a deliberate new namespace, not a description of the existing v1 implementation. Do not reinterpret or rewrite stored v1 hashes.
 
-For the current execution/failure extractor, the proposed v2 boundary is:
+For the current execution/failure extractor, the implemented v2 boundary is:
 
 | Data | Canonical Pattern | Run Occurrence |
 | --- | --- | --- |
