@@ -93,3 +93,27 @@ async def test_loader_rejects_legacy_occurrence_without_hash():
     ]))
     with pytest.raises(ValueError, match="Legacy occurrence"):
         await load_assessment_snapshot(session, item)
+
+
+@pytest.mark.asyncio
+async def test_loader_fails_closed_for_unsupported_tool_call_reference():
+    item, occurrence, run, evidence = _context()
+    evidence.source_type = "agent_tool_call"
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]),
+    ]))
+    snapshot = await load_assessment_snapshot(session, item)
+    assert snapshot["evidence"][0]["verification_status"] == "mismatch"
+
+
+@pytest.mark.asyncio
+async def test_loader_uses_bounded_queries_for_occurrences_and_evidence():
+    item, occurrence, run, evidence = _context()
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]),
+    ]))
+    await load_assessment_snapshot(session, item)
+    statements = [call.args[0] for call in session.scalars.await_args_list]
+    assert len(statements) == 3
+    assert "LIMIT" in str(statements[0]).upper()
+    assert "LIMIT" in str(statements[1]).upper()

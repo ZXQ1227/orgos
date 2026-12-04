@@ -152,6 +152,13 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
 
     verified_evidence = []
     for evidence in evidence_rows:
+        if evidence.organization_id != item.organization_id or evidence.experience_id != item.id:
+            verified_evidence.append({
+                "id": str(evidence.id), "occurrence_id": str(evidence.occurrence_id),
+                "source_type": evidence.source_type, "source_id": str(evidence.source_id),
+                "source_hash": evidence.source_hash, "verification_status": "mismatch",
+            })
+            continue
         occurrence = occurrence_by_id.get(evidence.occurrence_id)
         run = runs_by_id.get(occurrence.source_run_id) if occurrence else None
         verified = bool(
@@ -159,6 +166,8 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
             and occurrence.organization_id == item.organization_id
             and occurrence.experience_id == item.id
             and occurrence.source_agent_id == item.source_agent_id
+            and run.organization_id == item.organization_id
+            and run.agent_id == item.source_agent_id
         )
         if verified and evidence.source_type == "agent_run":
             verified = (
@@ -171,7 +180,8 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         elif verified and evidence.source_type == "agent_run_event":
             source = events_by_id.get(evidence.source_id)
             verified = bool(
-                source and source.run_id == occurrence.source_run_id
+                source and source.organization_id == item.organization_id
+                and source.run_id == occurrence.source_run_id
                 and source.event_type == evidence.source_event_type
             )
             if verified:
@@ -183,7 +193,8 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         elif verified and evidence.source_type == "agent_run_deliverable":
             source = deliverables_by_id.get(evidence.source_id)
             verified = bool(
-                source and evidence.source_event_type == "deliverable.reference"
+                source and source.organization_id == item.organization_id
+                and evidence.source_event_type == "deliverable.reference"
                 and source.run_id == occurrence.source_run_id
                 and source.content_hash == evidence.source_hash
             )

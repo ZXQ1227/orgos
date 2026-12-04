@@ -43,3 +43,10 @@ PR #30 is a Draft and is not part of the verified mainline baseline. Its current
 The PR branch now contains a pure deterministic assessment engine and bounded canonical occurrence/evidence snapshot builder. It checks occurrence observation hashes, deduplicates exact snapshot rows, rejects conflicting IDs and duplicate source Run identities, computes five weighted dimensions, and emits contradiction signals. Missing evidence is incomplete; explicit verification mismatch or conflicting hashes for the same source identity is a hard failure that forces score zero.
 
 The engine accepts evidence verification status only as a trusted internal input. The existing Experience read path has a source-reference verifier, but it is not yet reused by an assessment-specific bounded batch loader. No assessment persistence service or HTTP API is wired yet. Unit tests are authored but not executed; no CI result is available for the current PR head.
+
+
+## CE-1.2.3.3 verified assessment snapshot loader (unmerged PR #30)
+
+Implemented `experience_assessment_snapshot.py` with bounded Experience/organization/Agent-scoped Occurrence and EvidenceRef reads, batched current-source loading, and hash/linkage verification for Run, Run Event, and Deliverable evidence. Unsupported Tool Call evidence is marked mismatch. The existing Experience read route now uses the shared verifier. Limits: 500 occurrences and 2,000 evidence references; legacy observations without a supported hash are rejected.
+
+The loader is not yet wired to scoring or persistence. Tests are authored, not executed; no CI result is available for the latest head.

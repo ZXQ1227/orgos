@@ -166,3 +166,12 @@ The information-completeness dimension counts six required observation fields an
 
 
 A conflict where the same source identity is represented by multiple source hashes is classified as failed evidence integrity (and therefore hard-zeros the score), not merely as a soft consistency warning. Any scoring-weight or scoring-rule change requires a new `scoring_policy_version`; historical assessment hashes remain bound to the policy version used at creation.
+
+
+## 12. CE-1.2.3.3 verified snapshot loader
+
+A bounded assessment snapshot loader now queries Occurrences and EvidenceRefs under the exact Experience and organization scope, additionally pinning the Experience source Agent. It rejects empty/oversized occurrence sets, caps occurrence rows at 500 and evidence references at 2,000, and rejects legacy occurrences without a verifiable observation hash.
+
+Source verification is batched: current Runs, Run Events, and Deliverables are loaded in bounded ID sets, then compared with each immutable reference's owner/run linkage and recorded hash. Unsupported `agent_tool_call` references fail closed. The route-level Experience read path now imports the same shared verifier, avoiding a second, divergent implementation.
+
+This slice returns trusted internal verification statuses but does not yet invoke the scorer, persist assessments, or expose assessment endpoints. Unit tests are authored and remain unexecuted.
