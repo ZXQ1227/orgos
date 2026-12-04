@@ -40,9 +40,12 @@ async def test_assessment_persistence_uses_internal_score_and_system_provenance(
     session.execute.assert_awaited_once()
     session.commit.assert_awaited_once()
     statement = session.execute.await_args.args[0]
-    compiled = str(statement.compile(compile_kwargs={"literal_binds": True}))
-    assert "ce1-quality-engine" in compiled
-    assert "80" in compiled
+    inserted_values = {
+        column.name: bind.value for column, bind in statement._values.items()
+    }
+    assert inserted_values["assessed_by_id"] == "ce1-quality-engine"
+    assert inserted_values["assessed_by_type"] == "system"
+    assert inserted_values["score"] == 80
 
 
 @pytest.mark.asyncio
@@ -53,8 +56,8 @@ async def test_assessment_rejects_stale_experience_version(monkeypatch):
         version=2, content_hash="a" * 64,
     )
     current = SimpleNamespace(version=3, content_hash="a" * 64)
-    session = SimpleNamespace(scalar=AsyncMock(return_value=current))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=current), commit=AsyncMock())
     with pytest.raises(Exception) as exc:
         await service.create_or_get_experience_assessment(session, organization_id, stale)
     assert getattr(exc.value, "status_code", None) == 409
-    session.commit.assert_not_awaited() if hasattr(session, "commit") else None
+    session.commit.assert_not_awaited()

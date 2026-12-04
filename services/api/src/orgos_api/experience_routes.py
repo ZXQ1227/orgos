@@ -13,6 +13,7 @@ from orgos_api.experience_schemas import (
     ExperienceExtractionCreate,
     ExperienceExtractionJobRead,
     ExperienceRead,
+    ExperienceAssessmentRead,
 )
 from orgos_api.experience_assessment_service import create_or_get_experience_assessment\nfrom orgos_api.experience_service import (
     archive_experience,
@@ -22,9 +23,7 @@ from orgos_api.experience_assessment_service import create_or_get_experience_ass
     get_owned_job,
     list_owned_experiences,
 )
-from orgos_api.models import (
-    ExperienceEvidenceRef,
-)
+from orgos_api.models import ExperienceAssessment, ExperienceEvidenceRef
 from orgos_api.services import require_organization
 
 router = APIRouter(tags=["capability-evolution"])
