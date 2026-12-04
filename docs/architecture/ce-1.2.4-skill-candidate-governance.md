@@ -2,7 +2,7 @@
 
 ## Status
 
-CE-1.2.4.1 schema/persistence foundation is implemented on the current branch: SkillCandidate, SkillCandidateRevision, SkillCandidateDecision ORM models, read schemas, migration 0031, provenance-bound composite foreign keys, and PostgreSQL immutability/source-binding triggers. API creation/review, candidate policy gate, evaluator, publisher, and runtime installation are not implemented. CE-1.2.3 assessment CI #1081 passed; CE-1.2.3.6 route permission guard CI #1084 passed. Candidate schema CI is pending on its own commit.
+CE-1.2.4.1 schema/persistence foundation is implemented on the current branch: SkillCandidate, SkillCandidateRevision, SkillCandidateDecision ORM models, read schemas, migration 0031, provenance-bound composite foreign keys, PostgreSQL immutability/source-binding triggers, and canonical proposal JSON/hash helpers. API creation/review, candidate policy gate, evaluator, publisher, and runtime installation are not implemented. Candidate proposal hash generation is available as a pure helper; persistence-time hash verification is still pending. The 2026-12-04 CI run for commit `84a38b7` completed all four jobs successfully (Python, Web, Compose Smoke, Desktop Package).
 
 ## 1. Purpose and non-goals
 
@@ -161,7 +161,8 @@ Record structured, non-sensitive events for candidate creation, submission, revi
 - [x] Add database-enforced immutable source binding plus immutable revision/decision updates.
 - [x] Add model/schema regression tests for provenance and actor constraints.
 - [ ] Execute PostgreSQL cross-tenant FK, source-binding immutability, revision/decision immutability, duplicate creation, and downgrade/re-upgrade tests in CI.
-- [ ] Add canonical proposal hash generation and verify it against proposal_json in the service layer; not yet implemented.
+- [x] Add deterministic canonical proposal JSON and SHA-256 helpers with key-order, ordered-step, non-object, and non-finite-value tests.
+- [ ] Verify persisted revision content_hash against proposal_json in the service layer.
 
 **CE-1.2.4.2 Owner-scoped API and human review**
 
