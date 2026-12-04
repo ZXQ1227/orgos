@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 
 import pytest
-from fastapi.testclient import TestClient
 from conftest import reset_test_schema
+from fastapi.testclient import TestClient
 from orgos_api.main import app
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine

@@ -2,8 +2,8 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 from conftest import reset_test_schema
+from fastapi.testclient import TestClient
 from orgos_api.main import app
 from orgos_api.planner import PlannerNotConfiguredError
 from orgos_api.planning_schemas import PlanDraft

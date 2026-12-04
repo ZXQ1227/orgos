@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from conftest import reset_test_schema
+from fastapi.testclient import TestClient
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings

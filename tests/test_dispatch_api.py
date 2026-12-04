@@ -2,8 +2,8 @@ import os
 from collections.abc import Iterator
 
 import pytest
-from fastapi.testclient import TestClient
 from conftest import reset_test_schema
+from fastapi.testclient import TestClient
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.main import app

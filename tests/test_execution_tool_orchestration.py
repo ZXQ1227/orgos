@@ -4,8 +4,8 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from conftest import reset_test_schema
+from fastapi.testclient import TestClient
 from orgos_api.approval_auth import get_approval_actor
 from orgos_api.config import settings
 from orgos_api.database import get_session_factory
