@@ -1,6 +1,6 @@
 # CE-1.2 Experience Deduplication & Quality Governance
 
-Status: CE-1.2.2.1 schema migration and model support committed on PR #30; CI validation pending. V2 writes, cross-Run canonical upsert, ExperienceAssessment, and Skill Candidate promotion remain unimplemented
+Status: CE-1.2.2.1 schema/model support and CE-1.2.2.2 v2 runtime write path implemented on PR #30; CI validation pending. ExperienceAssessment and Skill Candidate promotion remain unimplemented
 Parent: CE-1 Capability Evolution Engine
 Scope: exact deduplication, provenance-preserving observations, deterministic quality assessment
 
@@ -120,6 +120,14 @@ The additive migration `0026_occurrence_observations` adds `observation_json` an
 New extraction writes pass the existing deterministic extractor details through `normalize_occurrence_observation()`, which accepts only the fixed observation keys and validates non-negative integer counters and bounded strings. It accepts up to 10,000 input tool codes and 100,000 event types, stores at most 256 sorted distinct tool codes and the first 500 event types, and records original counts plus explicit truncation flags. High-volume Runs therefore produce a bounded observation rather than failing merely because the display summary exceeds its storage cap. The version-bound canonical SHA-256 of that normalized observation is stored separately. This does not yet remove observation fields from legacy Experience `details_json`, and does not activate Fingerprint v2 or cross-Run deduplication.
 
 Migration `0028_occurrence_guard` adds a database check requiring version 0 rows to have no hash and versioned rows to have a 64-character hash. A PostgreSQL trigger rejects every UPDATE to an occurrence, protecting source identity, observation payload, schema version, and hash from mutation. DELETE remains available for explicit retention and parent-record cascade deletion; this is intentional and means append-only does not mean undeletable. The occurrence payload remains an allowlisted operational summary, not an immutable event ledger. Evidence references remain the authoritative source links and are independently verified against the source Run/Agent and current source hashes. Legacy observation-hash backfill remains deferred.
+
+### CE-1.2.2.2 canonical v2 write path
+
+The Worker now uses extractor version `ce1-deterministic-v2`. It computes the v2 fingerprint only from normalized experience type, terminal outcome, and sorted distinct allowlisted tool codes. The Experience stores this pattern payload and a pattern-derived content hash; run counters, event sequence, and other observation details are stored on the immutable Occurrence.
+
+Persistence uses PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` against the v2 partial unique index, then reads and locks the canonical row. A content-hash mismatch fails closed. On conflict, the existing Experience's title, summary, status, version, and review decision are not updated. Each Run still creates its own Occurrence and evidence references in the same transaction as the fenced extraction-job completion.
+
+This is the first runtime v2 write path. It is not considered validated until Ruff, migration checks, the complete pytest suite, PostgreSQL concurrency tests, and Compose Smoke pass on the same commit. In particular, cross-Run upsert races, per-occurrence evidence verification, replay behavior, and preservation of accepted/rejected/archived states remain explicit test gates.
 
 ### CE-1.2.2.1 implementation boundary
 

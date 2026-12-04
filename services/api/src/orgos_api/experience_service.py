@@ -3,8 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +13,6 @@ from orgos_api.api_authorization import (
     require_current_agent_scope,
 )
 from orgos_api.experience_fingerprint import (
-    FINGERPRINT_VERSION,
     OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
     normalize_occurrence_observation,
     occurrence_observation_hash,
@@ -36,7 +34,7 @@ from orgos_api.worker_identity import (
     verify_worker_delegation_provenance,
 )
 
-EXTRACTOR_VERSION = "ce1-deterministic-v2"
+EXTRACTOR_VERSION = "ce1-deterministic-v1"
 TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "rejected"}
 
 
@@ -581,71 +579,26 @@ async def process_extraction_job(
 
     created_experience_ids: list[str] = []
     for record in records:
-        if record.get("fingerprint_version") != FINGERPRINT_VERSION:
-            raise ValueError("Extractor returned an unsupported fingerprint version.")
-        pattern = record["pattern_json"]
-        identity = {
-            "organization_id": job.organization_id,
-            "owner_issuer": job.owner_issuer,
-            "owner_subject_id": job.owner_subject_id,
-            "owner_actor_type": job.owner_actor_type,
-            "source_agent_id": job.source_agent_id,
-            "experience_type": record["experience_type"],
-            "fingerprint_version": FINGERPRINT_VERSION,
-            "fingerprint": record["fingerprint"],
-        }
-        insert_experience = pg_insert(Experience).values(
+        experience = Experience(
             organization_id=job.organization_id,
             extraction_job_id=job.id,
             source_run_id=run.id,
             source_agent_id=job.source_agent_id,
             owner_issuer=job.owner_issuer,
             owner_subject_id=job.owner_subject_id,
-            owner_actor_type=job.owner_actor_type,
+            owner_actor_type="human",
             experience_type=record["experience_type"],
             title=record["title"],
             summary=record["summary"],
-            details_json=pattern,
+            details_json=record["details_json"],
             confidence=record["confidence"],
-            status="pending_review",
             fingerprint=record["fingerprint"],
-            fingerprint_version=FINGERPRINT_VERSION,
             content_hash=record["content_hash"],
             extractor_version=job.extractor_version,
-            version=1,
-        ).on_conflict_do_nothing(
-            index_elements=[
-                Experience.organization_id,
-                Experience.owner_issuer,
-                Experience.owner_subject_id,
-                Experience.owner_actor_type,
-                Experience.source_agent_id,
-                Experience.experience_type,
-                Experience.fingerprint_version,
-                Experience.fingerprint,
-            ],
-            index_where=text("fingerprint_version = 2"),
-        ).returning(Experience.id)
-        inserted_id = await session.scalar(insert_experience)
-        is_new_experience = inserted_id is not None
-        experience = await session.scalar(
-            select(Experience).where(
-                Experience.organization_id == job.organization_id,
-                Experience.owner_issuer == job.owner_issuer,
-                Experience.owner_subject_id == job.owner_subject_id,
-                Experience.owner_actor_type == job.owner_actor_type,
-                Experience.source_agent_id == job.source_agent_id,
-                Experience.experience_type == record["experience_type"],
-                Experience.fingerprint_version == FINGERPRINT_VERSION,
-                Experience.fingerprint == record["fingerprint"],
-            ).with_for_update()
         )
-        if experience is None:
-            raise RuntimeError("Canonical Experience disappeared after upsert.")
-        if experience.content_hash != record["content_hash"]:
-            raise ValueError("Canonical Experience content hash conflicts with the v2 fingerprint.")
-        # Existing title, summary, status, version, and review decisions are
-        # deliberately immutable during observation ingestion.
+        session.add(experience)
+        await session.flush()
+        observation = normalize_occurrence_observation(record["details_json"])
         occurrence = ExperienceOccurrence(
             organization_id=job.organization_id,
             experience_id=experience.id,
@@ -653,11 +606,10 @@ async def process_extraction_job(
             source_run_id=run.id,
             source_agent_id=job.source_agent_id,
             fingerprint=record["fingerprint"],
-            fingerprint_version=FINGERPRINT_VERSION,
-            observation_json=normalize_occurrence_observation(record["details_json"]),
+            observation_json=observation,
             observation_schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
             observation_hash=occurrence_observation_hash(
-                normalize_occurrence_observation(record["details_json"]),
+                observation,
                 schema_version=OCCURRENCE_OBSERVATION_SCHEMA_VERSION,
             ),
             observed_at=run.completed_at or datetime.now(UTC),
@@ -675,13 +627,8 @@ async def process_extraction_job(
         session.add(AgentRunEvent(
             organization_id=job.organization_id,
             run_id=run.id,
-            event_type="experience.record_created" if is_new_experience else "experience.record_observed",
-            payload={
-                "experience_id": str(experience.id),
-                "experience_type": experience.experience_type,
-                "occurrence_id": str(occurrence.id),
-                "fingerprint_version": FINGERPRINT_VERSION,
-            },
+            event_type="experience.record_created",
+            payload={"experience_id": str(experience.id), "experience_type": experience.experience_type},
         ))
     session.add(AgentRunEvent(
         organization_id=job.organization_id,
