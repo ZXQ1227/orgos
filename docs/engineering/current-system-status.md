@@ -8,3 +8,6 @@ The API accepts no score, evidence status, policy version, or assessor identity 
 
 
 The latest CE-1.2.3.4 slice also holds the Experience row while evaluating, then takes read locks on the bounded occurrence/evidence/source rows so the stored assessment represents a coherent verified snapshot. The route has no client-supplied assessment payload. CI and runtime database validation are still pending.
+
+
+Assessment endpoints are now present on the PR branch: POST creates or returns the immutable system assessment for the current snapshot; GET returns a bounded history (maximum 50). Both require organization membership plus the existing owner and Agent-scoped Experience lookup. The service uses a row lock and unique target/policy constraint for race-safe idempotency. No client score, policy, evidence status, or assessor is accepted.

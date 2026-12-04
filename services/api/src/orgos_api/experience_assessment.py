@@ -255,14 +255,9 @@ def evaluate_experience_quality(
         "source_diversity": diversity,
         "consistency": consistency,
     }
-    weights = {
-        "evidence_coverage": 30,
-        "information_completeness": 20,
-        "independent_recurrence": 20,
-        "source_diversity": 10,
-        "consistency": 20,
-    }
-    weighted_score = sum(dimensions[key] * weight for key, weight in weights.items())
+    weighted_score = sum(
+        dimensions[key] * weight for key, weight in _DIMENSION_WEIGHTS.items()
+    )
     # Explicit half-up rounding avoids Python banker-rounding at .5 boundaries.
     score = 0 if integrity_status == "failed" else (weighted_score + 50) // 100
     result = {

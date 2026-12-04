@@ -8,3 +8,6 @@ A history endpoint returns at most 50 assessments for the same owner-authorized 
 
 
 Snapshot consistency: assessment creation holds the canonical Experience row lock and takes read locks on the bounded Occurrence, EvidenceRef, Run, Run Event, and Deliverable rows while the snapshot is verified and persisted. This prevents a source mutation from racing the assessment's verification window. The assessment itself remains an immutable point-in-time record.
+
+
+The POST assessment operation is idempotent for a fixed Experience version, content hash, occurrence-set hash, assessment schema, and scoring policy. The database unique constraint is the final concurrency guard. The GET history operation is owner/Agent-scoped and caps page size at 50. API input contains no scoring or verification fields.
