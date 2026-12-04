@@ -216,6 +216,7 @@ def _candidate_eligibility_inputs(policy):
 
 def test_candidate_policy_is_fail_closed_when_unconfigured() -> None:
     from uuid import uuid4
+
     from orgos_api.experience_candidate_policy import evaluate_candidate_eligibility
 
     decision = evaluate_candidate_eligibility(
@@ -233,6 +234,7 @@ def test_candidate_policy_is_fail_closed_when_unconfigured() -> None:
         assessment_organization_id=uuid4(),
         assessment_experience_version=1,
         assessment_content_hash="a" * 64,
+        assessment_hash="c" * 64,
         assessment_occurrence_set_hash="b" * 64,
         current_occurrence_set_hash="b" * 64,
         occurrence_count=10,
@@ -263,7 +265,12 @@ def test_candidate_policy_rejects_non_approved_policy(status: str) -> None:
     )
 
     policy = CandidateEligibilityPolicy.model_validate(
-        _candidate_policy_payload(status=status, approved_by_issuer=None, approved_by_subject_id=None, approved_by_actor_type=None)
+        _candidate_policy_payload(
+            status=status,
+            approved_by_issuer=None,
+            approved_by_subject_id=None,
+            approved_by_actor_type=None,
+        )
     )
     decision = evaluate_candidate_eligibility(
         policy, **_candidate_eligibility_inputs(policy)
@@ -320,6 +327,7 @@ def test_candidate_policy_returns_stable_rejection_reasons(
 
 def test_candidate_policy_rejects_organization_scope_mismatch() -> None:
     from uuid import uuid4
+
     from orgos_api.experience_candidate_policy import (
         CandidateEligibilityPolicy,
         evaluate_candidate_eligibility,
