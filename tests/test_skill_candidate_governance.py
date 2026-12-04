@@ -3,8 +3,6 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 from orgos_api.experience_schemas import (
     SkillCandidateDecisionRead,
@@ -12,6 +10,8 @@ from orgos_api.experience_schemas import (
     SkillCandidateRevisionRead,
 )
 from orgos_api.models import SkillCandidate, SkillCandidateDecision, SkillCandidateRevision
+from pydantic import ValidationError
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 
 def test_skill_candidate_binds_exact_experience_and_assessment_provenance() -> None:
