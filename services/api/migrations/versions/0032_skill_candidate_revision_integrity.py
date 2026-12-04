@@ -1,11 +1,11 @@
 """Enforce exact Skill Candidate revision references.
 
-Revision ID: 0032_skill_candidate_revision_integrity
+Revision ID: 0032_candidate_rev_integrity
 Revises: 0031_skill_candidate_governance
 """
 from alembic import op
 
-revision = "0032_skill_candidate_revision_integrity"
+revision = "0032_candidate_rev_integrity"
 down_revision = "0031_skill_candidate_governance"
 branch_labels = None
 depends_on = None
