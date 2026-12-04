@@ -73,7 +73,8 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
     normalized["source_run_id"] = _require_text(item["source_run_id"], "occurrence.source_run_id")
     for field in ("fingerprint_version", "observation_schema_version"):
         value = item[field]
-        if isinstance(value, bool) or not isinstance(value, int) or value not in ({1, 2} if field == "fingerprint_version" else {1}):
+        supported_versions = {1, 2} if field == "fingerprint_version" else {1}
+        if isinstance(value, bool) or not isinstance(value, int) or value not in supported_versions
             raise ValueError(f"occurrence.{field} is unsupported")
     normalized["observation_hash"] = _require_hash(item["observation_hash"], "occurrence.observation_hash")
     observation = item["observation"]
@@ -100,7 +101,11 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
     for count_field, values_field in (("tool_code_count", "tool_codes"), ("event_type_count", "event_types")):
         if count_field in observation:
             count = observation[count_field]
-            if isinstance(count, bool) or not isinstance(count, int) or count < len(observation[values_field]):
+            if (
+                isinstance(count, bool)
+                or not isinstance(count, int)
+                or count < len(observation[values_field])
+            ):
                 raise ValueError(f"Occurrence observation {count_field} is invalid")
     for truncated_field in ("tool_codes_truncated", "event_types_truncated"):
         if truncated_field in observation and not isinstance(observation[truncated_field], bool):
@@ -125,7 +130,10 @@ def _normalize_evidence(item: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(item["source_type"], str) or item["source_type"] not in _ALLOWED_SOURCE_TYPES:
         raise ValueError("Evidence has an unsupported source type")
     normalized["source_hash"] = _require_hash(item["source_hash"], "evidence.source_hash")
-    if not isinstance(item["verification_status"], str) or item["verification_status"] not in {"verified", "missing", "mismatch"}:
+    if (
+        not isinstance(item["verification_status"], str)
+        or item["verification_status"] not in {"verified", "missing", "mismatch"}
+    ):
         raise ValueError("Evidence verification status is invalid")
     return normalized
 
@@ -167,7 +175,11 @@ def evaluate_experience_quality(
     scoring_policy_version: str = SCORING_POLICY_VERSION,
 ) -> dict[str, Any]:
     """Return a deterministic assessment; verification status is trusted internal input."""
-    if isinstance(experience_version, bool) or not isinstance(experience_version, int) or experience_version < 1:
+    if (
+        isinstance(experience_version, bool)
+        or not isinstance(experience_version, int)
+        or experience_version < 1
+    ):
         raise ValueError("experience_version must be a positive integer")
     content_hash = _require_hash(content_hash, "content_hash")
     if not isinstance(expected_outcome, str) or expected_outcome not in _ALLOWED_OUTCOMES:
@@ -265,7 +277,9 @@ def evaluate_experience_quality(
         "signals_json": {
             "contradictions": contradictions,
             "occurrence_count": len(occurrence_rows),
-            "verified_evidence_count": sum(1 for row in evidence_rows if row["verification_status"] == "verified"),
+            "verified_evidence_count": sum(
+                1 for row in evidence_rows if row["verification_status"] == "verified"
+            ),
             "missing_evidence_count": len(missing_evidence),
             "unreferenced_occurrence_count": len(unreferenced_occurrences),
         },

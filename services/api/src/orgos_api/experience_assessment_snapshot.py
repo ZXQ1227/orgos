@@ -104,7 +104,10 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         select(ExperienceEvidenceRef).where(
             ExperienceEvidenceRef.experience_id == item.id,
             ExperienceEvidenceRef.organization_id == item.organization_id,
-        ).order_by(ExperienceEvidenceRef.id).limit(MAX_ASSESSMENT_EVIDENCE_REFS + 1).with_for_update(read=True)
+        )
+        .order_by(ExperienceEvidenceRef.id)
+        .limit(MAX_ASSESSMENT_EVIDENCE_REFS + 1)
+        .with_for_update(read=True)
     )
     evidence_rows = list(evidence_result.all())
     if len(evidence_rows) > MAX_ASSESSMENT_EVIDENCE_REFS:

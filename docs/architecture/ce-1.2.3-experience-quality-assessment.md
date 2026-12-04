@@ -5,3 +5,6 @@
 The assessment endpoint accepts no request body. The route first enforces organization membership and calls the existing owner/Agent-scoped Experience lookup. The service locks the Experience row, rejects a stale version/content hash, loads the verified snapshot, and calculates the assessment internally. Persistence uses the immutable assessment table and its unique target/policy constraint; repeated identical requests return the existing row. The assessor is system identity `ce1-quality-engine`.
 
 A history endpoint returns at most 50 assessments for the same owner-authorized Experience. Neither endpoint mutates Experience review state or creates/promotes a Skill. Tests are authored and remain unexecuted.
+
+
+Snapshot consistency: assessment creation holds the canonical Experience row lock and takes read locks on the bounded Occurrence, EvidenceRef, Run, Run Event, and Deliverable rows while the snapshot is verified and persisted. This prevents a source mutation from racing the assessment's verification window. The assessment itself remains an immutable point-in-time record.
