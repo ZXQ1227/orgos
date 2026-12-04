@@ -162,7 +162,8 @@ Record structured, non-sensitive events for candidate creation, submission, revi
 - [x] Add model/schema regression tests for provenance and actor constraints.
 - [ ] Execute PostgreSQL cross-tenant FK, source-binding immutability, revision/decision immutability, duplicate creation, and downgrade/re-upgrade tests in CI.
 - [x] Add deterministic canonical proposal JSON and SHA-256 helpers with key-order, ordered-step, non-object, and non-finite-value tests.
-- [ ] Verify persisted revision content_hash against proposal_json in the service layer.
+- [x] Verify the canonical proposal hash in the read schema so mismatched persisted content is rejected at the API serialization boundary.
+- [ ] Enforce canonical proposal hash at revision creation/persistence in the service layer.
 
 **CE-1.2.4.2 Owner-scoped API and human review**
 
