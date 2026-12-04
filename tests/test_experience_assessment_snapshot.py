@@ -67,7 +67,7 @@ async def test_loader_verifies_source_rows_and_returns_trusted_status():
 
 @pytest.mark.asyncio
 async def test_loader_marks_missing_source_as_mismatch():
-    item, occurrence, run, evidence = _context()
+    item, occurrence, _, evidence = _context()
     session = SimpleNamespace(scalars=AsyncMock(side_effect=[
         _Rows([occurrence]), _Rows([evidence]), _Rows([]),
     ]))
@@ -85,7 +85,7 @@ async def test_loader_rejects_empty_occurrence_set():
 
 @pytest.mark.asyncio
 async def test_loader_rejects_legacy_occurrence_without_hash():
-    item, occurrence, _, evidence = _context()
+    item, occurrence, run, evidence = _context()
     occurrence.observation_schema_version = 0
     occurrence.observation_hash = None
     session = SimpleNamespace(scalars=AsyncMock(side_effect=[
