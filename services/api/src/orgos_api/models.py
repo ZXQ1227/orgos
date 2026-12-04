@@ -80,6 +80,9 @@ class Role(TimestampMixin, Base):
 
 class AgentInstance(TimestampMixin, Base):
     __tablename__ = "agent_instances"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_agent_instances_id_organization"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     organization_id: Mapped[UUID] = mapped_column(
@@ -677,6 +680,11 @@ class Experience(TimestampMixin, Base):
         CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
         UniqueConstraint("extraction_job_id", "fingerprint"),
         UniqueConstraint("id", "organization_id", name="uq_experiences_id_organization"),
+        UniqueConstraint(
+            "id", "organization_id", "owner_issuer", "owner_subject_id",
+            "owner_actor_type", "source_agent_id",
+            name="uq_experiences_candidate_provenance",
+        ),
         Index(
             "uq_experiences_canonical_identity_v2",
             "organization_id",
@@ -883,6 +891,11 @@ class ExperienceAssessment(Base):
             "scoring_policy_version",
             name="uq_experience_assessments_target_policy",
         ),
+        UniqueConstraint(
+            "id", "organization_id", "experience_id", "experience_version",
+            "content_hash", "occurrence_set_hash", "assessment_hash",
+            name="uq_experience_assessments_candidate_source",
+        ),
         Index(
             "ix_experience_assessments_owner_history",
             "organization_id",
@@ -909,5 +922,217 @@ class ExperienceAssessment(Base):
     assessed_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
     assessed_by_id: Mapped[str] = mapped_column(String(200), nullable=False)
     assessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SkillCandidate(TimestampMixin, Base):
+    """Non-executable proposal bound to one exact Experience and Assessment snapshot."""
+
+    __tablename__ = "skill_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'in_review', 'approved_for_evaluation', 'rejected', 'superseded')",
+            name="ck_skill_candidates_status",
+        ),
+        CheckConstraint(
+            "length(trim(candidate_policy_version)) > 0 AND "
+            "length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0",
+            name="ck_skill_candidates_provenance_nonempty",
+        ),
+        CheckConstraint(
+            "source_experience_version > 0 AND source_assessment_schema_version > 0 "
+            "AND current_revision > 0",
+            name="ck_skill_candidates_positive_versions",
+        ),
+        CheckConstraint(
+            "length(source_content_hash) = 64 AND length(source_occurrence_set_hash) = 64 "
+            "AND length(source_assessment_hash) = 64",
+            name="ck_skill_candidates_source_hash_lengths",
+        ),
+        CheckConstraint(
+            "source_integrity_status = 'verified'",
+            name="ck_skill_candidates_verified_source_only",
+        ),
+        CheckConstraint(
+            "length(trim(created_by_issuer)) > 0 AND "
+            "length(trim(created_by_subject_id)) > 0 AND created_by_actor_type = 'human'",
+            name="ck_skill_candidates_human_creator",
+        ),
+        CheckConstraint(
+            "length(trim(source_scoring_policy_version)) > 0",
+            name="ck_skill_candidates_scoring_policy_nonempty",
+        ),
+        ForeignKeyConstraint(
+            [
+                "experience_id", "organization_id", "owner_issuer",
+                "owner_subject_id", "owner_actor_type", "source_agent_id",
+            ],
+            [
+                "experiences.id", "experiences.organization_id", "experiences.owner_issuer",
+                "experiences.owner_subject_id", "experiences.owner_actor_type",
+                "experiences.source_agent_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_skill_candidates_experience_provenance",
+        ),
+        ForeignKeyConstraint(
+            [
+                "assessment_id", "organization_id", "experience_id",
+                "source_experience_version", "source_content_hash",
+                "source_occurrence_set_hash", "source_assessment_hash",
+            ],
+            [
+                "experience_assessments.id", "experience_assessments.organization_id",
+                "experience_assessments.experience_id",
+                "experience_assessments.experience_version",
+                "experience_assessments.content_hash",
+                "experience_assessments.occurrence_set_hash",
+                "experience_assessments.assessment_hash",
+            ],
+            ondelete="RESTRICT",
+            name="fk_skill_candidates_assessment_snapshot",
+        ),
+        UniqueConstraint(
+            "organization_id", "experience_id", "assessment_id", "candidate_policy_version",
+            name="uq_skill_candidates_source_policy",
+        ),
+        UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
+        Index(
+            "ix_skill_candidates_owner_status_created",
+            "organization_id", "owner_issuer", "owner_subject_id", "status", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    experience_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    assessment_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_agent_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    source_experience_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_occurrence_set_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_assessment_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_assessment_schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_scoring_policy_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    source_integrity_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    candidate_policy_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="draft", server_default="draft", nullable=False
+    )
+    current_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    created_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_by_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SkillCandidateRevision(Base):
+    """Immutable, content-addressed, non-executable Skill Candidate proposal revision."""
+
+    __tablename__ = "skill_candidate_revisions"
+    __table_args__ = (
+        CheckConstraint("revision > 0 AND schema_version > 0", name="ck_skill_candidate_revisions_versions"),
+        CheckConstraint("length(content_hash) = 64", name="ck_skill_candidate_revisions_hash_length"),
+        CheckConstraint(
+            "length(trim(created_by_issuer)) > 0 AND "
+            "length(trim(created_by_subject_id)) > 0 AND created_by_actor_type = 'human'",
+            name="ck_skill_candidate_revisions_human_author",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_revisions_candidate_owner",
+        ),
+        UniqueConstraint(
+            "candidate_id", "organization_id", "revision",
+            name="uq_skill_candidate_revisions_number",
+        ),
+        UniqueConstraint(
+            "id", "organization_id", "candidate_id",
+            name="uq_skill_candidate_revisions_id_owner",
+        ),
+        Index(
+            "ix_skill_candidate_revisions_candidate_created",
+            "organization_id", "candidate_id", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    proposal_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_by_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SkillCandidateDecision(Base):
+    """Append-only human decision/audit record for a specific candidate revision."""
+
+    __tablename__ = "skill_candidate_decisions"
+    __table_args__ = (
+        CheckConstraint(
+            "decision_type IN ('submitted', 'approved_for_evaluation', 'rejected', 'superseded')",
+            name="ck_skill_candidate_decisions_type",
+        ),
+        CheckConstraint("expected_revision > 0", name="ck_skill_candidate_decisions_revision"),
+        CheckConstraint(
+            "length(trim(actor_issuer)) > 0 AND length(trim(actor_subject_id)) > 0 "
+            "AND actor_type = 'human'",
+            name="ck_skill_candidate_decisions_human_actor",
+        ),
+        CheckConstraint(
+            "decision_type != 'rejected' OR length(trim(coalesce(reason, ''))) > 0",
+            name="ck_skill_candidate_decisions_rejection_reason",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_decisions_candidate_owner",
+        ),
+        ForeignKeyConstraint(
+            ["revision_id", "organization_id", "candidate_id"],
+            [
+                "skill_candidate_revisions.id",
+                "skill_candidate_revisions.organization_id",
+                "skill_candidate_revisions.candidate_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_decisions_revision_owner",
+        ),
+        Index(
+            "ix_skill_candidate_decisions_history",
+            "organization_id", "candidate_id", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    expected_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    actor_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    actor_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -2,7 +2,7 @@
 
 ## Status
 
-Design decision for the next CE-1 increment. No candidate ORM, migration, API, evaluator, publisher, or runtime installation behavior is implemented by this document. CE-1.2.3 assessment is implemented; CI #1081 passed on its exact head. CE-1.2.3.6 route permission guard is committed separately and awaits CI #1084.
+CE-1.2.4.1 schema/persistence foundation is implemented on the current branch: SkillCandidate, SkillCandidateRevision, SkillCandidateDecision ORM models, read schemas, migration 0031, provenance-bound composite foreign keys, and PostgreSQL immutability/source-binding triggers. API creation/review, candidate policy gate, evaluator, publisher, and runtime installation are not implemented. CE-1.2.3 assessment CI #1081 passed; CE-1.2.3.6 route permission guard CI #1084 passed. Candidate schema CI is pending on its own commit.
 
 ## 1. Purpose and non-goals
 
@@ -156,10 +156,12 @@ Record structured, non-sensitive events for candidate creation, submission, revi
 
 **CE-1.2.4.1 Schema and provenance**
 
-- Add candidate/revision/decision schema and migration.
-- Enforce composite tenant and source Experience/Assessment constraints.
-- Add immutable source binding and canonical proposal hash.
-- Test invalid state/hash, cross-tenant FK, duplicate creation, and downgrade/re-upgrade.
+- [x] Add candidate/revision/decision ORM schema, read models, and migration 0031.
+- [x] Enforce composite tenant and exact source Experience/Assessment snapshot constraints.
+- [x] Add database-enforced immutable source binding plus immutable revision/decision updates.
+- [x] Add model/schema regression tests for provenance and actor constraints.
+- [ ] Execute PostgreSQL cross-tenant FK, source-binding immutability, revision/decision immutability, duplicate creation, and downgrade/re-upgrade tests in CI.
+- [ ] Add canonical proposal hash generation and verify it against proposal_json in the service layer; not yet implemented.
 
 **CE-1.2.4.2 Owner-scoped API and human review**
 

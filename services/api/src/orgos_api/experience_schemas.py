@@ -87,3 +87,64 @@ class ExperienceAssessmentRead(BaseModel):
     assessed_by_type: str = Field(pattern="^(system|human)$")
     assessed_by_id: str
     assessed_at: datetime
+
+
+class SkillCandidateRevisionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    candidate_id: UUID
+    revision: int
+    schema_version: int
+    proposal_json: dict
+    content_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    created_by_issuer: str
+    created_by_subject_id: str
+    created_by_actor_type: str = Field(pattern="^human$")
+    created_at: datetime
+
+
+class SkillCandidateDecisionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    candidate_id: UUID
+    revision_id: UUID
+    expected_revision: int = Field(ge=1)
+    decision_type: str = Field(
+        pattern="^(submitted|approved_for_evaluation|rejected|superseded)$"
+    )
+    reason: str | None
+    actor_issuer: str
+    actor_subject_id: str
+    actor_type: str = Field(pattern="^human$")
+    created_at: datetime
+
+
+class SkillCandidateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    organization_id: UUID
+    experience_id: UUID
+    assessment_id: UUID
+    source_agent_id: UUID
+    owner_issuer: str
+    owner_subject_id: str
+    owner_actor_type: str
+    source_experience_version: int = Field(ge=1)
+    source_content_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    source_occurrence_set_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    source_assessment_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    source_assessment_schema_version: int = Field(ge=1)
+    source_scoring_policy_version: str
+    source_integrity_status: str = Field(pattern="^verified$")
+    candidate_policy_version: str
+    status: str = Field(
+        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded)$"
+    )
+    current_revision: int = Field(ge=1)
+    created_by_issuer: str
+    created_by_subject_id: str
+    created_by_actor_type: str = Field(pattern="^human$")
+    created_at: datetime
+    updated_at: datetime
