@@ -94,7 +94,7 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
             ExperienceOccurrence.experience_id == item.id,
             ExperienceOccurrence.organization_id == item.organization_id,
             ExperienceOccurrence.source_agent_id == item.source_agent_id,
-        ).order_by(ExperienceOccurrence.id).limit(MAX_ASSESSMENT_OCCURRENCES + 1)
+        ).order_by(ExperienceOccurrence.id).limit(MAX_ASSESSMENT_OCCURRENCES + 1).with_for_update(read=True)
     )
     occurrence_rows = list(occurrence_result.all())
     if not occurrence_rows or len(occurrence_rows) > MAX_ASSESSMENT_OCCURRENCES:
@@ -104,7 +104,7 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         select(ExperienceEvidenceRef).where(
             ExperienceEvidenceRef.experience_id == item.id,
             ExperienceEvidenceRef.organization_id == item.organization_id,
-        ).order_by(ExperienceEvidenceRef.id).limit(MAX_ASSESSMENT_EVIDENCE_REFS + 1)
+        ).order_by(ExperienceEvidenceRef.id).limit(MAX_ASSESSMENT_EVIDENCE_REFS + 1).with_for_update(read=True)
     )
     evidence_rows = list(evidence_result.all())
     if len(evidence_rows) > MAX_ASSESSMENT_EVIDENCE_REFS:
@@ -126,7 +126,7 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
         AgentRun.id.in_(run_ids),
         AgentRun.organization_id == item.organization_id,
         AgentRun.agent_id == item.source_agent_id,
-    ))
+    ).with_for_update(read=True))
     runs_by_id = {row.id: row for row in run_result.all()}
 
     event_refs = [row for row in evidence_rows if row.source_type == "agent_run_event"]
@@ -139,7 +139,7 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
             AgentRunEvent.id.in_(event_ids),
             AgentRunEvent.organization_id == item.organization_id,
             AgentRunEvent.run_id.in_(run_ids),
-        ))
+        ).with_for_update(read=True))
         events_by_id = {row.id: row for row in event_result.all()}
     deliverables_by_id = {}
     if deliverable_ids:
@@ -147,7 +147,7 @@ async def load_assessment_snapshot(session: AsyncSession, item) -> dict[str, Any
             AgentRunDeliverable.id.in_(deliverable_ids),
             AgentRunDeliverable.organization_id == item.organization_id,
             AgentRunDeliverable.run_id.in_(run_ids),
-        ))
+        ).with_for_update(read=True))
         deliverables_by_id = {row.id: row for row in deliverable_result.all()}
 
     verified_evidence = []

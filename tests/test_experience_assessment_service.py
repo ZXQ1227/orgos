@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from orgos_api import experience_assessment_service as service
 
@@ -57,7 +58,7 @@ async def test_assessment_rejects_stale_experience_version(monkeypatch):
     )
     current = SimpleNamespace(version=3, content_hash="a" * 64)
     session = SimpleNamespace(scalar=AsyncMock(return_value=current), commit=AsyncMock())
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(HTTPException) as exc:
         await service.create_or_get_experience_assessment(session, organization_id, stale)
     assert getattr(exc.value, "status_code", None) == 409
     session.commit.assert_not_awaited()
