@@ -1947,6 +1947,7 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
                 job = await setup.get(ExperienceExtractionJob, job_id)
                 assert job is not None
                 job.extractor_version = "ce1-deterministic-v2"
+                job.owner_subject_id = subject_id
                 run = await setup.get(AgentRun, job.source_run_id)
                 assert run is not None
                 payload, signature = create_worker_delegation(
