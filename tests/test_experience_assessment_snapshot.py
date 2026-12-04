@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -117,3 +118,85 @@ async def test_loader_uses_bounded_queries_for_occurrences_and_evidence():
     assert len(statements) == 3
     assert "LIMIT" in str(statements[0]).upper()
     assert "LIMIT" in str(statements[1]).upper()
+
+
+@pytest.mark.asyncio
+async def test_loader_verifies_run_event_evidence_in_batch():
+    item, occurrence, run, evidence = _context()
+    event = SimpleNamespace(
+        id=uuid4(), organization_id=item.organization_id, run_id=run.id,
+        event_type="run.completed", occurred_at=datetime(2026, 12, 3, tzinfo=UTC),
+        payload={"status": "completed"},
+    )
+    evidence.source_type = "agent_run_event"
+    evidence.source_id = event.id
+    evidence.source_event_type = event.event_type
+    evidence.source_hash = _canonical_hash({
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(),
+        "payload": event.payload,
+    })
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]), _Rows([event]),
+    ]))
+    snapshot = await load_assessment_snapshot(session, item)
+    assert snapshot["evidence"][0]["verification_status"] == "verified"
+
+
+@pytest.mark.asyncio
+async def test_loader_detects_changed_run_event_payload():
+    item, occurrence, run, evidence = _context()
+    event = SimpleNamespace(
+        id=uuid4(), organization_id=item.organization_id, run_id=run.id,
+        event_type="run.completed", occurred_at=datetime(2026, 12, 3, tzinfo=UTC),
+        payload={"status": "failed"},
+    )
+    evidence.source_type = "agent_run_event"
+    evidence.source_id = event.id
+    evidence.source_event_type = event.event_type
+    evidence.source_hash = _canonical_hash({
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(),
+        "payload": {"status": "completed"},
+    })
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]), _Rows([event]),
+    ]))
+    snapshot = await load_assessment_snapshot(session, item)
+    assert snapshot["evidence"][0]["verification_status"] == "mismatch"
+
+
+@pytest.mark.asyncio
+async def test_loader_verifies_deliverable_content_hash():
+    item, occurrence, run, evidence = _context()
+    deliverable = SimpleNamespace(
+        id=uuid4(), organization_id=item.organization_id,
+        run_id=run.id, content_hash="d" * 64,
+    )
+    evidence.source_type = "agent_run_deliverable"
+    evidence.source_id = deliverable.id
+    evidence.source_event_type = "deliverable.reference"
+    evidence.source_hash = deliverable.content_hash
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence]), _Rows([run]), _Rows([deliverable]),
+    ]))
+    snapshot = await load_assessment_snapshot(session, item)
+    assert snapshot["evidence"][0]["verification_status"] == "verified"
+
+
+@pytest.mark.asyncio
+async def test_loader_rejects_occurrence_limit_plus_one():
+    item, occurrence, _, _ = _context()
+    session = SimpleNamespace(scalars=AsyncMock(return_value=_Rows([occurrence] * 501)))
+    with pytest.raises(ValueError, match="exceeds the supported bound"):
+        await load_assessment_snapshot(session, item)
+
+
+@pytest.mark.asyncio
+async def test_loader_rejects_evidence_limit_plus_one():
+    item, occurrence, _, evidence = _context()
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=[
+        _Rows([occurrence]), _Rows([evidence] * 2001),
+    ]))
+    with pytest.raises(ValueError, match="evidence count exceeds"):
+        await load_assessment_snapshot(session, item)
