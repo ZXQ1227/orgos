@@ -149,3 +149,13 @@ def test_information_completeness_reflects_optional_count_and_truncation_metadat
     )
     result = _evaluate(occurrences=[occurrence])
     assert result["dimension_scores_json"]["information_completeness"] == 60
+
+
+def test_conflicting_hashes_for_same_source_fail_evidence_integrity():
+    evidence = [
+        _evidence("ev-1", "occ-1", "agent_run", "run-1", "a" * 64),
+        _evidence("ev-2", "occ-1", "agent_run", "run-1", "c" * 64),
+    ]
+    result = _evaluate(evidence=evidence)
+    assert result["integrity_status"] == "failed"
+    assert result["score"] == 0

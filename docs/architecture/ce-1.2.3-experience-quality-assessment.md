@@ -163,3 +163,6 @@ This is a pure evaluator, not yet a database verifier or API. Verification statu
 
 
 The information-completeness dimension counts six required observation fields and four bounded count/truncation metadata fields. Missing optional metadata lowers this dimension rather than silently receiving full credit; malformed metadata is rejected.
+
+
+A conflict where the same source identity is represented by multiple source hashes is classified as failed evidence integrity (and therefore hard-zeros the score), not merely as a soft consistency warning. Any scoring-weight or scoring-rule change requires a new `scoring_policy_version`; historical assessment hashes remain bound to the policy version used at creation.

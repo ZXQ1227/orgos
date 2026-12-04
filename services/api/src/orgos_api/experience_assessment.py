@@ -184,10 +184,14 @@ def evaluate_experience_quality(
 
     mismatch_evidence = [row for row in evidence_rows if row["verification_status"] == "mismatch"]
     missing_evidence = [row for row in evidence_rows if row["verification_status"] == "missing"]
+    observed_source_hashes: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in evidence_rows:
+        observed_source_hashes[(row["source_type"], row["source_id"])].add(row["source_hash"])
+    conflicting_source_hashes = any(len(hashes) > 1 for hashes in observed_source_hashes.values())
     unreferenced_occurrences = [
         row["id"] for row in occurrence_rows if not evidence_by_occurrence.get(row["id"])
     ]
-    if mismatch_evidence:
+    if mismatch_evidence or conflicting_source_hashes:
         integrity_status = "failed"
     elif missing_evidence or unreferenced_occurrences or not evidence_rows:
         integrity_status = "incomplete"
@@ -203,7 +207,6 @@ def evaluate_experience_quality(
     coverage = round(100 * covered / len(occurrence_rows))
     information_points = 0
     contradictions: list[dict[str, str]] = []
-    observed_source_hashes: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in occurrence_rows:
         observation = row["observation"]
         optional_completeness_fields = {
@@ -218,8 +221,6 @@ def evaluate_experience_quality(
             event_outcome = _TERMINAL_EVENT_OUTCOMES.get(event_type)
             if event_outcome is not None and event_outcome != observation["outcome"]:
                 contradictions.append({"type": "terminal_event_conflict", "occurrence_id": row["id"]})
-    for row in evidence_rows:
-        observed_source_hashes[(row["source_type"], row["source_id"])].add(row["source_hash"])
     for source_identity, hashes in observed_source_hashes.items():
         if len(hashes) > 1:
             contradictions.append({"type": "source_hash_conflict", "source_type": source_identity[0]})
