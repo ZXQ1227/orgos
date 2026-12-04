@@ -1,6 +1,6 @@
 # CE-1.2 Experience Deduplication & Quality Governance
 
-Status: CE-1.2.2.1 schema/model support and CE-1.2.2.2 v2 runtime write path implemented on PR #30; PostgreSQL end-to-end coverage authored but not executed on the current head. CE-1.2.3 is specified separately; ExperienceAssessment persistence/API and Skill Candidate workflow remain unimplemented
+Status: CE-1.2.2 canonical identity/occurrence runtime and CE-1.2.3 deterministic assessment persistence/API implemented on PR #30. CI #1081 passed on `d382d579318cdf89575a7d116a9ace56f78fd6df`, including PostgreSQL integration, migration round-trip, full pytest, Compose Smoke, Web, and Desktop. CE-1.2.3.6 route permission regression guard is committed at `c709ba18bdaf08e646fdfa756f372f8c21aa8b1b`; CI #1084 is pending. Skill Candidate workflow remains design-only.
 Parent: CE-1 Capability Evolution Engine
 Scope: exact deduplication, provenance-preserving observations, deterministic quality assessment
 

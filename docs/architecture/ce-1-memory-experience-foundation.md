@@ -2,7 +2,7 @@
 
 ## Status
 
-- Status: implementation branch contains the schema, API routes, deterministic extractor, dedicated worker, and privacy/authorization coverage. PostgreSQL concurrency tests now include real `process_extraction_job()` execution with revocation during a paused extraction. Latest CI for the current head is pending; migration, full end-to-end, and concurrency acceptance are not yet declared complete.
+- Status: CE-1 foundation, occurrence-aware v2 canonicalization, and CE-1.2.3 immutable deterministic assessment are implemented on PR #30. CI #1081 passed on head `d382d579318cdf89575a7d116a9ace56f78fd6df`, including PostgreSQL concurrency/integrity tests, migration downgrade/re-upgrade, full pytest, Compose Smoke, Web, and Desktop Package. CE-1.2.3.6 adds explicit assessment route permission mapping at `c709ba1`; CI #1084 is pending. Skill Candidate and Skill promotion are not implemented.
 - Scope: first-party, human-owned experiences extracted from completed Agent Runs.
 - Owner model: `owner_issuer + owner_subject_id + source_agent_id`.
 - Evidence policy: reference-only. Store source identifiers and hashes, never copied source payloads.
