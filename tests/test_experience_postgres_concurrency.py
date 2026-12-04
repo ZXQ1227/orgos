@@ -1875,7 +1875,7 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
 
     engine = create_async_engine(test_database_url, pool_size=6, max_overflow=0)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    organization_id, job_ids = await _seed_jobs(session_factory, count=3)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=4)
     subject_id = f"cee-v2-owner-{uuid4().hex}"
     monkeypatch.setattr(
         settings,
@@ -1891,6 +1891,7 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
     fingerprint = fingerprint_v2(pattern)
     both_extracting = asyncio.Event()
     extraction_count = 0
+    bad_job_id = job_ids[3]
 
     async def fake_extract(session, run, job):
         nonlocal extraction_count
@@ -1915,10 +1916,14 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             "pattern_json": pattern,
             "fingerprint": fingerprint,
             "fingerprint_version": FINGERPRINT_VERSION,
-            "content_hash": canonical_sha256({
-                "fingerprint_version": FINGERPRINT_VERSION,
-                "pattern": pattern,
-            }),
+            "content_hash": (
+                "0" * 64
+                if job.id == bad_job_id
+                else canonical_sha256({
+                    "fingerprint_version": FINGERPRINT_VERSION,
+                    "pattern": pattern,
+                })
+            ),
             "confidence": 0.8,
             "evidence": [{
                 "source_type": "agent_run",
@@ -1962,7 +1967,7 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             await setup.commit()
 
         claims = []
-        for index in range(3):
+        for index in range(4):
             async with session_factory() as claim_session:
                 claim = await claim_extraction_job(claim_session, f"v2-worker-{index}")
                 assert claim is not None
@@ -1994,6 +1999,14 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             await review.commit()
 
         assert await process(claims[2]) is True
+
+        # A conflicting canonical payload fails closed. The fenced job update,
+        # occurrence, and evidence are all rolled back with the failed transaction.
+        with pytest.raises(ValueError, match="content hash conflicts"):
+            async with session_factory() as conflicting:
+                await process_extraction_job(
+                    conflicting, claims[3][0], "v2-worker-3", claims[3][1]
+                )
 
         # A completed job cannot be replayed by the same lease generation.
         async with session_factory() as replay:
@@ -2053,6 +2066,16 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
                     ExperienceExtractionJob.status == "completed",
                 )
             ) == 3
+            failed_payload_job = await verify.get(
+                ExperienceExtractionJob, claims[3][0]
+            )
+            assert failed_payload_job is not None
+            assert failed_payload_job.status == "running"
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.extraction_job_id == claims[3][0]
+                )
+            ) == 0
     finally:
         async with session_factory() as cleanup:
             await cleanup.execute(
