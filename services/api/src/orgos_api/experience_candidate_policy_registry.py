@@ -284,11 +284,14 @@ async def get_approved_candidate_policy(
 ) -> CandidateEligibilityPolicy | None:
     """Resolve an explicitly named approved policy; never choose an implicit default."""
     row = await session.scalar(
-        select(SkillCandidatePolicy).where(
+        select(SkillCandidatePolicy)
+        .where(
             SkillCandidatePolicy.organization_id == organization_id,
             SkillCandidatePolicy.version == version,
             SkillCandidatePolicy.status == "approved",
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         return None
