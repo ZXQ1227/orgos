@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from hashlib import sha256
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -77,8 +78,13 @@ class CandidatePolicyDecisionRead(BaseModel):
 def _require_human_actor(actor_type: str, issuer: str, subject_id: str) -> None:
     if actor_type != "human":
         raise HTTPException(403, "Candidate policy governance requires a human actor.")
-    if not issuer.strip() or not subject_id.strip():
-        raise HTTPException(403, "Candidate policy governance requires a verified actor identity.")
+    if (
+        not issuer
+        or not subject_id
+        or issuer.strip() != issuer
+        or subject_id.strip() != subject_id
+    ):
+        raise HTTPException(403, "Candidate policy governance requires a canonical actor identity.")
 
 
 def _audit(
@@ -92,7 +98,7 @@ def _audit(
     return AuditEvent(
         organization_id=organization_id,
         actor_type="human",
-        actor_id=f"{actor_issuer}:{actor_subject_id}",
+        actor_id=sha256(f"{actor_issuer}\\0{actor_subject_id}".encode("utf-8")).hexdigest(),
         action=action,
         aggregate_type="skill_candidate_policy",
         aggregate_id=policy_id,
