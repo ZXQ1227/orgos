@@ -108,6 +108,46 @@ class SkillCandidateProposalStep(BaseModel):
         return self
 
 
+class SkillCandidateDataField(BaseModel):
+    """A bounded data field declaration, never an executable schema fragment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    data_type: Literal["string", "integer", "number", "boolean", "object", "array"]
+    required: bool = True
+    description: str = Field(min_length=1, max_length=500)
+    enum_values: list[str | int | float | bool] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_enum_values(self):
+        if self.enum_values and self.data_type not in {"string", "integer", "number", "boolean"}:
+            raise ValueError("enum_values are only supported for scalar field types")
+        if len({str(value) for value in self.enum_values}) != len(self.enum_values):
+            raise ValueError("enum_values must be unique")
+        return self
+
+
+class SkillCandidateOutputSchema(BaseModel):
+    """Explicit output contract with no arbitrary JSON Schema keywords."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["json", "text", "markdown"] = "json"
+    fields: list[SkillCandidateDataField] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def validate_output_fields(self):
+        names = [field.name for field in self.fields]
+        if len(names) != len(set(names)):
+            raise ValueError("output field names must be unique")
+        if self.format == "json" and not self.fields:
+            raise ValueError("JSON output requires at least one declared field")
+        if self.format != "json" and self.fields:
+            raise ValueError("text and markdown outputs cannot declare JSON fields")
+        return self
+
+
 class SkillCandidateProposal(BaseModel):
     """Bounded, non-executable proposal payload stored as a canonical revision."""
 
@@ -116,10 +156,10 @@ class SkillCandidateProposal(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     purpose: str = Field(min_length=1, max_length=2000)
     trigger_conditions: list[str] = Field(min_length=1, max_length=20)
-    required_inputs: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+    required_inputs: list[SkillCandidateDataField] = Field(default_factory=list, max_length=30)
     steps: list[SkillCandidateProposalStep] = Field(min_length=1, max_length=50)
     allowed_tool_codes: list[str] = Field(default_factory=list, max_length=20)
-    expected_output: dict[str, Any] = Field(default_factory=dict)
+    expected_output: SkillCandidateOutputSchema
     failure_modes: list[str] = Field(default_factory=list, max_length=20)
     stop_conditions: list[str] = Field(default_factory=list, max_length=20)
     escalation_conditions: list[str] = Field(default_factory=list, max_length=20)
@@ -140,6 +180,9 @@ class SkillCandidateProposal(BaseModel):
             for code in self.allowed_tool_codes
         ):
             raise ValueError("allowed_tool_codes must use the canonical tool-code format")
+        input_names = [field.name for field in self.required_inputs]
+        if len(input_names) != len(set(input_names)):
+            raise ValueError("required input field names must be unique")
         referenced = {
             step.tool_code for step in self.steps if step.kind == "tool_reference"
         }

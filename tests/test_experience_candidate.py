@@ -38,7 +38,14 @@ def _valid_candidate_proposal() -> dict:
         "display_name": "Evidence summary",
         "purpose": "Summarize verified evidence for human review",
         "trigger_conditions": ["A case has verified evidence"],
-        "required_inputs": [{"name": "case_id", "type": "string"}],
+        "required_inputs": [
+            {
+                "name": "case_id",
+                "data_type": "string",
+                "required": True,
+                "description": "Stable case identifier",
+            }
+        ],
         "steps": [
             {"kind": "instruction", "description": "Review the linked evidence references"},
             {
@@ -49,7 +56,17 @@ def _valid_candidate_proposal() -> dict:
             {"kind": "human_review", "description": "Require a human to confirm conclusions"},
         ],
         "allowed_tool_codes": ["evidence.lookup"],
-        "expected_output": {"type": "object", "required": ["summary"]},
+        "expected_output": {
+            "format": "json",
+            "fields": [
+                {
+                    "name": "summary",
+                    "data_type": "string",
+                    "required": True,
+                    "description": "Evidence summary for human review",
+                }
+            ],
+        },
         "failure_modes": ["Evidence is unavailable"],
         "stop_conditions": ["Source integrity cannot be verified"],
         "escalation_conditions": ["Conflicting source records are found"],
@@ -103,4 +120,48 @@ def test_candidate_proposal_schema_rejects_oversized_payload() -> None:
         for _ in range(40)
     ]
     with pytest.raises(ValueError, match="64 KiB"):
+        SkillCandidateProposal.model_validate(payload)
+
+
+
+def test_candidate_proposal_rejects_unknown_nested_input_fields() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["required_inputs"][0]["shell_command"] = "unsafe"
+    with pytest.raises(ValueError):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_rejects_duplicate_input_and_output_fields() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["required_inputs"].append(dict(payload["required_inputs"][0]))
+    with pytest.raises(ValueError, match="input field names must be unique"):
+        SkillCandidateProposal.model_validate(payload)
+
+    payload = _valid_candidate_proposal()
+    payload["expected_output"]["fields"].append(
+        dict(payload["expected_output"]["fields"][0])
+    )
+    with pytest.raises(ValueError, match="output field names must be unique"):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_rejects_unbounded_output_schema_keywords() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["expected_output"]["fields"][0]["$ref"] = "https://example.invalid/schema"
+    with pytest.raises(ValueError):
+        SkillCandidateProposal.model_validate(payload)
+
+
+def test_candidate_proposal_requires_declared_json_output_fields() -> None:
+    from orgos_api.experience_schemas import SkillCandidateProposal
+
+    payload = _valid_candidate_proposal()
+    payload["expected_output"]["fields"] = []
+    with pytest.raises(ValueError, match="at least one declared field"):
         SkillCandidateProposal.model_validate(payload)
