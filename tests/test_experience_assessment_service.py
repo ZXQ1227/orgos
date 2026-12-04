@@ -60,4 +60,6 @@ async def test_assessment_rejects_stale_experience_version(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await service.create_or_get_experience_assessment(session, organization_id, stale)
     assert getattr(exc.value, "status_code", None) == 409
+    lock_statement = session.scalar.await_args.args[0]
+    assert lock_statement.get_execution_options().get("populate_existing") is True
     session.commit.assert_not_awaited()

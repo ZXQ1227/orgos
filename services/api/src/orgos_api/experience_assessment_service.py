@@ -24,7 +24,7 @@ async def create_or_get_experience_assessment(
         select(Experience).where(
             Experience.id == experience.id,
             Experience.organization_id == organization_id,
-        ).with_for_update()
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if locked is None:
         raise HTTPException(404, "Experience not found.")
