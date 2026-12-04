@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ExperienceExtractionCreate(BaseModel):
@@ -102,6 +102,14 @@ class SkillCandidateRevisionRead(BaseModel):
     created_by_subject_id: str
     created_by_actor_type: str = Field(pattern="^human$")
     created_at: datetime
+
+    @model_validator(mode="after")
+    def verify_proposal_hash(self):
+        from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+
+        if canonical_candidate_proposal_hash(self.proposal_json) != self.content_hash:
+            raise ValueError("Candidate revision content_hash does not match proposal_json")
+        return self
 
 
 class SkillCandidateDecisionRead(BaseModel):

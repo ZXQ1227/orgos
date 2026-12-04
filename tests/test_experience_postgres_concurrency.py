@@ -2480,14 +2480,15 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
                 created_by_actor_type="human",
             ))
             await session.flush()
+            candidate_proposal = {"name": "Evidence summary", "steps": []}
             session.add(SkillCandidateRevision(
                 id=revision_id,
                 organization_id=organization_id,
                 candidate_id=candidate_id,
                 revision=1,
                 schema_version=1,
-                proposal_json={"name": "Evidence summary", "steps": []},
-                content_hash="c" * 64,
+                proposal_json=candidate_proposal,
+                content_hash=canonical_candidate_proposal_hash(candidate_proposal),
                 created_by_issuer="orgos",
                 created_by_subject_id="human:candidate-author",
                 created_by_actor_type="human",

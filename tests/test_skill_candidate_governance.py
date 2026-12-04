@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_schemas import (
     SkillCandidateDecisionRead,
     SkillCandidateRead,
@@ -125,3 +126,41 @@ def test_candidate_revision_read_schema_requires_human_author() -> None:
     }
     with pytest.raises(ValidationError):
         SkillCandidateRevisionRead.model_validate(payload)
+
+
+
+def test_candidate_revision_read_schema_rejects_mismatched_proposal_hash() -> None:
+    proposal = {"name": "Evidence summary", "steps": [{"kind": "inspect"}]}
+    payload = {
+        "id": uuid4(),
+        "organization_id": uuid4(),
+        "candidate_id": uuid4(),
+        "revision": 1,
+        "schema_version": 1,
+        "proposal_json": proposal,
+        "content_hash": "e" * 64,
+        "created_by_issuer": "orgos",
+        "created_by_subject_id": "human:author",
+        "created_by_actor_type": "human",
+        "created_at": "2026-12-04T00:00:00Z",
+    }
+    with pytest.raises(ValidationError, match="content_hash"):
+        SkillCandidateRevisionRead.model_validate(payload)
+
+
+def test_candidate_revision_read_schema_accepts_canonical_proposal_hash() -> None:
+    proposal = {"name": "Evidence summary", "steps": [{"kind": "inspect"}]}
+    payload = {
+        "id": uuid4(),
+        "organization_id": uuid4(),
+        "candidate_id": uuid4(),
+        "revision": 1,
+        "schema_version": 1,
+        "proposal_json": proposal,
+        "content_hash": canonical_candidate_proposal_hash(proposal),
+        "created_by_issuer": "orgos",
+        "created_by_subject_id": "human:author",
+        "created_by_actor_type": "human",
+        "created_at": "2026-12-04T00:00:00Z",
+    }
+    assert SkillCandidateRevisionRead.model_validate(payload).content_hash == payload["content_hash"]
