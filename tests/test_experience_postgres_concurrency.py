@@ -1554,10 +1554,8 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
             old_extractor_started.set()
             await release_old_extractor.wait()
             title = "Stale worker output"
-            fingerprint = "4" * 64
         else:
             title = "Replacement worker output"
-            fingerprint = "5" * 64
         pattern = normalize_pattern_v2(
             experience_type="execution_pattern",
             outcome="completed",
