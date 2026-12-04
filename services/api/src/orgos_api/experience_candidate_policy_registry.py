@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -118,6 +118,7 @@ async def create_candidate_policy(
     """Create an immutable draft policy version; it has no effect until approved."""
     _require_human_actor(actor_type, actor_issuer, actor_subject_id)
     row = SkillCandidatePolicy(
+        id=uuid4(),
         organization_id=organization_id,
         version=data.version,
         status="draft",
