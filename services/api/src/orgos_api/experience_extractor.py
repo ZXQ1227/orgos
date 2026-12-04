@@ -6,9 +6,15 @@ from typing import Any
 
 from sqlalchemy import select
 
+from orgos_api.experience_fingerprint import (
+    FINGERPRINT_VERSION,
+    canonical_sha256,
+    fingerprint_v2,
+    normalize_pattern_v2,
+)
 from orgos_api.models import AgentRun, AgentRunDeliverable, AgentRunEvent
 
-EXTRACTOR_VERSION = "ce1-deterministic-v1"
+EXTRACTOR_VERSION = "ce1-deterministic-v2"
 ALLOWED_EVENTS = {
     # Run lifecycle and governance events emitted by the execution service.
     "run.created",
@@ -154,18 +160,23 @@ async def extract_experiences(session, run: AgentRun, job) -> list[dict]:
             "confidence": 0.8,
         })
     for record in records:
-        normalized = {
-            "organization_id": str(job.organization_id),
-            "owner_issuer": job.owner_issuer,
-            "owner_subject_id": job.owner_subject_id,
-            "source_agent_id": str(job.source_agent_id),
-            "experience_type": record["experience_type"],
-            "details": record["details_json"],
-        }
-        record["fingerprint"] = _canonical_hash(normalized)
-        record["content_hash"] = _canonical_hash({
-            "title": record["title"], "summary": record["summary"],
-            "details": record["details_json"],
+        pattern = normalize_pattern_v2(
+            experience_type=record["experience_type"],
+            outcome=outcome,
+            tool_codes=tool_codes,
+        )
+        record["pattern_json"] = pattern
+        record["fingerprint"] = fingerprint_v2(pattern)
+        record["fingerprint_version"] = FINGERPRINT_VERSION
+        record["content_hash"] = canonical_sha256({
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "pattern": pattern,
         })
+        # Presentation is pattern-derived, never Run-counter-derived. The
+        # variable per-Run counters and event sequence remain in the Occurrence.
+        record["title"] = f"{record['experience_type'].replace('_', ' ').title()}: {outcome}"
+        record["summary"] = (
+            f"Observed {outcome} with {len(pattern['tool_codes'])} distinct allowlisted tool(s)."
+        )
         record["evidence"] = evidence
     return records

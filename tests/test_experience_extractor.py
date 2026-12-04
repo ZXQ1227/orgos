@@ -126,4 +126,52 @@ async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome
     assert "provider_message" not in records[0]["details_json"]
     assert records[0]["evidence"][1]["source_hash"]
     if outcome == "cancelled":
-        assert records[0]["title"] == "Execution pattern: cancelled"
+        assert records[0]["title"] == "Execution Pattern: cancelled"
+
+
+@pytest.mark.asyncio
+async def test_v2_fingerprint_ignores_run_specific_observation_counters_and_event_sequence() -> None:
+    from orgos_api.experience_extractor import extract_experiences
+
+    async def extract(attempt_count: int, events: list[object]) -> list[dict]:
+        session = Mock()
+        session.scalars = AsyncMock(side_effect=[
+            Mock(all=Mock(return_value=events)),
+            Mock(all=Mock(return_value=[])),
+        ])
+        run = SimpleNamespace(
+            id=uuid4(),
+            organization_id=uuid4(),
+            status="completed",
+            attempt_count=attempt_count,
+            action_hash="c" * 64,
+        )
+        job = SimpleNamespace(
+            organization_id=run.organization_id,
+            owner_issuer="orgos",
+            owner_subject_id="user:test",
+            source_agent_id=uuid4(),
+        )
+        return await extract_experiences(session, run, job)
+
+    common_event = SimpleNamespace(
+        id=uuid4(),
+        event_type="tool.call_completed",
+        occurred_at=None,
+        payload={"tool_code": "http.fetch", "output_hash": "d" * 64},
+    )
+    retry_event = SimpleNamespace(
+        id=uuid4(),
+        event_type="run.retry_scheduled",
+        occurred_at=None,
+        payload={"attempt": 2, "delay_seconds": 5},
+    )
+
+    first = await extract(1, [common_event])
+    second = await extract(3, [common_event, retry_event])
+
+    assert first[0]["fingerprint_version"] == 2
+    assert first[0]["fingerprint"] == second[0]["fingerprint"]
+    assert first[0]["pattern_json"] == second[0]["pattern_json"]
+    assert first[0]["details_json"] != second[0]["details_json"]
+    assert first[0]["content_hash"] == second[0]["content_hash"]

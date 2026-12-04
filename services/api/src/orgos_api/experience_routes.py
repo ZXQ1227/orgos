@@ -5,9 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
-from orgos_api.experience_extractor import _canonical_hash
+from orgos_api.experience_assessment_service import create_or_get_experience_assessment
+from orgos_api.experience_assessment_snapshot import _verify_evidence_reference
 from orgos_api.experience_schemas import (
     ExperienceArchive,
+    ExperienceAssessmentRead,
     ExperienceDecision,
     ExperienceEvidenceRead,
     ExperienceExtractionCreate,
@@ -22,13 +24,7 @@ from orgos_api.experience_service import (
     get_owned_job,
     list_owned_experiences,
 )
-from orgos_api.models import (
-    AgentRun,
-    AgentRunDeliverable,
-    AgentRunEvent,
-    ExperienceEvidenceRef,
-    ExperienceOccurrence,
-)
+from orgos_api.models import ExperienceAssessment, ExperienceEvidenceRef
 from orgos_api.services import require_organization
 
 router = APIRouter(tags=["capability-evolution"])
@@ -61,78 +57,6 @@ async def get_experience_extraction(
 ):
     await require_organization(session, organization_id)
     return await get_owned_job(session, organization_id, job_id)
-
-
-async def _verify_evidence_reference(
-    session: AsyncSession, item, evidence: ExperienceEvidenceRef
-) -> bool:
-    """Verify evidence against the exact Run occurrence that owns the reference."""
-    if evidence.source_type not in {
-        "agent_run",
-        "agent_run_event",
-        "agent_run_deliverable",
-    }:
-        return False
-
-    occurrence = await session.scalar(
-        select(ExperienceOccurrence).where(
-            ExperienceOccurrence.id == evidence.occurrence_id,
-            ExperienceOccurrence.organization_id == item.organization_id,
-            ExperienceOccurrence.experience_id == item.id,
-        )
-    )
-    if (
-        occurrence is None
-        or occurrence.organization_id != item.organization_id
-        or occurrence.experience_id != item.id
-    ):
-        return False
-
-    run = await session.scalar(
-        select(AgentRun).where(
-            AgentRun.id == occurrence.source_run_id,
-            AgentRun.organization_id == occurrence.organization_id,
-            AgentRun.agent_id == occurrence.source_agent_id,
-        )
-    )
-    if run is None:
-        return False
-
-    if evidence.source_type == "agent_run":
-        if evidence.source_id != run.id or evidence.source_event_type is not None:
-            return False
-        current_hash = _canonical_hash({
-            "run_id": str(run.id),
-            "status": run.status,
-            "attempt_count": run.attempt_count,
-            "action_hash": run.action_hash,
-        })
-        return current_hash == evidence.source_hash
-
-    if evidence.source_type == "agent_run_event":
-        source = await session.scalar(select(AgentRunEvent).where(
-            AgentRunEvent.id == evidence.source_id,
-            AgentRunEvent.organization_id == occurrence.organization_id,
-            AgentRunEvent.run_id == occurrence.source_run_id,
-            AgentRunEvent.event_type == evidence.source_event_type,
-        ))
-        if source is None:
-            return False
-        current_hash = _canonical_hash({
-            "event_type": source.event_type,
-            "occurred_at": source.occurred_at.isoformat() if source.occurred_at else None,
-            "payload": source.payload or {},
-        })
-        return current_hash == evidence.source_hash
-
-    if evidence.source_event_type != "deliverable.reference":
-        return False
-    source = await session.scalar(select(AgentRunDeliverable).where(
-        AgentRunDeliverable.id == evidence.source_id,
-        AgentRunDeliverable.organization_id == occurrence.organization_id,
-        AgentRunDeliverable.run_id == occurrence.source_run_id,
-    ))
-    return source is not None and source.content_hash == evidence.source_hash
 
 
 async def _experience_read(session: AsyncSession, item) -> ExperienceRead:
@@ -221,3 +145,44 @@ async def post_experience_archive(
         session, organization_id, experience_id, data.reason, data.expected_version
     )
     return await _experience_read(session, item)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/assessments",
+    response_model=ExperienceAssessmentRead,
+)
+async def post_experience_assessment(
+    organization_id: UUID,
+    experience_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await get_owned_experience(session, organization_id, experience_id)
+    try:
+        return await create_or_get_experience_assessment(session, organization_id, item)
+    except ValueError as exc:
+        raise HTTPException(409, f"Experience snapshot cannot be assessed: {exc}") from exc
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/assessments",
+    response_model=list[ExperienceAssessmentRead],
+)
+async def get_experience_assessments(
+    organization_id: UUID,
+    experience_id: UUID,
+    limit: int = Query(default=20, ge=1, le=50),
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await get_owned_experience(session, organization_id, experience_id)
+    rows = await session.scalars(
+        select(ExperienceAssessment).where(
+            ExperienceAssessment.organization_id == organization_id,
+            ExperienceAssessment.experience_id == item.id,
+        ).order_by(
+            ExperienceAssessment.assessed_at.desc(),
+            ExperienceAssessment.id.desc(),
+        ).limit(limit)
+    )
+    return list(rows.all())
