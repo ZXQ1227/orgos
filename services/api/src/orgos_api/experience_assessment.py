@@ -97,6 +97,14 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"Occurrence observation {field} is invalid or unbounded")
         if any(not isinstance(value, str) or not value or len(value) > max_len for value in values):
             raise ValueError(f"Occurrence observation {field} contains invalid values")
+    for count_field, values_field in (("tool_code_count", "tool_codes"), ("event_type_count", "event_types")):
+        if count_field in observation:
+            count = observation[count_field]
+            if isinstance(count, bool) or not isinstance(count, int) or count < len(observation[values_field]):
+                raise ValueError(f"Occurrence observation {count_field} is invalid")
+    for truncated_field in ("tool_codes_truncated", "event_types_truncated"):
+        if truncated_field in observation and not isinstance(observation[truncated_field], bool):
+            raise ValueError(f"Occurrence observation {truncated_field} must be boolean")
     expected_hash = occurrence_observation_hash(
         observation, schema_version=item["observation_schema_version"]
     )
@@ -162,7 +170,7 @@ def evaluate_experience_quality(
     if isinstance(experience_version, bool) or not isinstance(experience_version, int) or experience_version < 1:
         raise ValueError("experience_version must be a positive integer")
     content_hash = _require_hash(content_hash, "content_hash")
-    if expected_outcome not in _ALLOWED_OUTCOMES:
+    if not isinstance(expected_outcome, str) or expected_outcome not in _ALLOWED_OUTCOMES:
         raise ValueError("expected_outcome is unsupported")
     scoring_policy_version = _require_text(scoring_policy_version, "scoring_policy_version", max_length=80)
 
@@ -193,13 +201,17 @@ def evaluate_experience_quality(
         if any(row["verification_status"] == "verified" for row in evidence_by_occurrence[occurrence_id])
     )
     coverage = round(100 * covered / len(occurrence_rows))
-    complete_count = 0
+    information_points = 0
     contradictions: list[dict[str, str]] = []
     observed_source_hashes: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in occurrence_rows:
         observation = row["observation"]
-        if _REQUIRED_OBSERVATION_FIELDS <= set(observation):
-            complete_count += 1
+        optional_completeness_fields = {
+            "tool_code_count", "tool_codes_truncated",
+            "event_type_count", "event_types_truncated",
+        }
+        information_points += len(_REQUIRED_OBSERVATION_FIELDS & set(observation))
+        information_points += len(optional_completeness_fields & set(observation))
         if observation["outcome"] != expected_outcome:
             contradictions.append({"type": "outcome_mismatch", "occurrence_id": row["id"]})
         for event_type in observation["event_types"]:
@@ -216,7 +228,7 @@ def evaluate_experience_quality(
         key=canonical_sha256,
     )
 
-    information = round(100 * complete_count / len(occurrence_rows))
+    information = (100 * information_points + (10 * len(occurrence_rows)) // 2) // (10 * len(occurrence_rows))
     recurrence = round(100 * min(len(occurrence_rows), 5) / 5)
     source_types = {
         row["source_type"] for row in evidence_rows if row["verification_status"] == "verified"

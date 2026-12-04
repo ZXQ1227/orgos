@@ -160,3 +160,6 @@ Module `orgos_api.experience_assessment` provides a pure deterministic assessmen
 The evaluator verifies the observation hash against its schema version, checks evidence source-hash shape and trusted internal verification status, computes five weighted dimensions (coverage 30%, information completeness 20%, independent recurrence 20%, source diversity 10%, consistency 20%); final score uses explicit integer half-up rounding, and emits contradiction signals for mismatched outcomes, conflicting terminal events, and conflicting hashes for the same source identity. Failed evidence integrity hard-zeros the score; incomplete evidence remains visibly incomplete and cannot be treated as verified.
 
 This is a pure evaluator, not yet a database verifier or API. Verification status is an internal trusted input, never a client field. The next slice must load source records under owner/Agent/organization authorization and derive verification status through source adapters before calling this function. Unit tests are authored but have not been executed.
+
+
+The information-completeness dimension counts six required observation fields and four bounded count/truncation metadata fields. Missing optional metadata lowers this dimension rather than silently receiving full credit; malformed metadata is rejected.

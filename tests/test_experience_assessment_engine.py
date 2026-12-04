@@ -135,3 +135,17 @@ def test_distinct_occurrences_cannot_claim_the_same_source_run():
             [_occurrence("occ-1", "run-1"), _occurrence("occ-2", "run-1")],
             [_evidence("ev-1", "occ-1"), _evidence("ev-2", "occ-2", source_id="run-1")],
         )
+
+
+def test_information_completeness_reflects_optional_count_and_truncation_metadata():
+    occurrence = _occurrence()
+    for field in (
+        "tool_code_count", "tool_codes_truncated",
+        "event_type_count", "event_types_truncated",
+    ):
+        occurrence["observation"].pop(field)
+    occurrence["observation_hash"] = occurrence_observation_hash(
+        occurrence["observation"], schema_version=1
+    )
+    result = _evaluate(occurrences=[occurrence])
+    assert result["dimension_scores_json"]["information_completeness"] == 60
