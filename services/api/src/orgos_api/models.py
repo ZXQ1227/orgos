@@ -1166,7 +1166,6 @@ class SkillCandidateDecision(Base):
     )
 
 
-
 class SkillCandidatePolicy(TimestampMixin, Base):
     """Immutable organization-scoped eligibility thresholds with governed status."""
 
