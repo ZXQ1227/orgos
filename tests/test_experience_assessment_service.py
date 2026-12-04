@@ -2,10 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import pytest
 from fastapi import HTTPException
-
 from orgos_api import experience_assessment_service as service
+import pytest
 
 
 @pytest.mark.asyncio

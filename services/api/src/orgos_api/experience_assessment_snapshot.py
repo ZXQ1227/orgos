@@ -8,8 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.experience_extractor import _canonical_hash
 from orgos_api.models import (
-    AgentRun, AgentRunDeliverable, AgentRunEvent,
-    ExperienceEvidenceRef, ExperienceOccurrence,
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    ExperienceEvidenceRef,
+    ExperienceOccurrence,
 )
 
 MAX_ASSESSMENT_OCCURRENCES = 500

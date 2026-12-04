@@ -1,7 +1,6 @@
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
-
 from orgos_api.experience_schemas import ExperienceAssessmentRead
 from orgos_api.models import Experience, ExperienceAssessment
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 
 def test_assessment_is_version_bound_and_tenant_scoped() -> None:
