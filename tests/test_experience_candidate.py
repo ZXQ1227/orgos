@@ -41,7 +41,11 @@ def _valid_candidate_proposal() -> dict:
         "required_inputs": [{"name": "case_id", "type": "string"}],
         "steps": [
             {"kind": "instruction", "description": "Review the linked evidence references"},
-            {"kind": "tool_reference", "description": "Reference the read-only lookup tool", "tool_code": "evidence.lookup"},
+            {
+                "kind": "tool_reference",
+                "description": "Reference the read-only lookup tool",
+                "tool_code": "evidence.lookup",
+            },
             {"kind": "human_review", "description": "Require a human to confirm conclusions"},
         ],
         "allowed_tool_codes": ["evidence.lookup"],
