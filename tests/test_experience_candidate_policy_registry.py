@@ -244,6 +244,9 @@ async def test_policy_resolver_requires_explicit_approved_version() -> None:
     assert policy.organization_id == organization_id
     assert policy.version == "candidate-v1"
     assert policy.status == "approved"
+    statement = session.scalar.await_args.args[0]
+    assert statement._for_update_arg is not None
+    assert statement.get_execution_options().get("populate_existing") is True
 
 
 @pytest.mark.asyncio
