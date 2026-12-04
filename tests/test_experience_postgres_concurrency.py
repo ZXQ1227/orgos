@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from orgos_api import experience_assessment_service as assessment_service
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
+from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_fingerprint import (
     FINGERPRINT_VERSION,
     canonical_sha256,
