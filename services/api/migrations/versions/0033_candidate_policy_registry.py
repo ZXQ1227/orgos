@@ -58,6 +58,11 @@ def upgrade() -> None:
             name="ck_skill_candidate_policies_creator",
         ),
         sa.CheckConstraint(
+            "json_typeof(allowed_scoring_policy_versions) = 'array' "
+            "AND json_array_length(allowed_scoring_policy_versions) BETWEEN 1 AND 20",
+            name="ck_skill_candidate_policies_scoring_versions",
+        ),
+        sa.CheckConstraint(
             "(status = 'draft' AND approved_by_issuer IS NULL "
             "AND approved_by_subject_id IS NULL AND approved_by_actor_type IS NULL) "
             "OR (status IN ('approved', 'disabled') "
