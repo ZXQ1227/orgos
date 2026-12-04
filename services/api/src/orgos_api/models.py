@@ -737,7 +737,10 @@ class ExperienceOccurrence(Base):
 
     __tablename__ = "experience_occurrences"
     __table_args__ = (
-        CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experience_occurrences_fingerprint_version"),
+        CheckConstraint(
+            "fingerprint_version IN (1, 2)",
+            name="ck_experience_occurrences_fingerprint_version",
+        ),
         CheckConstraint(
             "observation_schema_version >= 0 AND "
             "((observation_schema_version = 0 AND observation_hash IS NULL) OR "

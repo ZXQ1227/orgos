@@ -1,12 +1,12 @@
 # CE-1.2 Experience Deduplication & Quality Governance
 
-Status: CE-1.2.2.1 schema support implemented on PR #30; v2 writes, cross-Run canonical upsert, ExperienceAssessment, and Skill Candidate promotion remain unimplemented
+Status: CE-1.2.2.1 schema migration and model support committed on PR #30; CI validation pending. V2 writes, cross-Run canonical upsert, ExperienceAssessment, and Skill Candidate promotion remain unimplemented
 Parent: CE-1 Capability Evolution Engine
 Scope: exact deduplication, provenance-preserving observations, deterministic quality assessment
 
 ## 1. Problem statement
 
-CE-1 currently computes a deterministic fingerprint from organization, owner, Agent, experience type, and normalized details. The database uniqueness constraint is scoped to `(extraction_job_id, fingerprint)`. Because one extraction job belongs to one Run, the same fingerprint can still be inserted by a later Run.
+Legacy CE-1 v1 computes a deterministic fingerprint from organization, owner, Agent, experience type, and normalized details. Its database uniqueness constraint is scoped to `(extraction_job_id, fingerprint)`. Because one extraction job belongs to one Run, the same v1 fingerprint can still be inserted by a later Run. CE-1.2 introduces a separate v2 namespace without rewriting or merging these historical rows.
 
 A global unique constraint on Experience alone would be unsafe: the current evidence verifier binds every evidence reference to the single `Experience.source_run_id`. Reusing an Experience across Runs without changing that model would either discard provenance or incorrectly validate evidence against the wrong Run.
 
