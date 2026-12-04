@@ -36,3 +36,10 @@ The Python sandbox is experimental containment, not a hardened hostile-code or p
 ## Unmerged Capability Evolution work
 
 PR #30 is a Draft and is not part of the verified mainline baseline. Its current branch includes CE-1.2.2 versioned Experience/Occurrence persistence and the initial CE-1.2.3.1 ExperienceAssessment persistence slice. Migration 0030 adds tenant-bound assessment records, target/policy idempotency, score and integrity constraints, and a database UPDATE guard. The ORM and read schema are present. The assessment evaluator, evidence snapshot loader, write/read API, PostgreSQL migration/immutability tests, and CI verification remain pending. Do not treat this work as production-enforced or merge-ready until all required checks pass on the same PR head.
+
+
+## CE-1.2.3.2 deterministic assessment engine (unmerged PR #30)
+
+The PR branch now contains a pure deterministic assessment engine and bounded canonical occurrence/evidence snapshot builder. It checks occurrence observation hashes, deduplicates exact snapshot rows, rejects conflicting IDs and duplicate source Run identities, computes five weighted dimensions, and emits contradiction signals. Missing evidence is incomplete; explicit verification mismatch or conflicting hashes for the same source identity is a hard failure that forces score zero.
+
+The engine accepts evidence verification status only as a trusted internal input. No owner-scoped database loader, source-verification adapter, assessment persistence service, or HTTP API is wired yet. Unit tests are authored but not executed; no CI result is available for the current PR head.

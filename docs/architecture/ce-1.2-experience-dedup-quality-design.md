@@ -249,3 +249,12 @@ The migrations and code changes have been committed to the Draft PR. CI run #974
 ### CE-1.2.2.1 versioned fingerprint namespace migration
 
 Alembic revision `0029_experience_fingerprint_v2` adds non-null `fingerprint_version` columns to Experience and Occurrence. Existing rows are assigned version 1 without rewriting their fingerprints or content hashes. The Experience table receives a PostgreSQL partial unique index over the full canonical owner/Agent/type/version/fingerprint tuple, restricted to version 2. This deliberately leaves legacy v1 duplicates intact and avoids speculative historical merges. Occurrence replay idempotency is enforced by a unique index over `(extraction_job_id, fingerprint_version, fingerprint)`; the previous non-unique lookup index is replaced. Both version columns are constrained to the supported values 1 and 2. New extraction jobs now write v2 through the CE-1.2.2.2 persistence path. Historical v1 records and jobs remain in the v1 namespace; no in-place rewrite or automatic merge is performed.
+
+
+## CE-1.2.3.2 implementation status
+
+The pure engine is implemented in `services/api/src/orgos_api/experience_assessment.py`. Policy `ce1-quality-v1` uses five dimensions: evidence coverage (30), information completeness (20), independent recurrence (20), source diversity (10), and consistency (20). The final weighted score uses integer half-up rounding. Six required observation fields and four count/truncation metadata fields contribute to information completeness.
+
+Evidence verification is a strict trust boundary: the pure function accepts `verified`, `missing`, or `mismatch` from an internal caller, but it does not itself verify provider records. A source identity with conflicting source hashes is treated as failed integrity. Failed integrity hard-zeros the score; incomplete integrity is retained as incomplete and must not be interpreted as verified. This module is not exposed as an API and does not create Skill Candidates.
+
+Tests added in `tests/test_experience_assessment_engine.py` cover deterministic output, ordering/deduplication invariance, changed snapshot hashes, integrity hard-fail, missing evidence, contradictions, conflicting source hashes, duplicate Run identity, and incomplete observation metadata. They are authored, not executed.
