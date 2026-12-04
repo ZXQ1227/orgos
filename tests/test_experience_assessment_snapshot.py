@@ -3,10 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from orgos_api.experience_assessment_snapshot import load_assessment_snapshot
 from orgos_api.experience_extractor import _canonical_hash
 from orgos_api.experience_fingerprint import occurrence_observation_hash
-import pytest
 
 
 def _context():

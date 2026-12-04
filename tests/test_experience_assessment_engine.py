@@ -1,10 +1,10 @@
+import pytest
 from orgos_api.experience_assessment import (
     SCORING_POLICY_VERSION,
     build_occurrence_set_snapshot,
     evaluate_experience_quality,
 )
 from orgos_api.experience_fingerprint import occurrence_observation_hash
-import pytest
 
 
 def _occurrence(identifier="occ-1", run="run-1", outcome="completed"):
