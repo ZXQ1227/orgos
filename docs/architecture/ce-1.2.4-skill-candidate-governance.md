@@ -4,11 +4,11 @@
 
 CE-1.2.4.1 persistence foundation is implemented on the current branch: Candidate, Revision, and Decision models; read schemas; immutable history/source-binding protections; migration 0031; and forward migration 0032 for exact revision referential integrity. The canonical proposal JSON/hash helper and read-boundary hash verification are implemented.
 
-The bounded, inert Candidate proposal contract is now defined in API schemas. It rejects unknown/executable fields, requires tool references to be explicitly allowlisted, bounds collection sizes and total canonical payload size to 64 KiB, and stores tool codes only as references. Unit coverage includes malformed, unallowlisted, unknown-field, missing-reference, and oversized proposals.
+The bounded, inert Candidate proposal contract is now defined in API schemas. It rejects unknown/executable fields, requires tool references to be explicitly allowlisted, bounds collection sizes and total canonical payload size to 64 KiB, and stores tool codes only as references. Input fields and JSON output fields use explicit typed declarations; arbitrary nested JSON Schema keywords such as remote references are rejected. Unit coverage includes malformed, unallowlisted, unknown-field, missing-reference, duplicate-field, unsupported-schema-keyword, and oversized proposals.
 
 Candidate write service/API, policy registry, review separation policy, evaluation, publication, and runtime installation remain unimplemented. Candidate creation must remain fail-closed until a versioned Candidate Policy is explicitly configured and approved. Do not infer eligibility from Assessment score alone.
 
-CI run 1124 for commit `40ea4d5` completed successfully across Python, Web, Compose Smoke, and Desktop Package. The current proposal-contract commit requires its own CI run.
+CI run 1124 for commit `40ea4d5` completed successfully across Python, Web, Compose Smoke, and Desktop Package. Run 1125 exposed a Ruff line-length issue, fixed in `5ed7bb5`; Python then passed in run 1126. Run 1127 exposed an unused import in the stricter typed schema, fixed in `216a66d`. The current head's CI run is pending/in progress and must be checked before treating this contract as verified.
 
 ## 1. Purpose and non-goals
 
