@@ -2144,3 +2144,212 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             )
             await cleanup.commit()
         await engine.dispose()
+
+
+
+async def _seed_assessment_target(session_factory, organization_id, job_id):
+    async with session_factory() as session:
+        job = await session.get(ExperienceExtractionJob, job_id)
+        assert job is not None
+        experience = Experience(
+            organization_id=organization_id,
+            extraction_job_id=job.id,
+            source_run_id=job.source_run_id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type="human",
+            experience_type="execution_pattern",
+            title="Assessment concurrency target",
+            summary="Stable canonical Experience for assessment tests",
+            details_json={"outcome": "completed"},
+            confidence=0.9,
+            status="pending_review",
+            version=1,
+            fingerprint="e" * 64,
+            fingerprint_version=2,
+            content_hash="f" * 64,
+            extractor_version=job.extractor_version,
+        )
+        session.add(experience)
+        await session.commit()
+        return experience.id
+
+
+def _assessment_result():
+    return {
+        "experience_version": 1,
+        "content_hash": "f" * 64,
+        "occurrence_set_hash": "a" * 64,
+        "assessment_schema_version": 1,
+        "scoring_policy_version": "ce1-quality-v1",
+        "assessment_type": "deterministic",
+        "assessment_hash": "b" * 64,
+        "score": 77,
+        "dimension_scores_json": {
+            "evidence_coverage": 100,
+            "information_completeness": 100,
+            "independent_recurrence": 20,
+            "source_diversity": 25,
+            "consistency": 100,
+        },
+        "signals_json": {"contradictions": []},
+        "evidence_snapshot_json": {"occurrences": [], "evidence": []},
+        "integrity_status": "verified",
+    }
+
+
+@pytest.mark.asyncio
+async def test_postgres_assessment_creation_is_concurrent_idempotent_and_immutable(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(session_factory, organization_id, job_ids[0])
+    monkeypatch.setattr(
+        assessment_service,
+        "load_assessment_snapshot",
+        AsyncMock(return_value={
+            "experience_version": 1,
+            "content_hash": "f" * 64,
+            "expected_outcome": "completed",
+            "occurrences": [],
+            "evidence": [],
+        }),
+    )
+    monkeypatch.setattr(
+        assessment_service,
+        "evaluate_experience_quality",
+        lambda **_: _assessment_result(),
+    )
+
+    async def assess():
+        async with session_factory() as session:
+            experience = await session.get(Experience, experience_id)
+            assert experience is not None
+            return await assessment_service.create_or_get_experience_assessment(
+                session, organization_id, experience
+            )
+
+    try:
+        first, second = await asyncio.gather(assess(), assess())
+        assert first.id == second.id
+
+        async with session_factory() as verify:
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id,
+                    ExperienceAssessment.experience_id == experience_id,
+                )
+            ) == 1
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(ExperienceAssessment)
+                    .where(ExperienceAssessment.id == first.id)
+                    .values(score=78)
+                )
+            await verify.rollback()
+
+        async with session_factory() as verify:
+            persisted = await verify.get(ExperienceAssessment, first.id)
+            assert persisted is not None
+            assert persisted.score == 77
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(AgentRunEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_assessment_composite_foreign_key_rejects_cross_tenant_binding(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(session_factory, organization_id, job_ids[0])
+    foreign_organization_id = uuid4()
+
+    try:
+        async with session_factory() as session:
+            session.add(Organization(
+                id=foreign_organization_id,
+                name="Foreign assessment tenant",
+                slug=f"foreign-assessment-{foreign_organization_id.hex}",
+            ))
+            await session.flush()
+            session.add(ExperienceAssessment(
+                organization_id=foreign_organization_id,
+                experience_id=experience_id,
+                experience_version=1,
+                content_hash="f" * 64,
+                occurrence_set_hash="a" * 64,
+                assessment_schema_version=1,
+                scoring_policy_version="ce1-quality-v1",
+                assessment_type="deterministic",
+                assessment_hash="b" * 64,
+                score=77,
+                dimension_scores_json={},
+                signals_json={},
+                evidence_snapshot_json={},
+                integrity_status="verified",
+                assessed_by_type="system",
+                assessed_by_id="ce1-quality-engine",
+            ))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(AgentRunEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(
+                    Organization.id.in_([organization_id, foreign_organization_id])
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
