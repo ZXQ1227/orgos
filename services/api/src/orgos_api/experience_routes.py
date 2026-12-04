@@ -15,7 +15,8 @@ from orgos_api.experience_schemas import (
     ExperienceRead,
     ExperienceAssessmentRead,
 )
-from orgos_api.experience_assessment_service import create_or_get_experience_assessment\nfrom orgos_api.experience_service import (
+from orgos_api.experience_assessment_service import create_or_get_experience_assessment
+from orgos_api.experience_service import (
     archive_experience,
     create_extraction_job,
     decide_experience,
