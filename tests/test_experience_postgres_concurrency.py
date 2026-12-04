@@ -2040,10 +2040,9 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             assert {
                 (occurrence_by_id[item.occurrence_id].source_run_id, item.source_id)
                 for item in evidence
-            } == {
-                (occurrence_by_id[item.occurrence_id].source_run_id, item.source_id)
-                for item in evidence
-            }
+            } == {(run_id, run_id) for run_id in {
+                occurrence.source_run_id for occurrence in occurrences
+            }}
             assert all(
                 item.source_id == occurrence_by_id[item.occurrence_id].source_run_id
                 for item in evidence
@@ -2056,6 +2055,30 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             ) == 3
     finally:
         async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )
