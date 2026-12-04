@@ -3,8 +3,6 @@
 Revision ID: 0032_skill_candidate_revision_integrity
 Revises: 0031_skill_candidate_governance
 """
-
-import sqlalchemy as sa
 from alembic import op
 
 revision = "0032_skill_candidate_revision_integrity"
