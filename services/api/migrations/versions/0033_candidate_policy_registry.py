@@ -61,6 +61,8 @@ def upgrade() -> None:
             "(status = 'draft' AND approved_by_issuer IS NULL "
             "AND approved_by_subject_id IS NULL AND approved_by_actor_type IS NULL) "
             "OR (status IN ('approved', 'disabled') "
+            "AND approved_by_issuer IS NOT NULL "
+            "AND approved_by_subject_id IS NOT NULL "
             "AND length(trim(approved_by_issuer)) > 0 "
             "AND length(trim(approved_by_subject_id)) > 0 "
             "AND approved_by_actor_type = 'human')",
@@ -68,8 +70,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "approved_by_issuer IS NULL OR "
-            "(approved_by_issuer, approved_by_subject_id) "
-            "<> (created_by_issuer, created_by_subject_id)",
+            "(approved_by_subject_id IS NOT NULL AND "
+            "(approved_by_issuer <> created_by_issuer OR "
+            "approved_by_subject_id <> created_by_subject_id))",
             name="ck_skill_candidate_policies_separate_approver",
         ),
         sa.ForeignKeyConstraint(
