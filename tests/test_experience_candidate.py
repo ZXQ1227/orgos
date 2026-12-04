@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from orgos_api.experience_candidate import (
     canonical_candidate_proposal_hash,
     canonical_candidate_proposal_json,
