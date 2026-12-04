@@ -2,13 +2,13 @@
 
 ## Status
 
-CE-1.2.4.1 persistence foundation and bounded inert Proposal contract are implemented. The current branch also contains a pure, versioned Candidate Eligibility Policy contract and evaluator.
+CE-1.2.4.1 Candidate/Revision/Decision persistence, bounded inert Proposal contract, canonical proposal hashing, and the pure Eligibility Policy evaluator are present on the CE-1 base branch. The CE-2.1 policy-registry implementation branch adds organization-scoped policy persistence and governance commands in migration 0033.
 
 The policy evaluator is separate from Experience Assessment scoring. It requires an explicitly approved organization-scoped policy, a different human approver from the policy author, a supported scoring-policy version, a verified deterministic Assessment, an accepted and current Experience snapshot, matching content/occurrence hashes, owner identity match, and explicit recurrence/quality thresholds supplied by the approved policy. It returns stable rejection reason codes and has no persistence or capability-grant side effects.
 
-No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. The evaluator is not yet wired to a persistent policy registry or Candidate write API. Candidate creation therefore remains unavailable and fail-closed. Policy CRUD/approval persistence, transactional Candidate creation, idempotency, and review separation remain pending.
+No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. Migration 0033 adds immutable organization/version-scoped policy definitions, approval/disable decisions, database transition guards, and append-only decision updates. The service layer creates draft versions, requires a different human to approve, permits explicit disable with a reason, and resolves only an explicitly named approved version. There is no implicit default policy.
 
-CI run 1128 on commit `9e2ce16` passed Python, Web, Compose Smoke, and Desktop Package. The current policy-evaluator commit requires its own CI run.
+The registry work is not yet wired to HTTP routes or Candidate creation. Candidate creation therefore remains unavailable and fail-closed. Route authorization, API-level policy administration, transactional Candidate creation, idempotency, and Candidate review separation remain pending. CI validation for the registry branch is pending; no migration or runtime pass is claimed yet.
 
 ## 1. Purpose and non-goals
 
