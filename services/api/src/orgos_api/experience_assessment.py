@@ -74,7 +74,7 @@ def _normalize_occurrence(item: dict[str, Any]) -> dict[str, Any]:
     for field in ("fingerprint_version", "observation_schema_version"):
         value = item[field]
         supported_versions = {1, 2} if field == "fingerprint_version" else {1}
-        if isinstance(value, bool) or not isinstance(value, int) or value not in supported_versions
+        if isinstance(value, bool) or not isinstance(value, int) or value not in supported_versions:
             raise ValueError(f"occurrence.{field} is unsupported")
     normalized["observation_hash"] = _require_hash(item["observation_hash"], "occurrence.observation_hash")
     observation = item["observation"]

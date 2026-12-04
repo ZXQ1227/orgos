@@ -1,5 +1,6 @@
 """Real PostgreSQL concurrency coverage for Experience job claiming."""
 import asyncio
+from unittest.mock import AsyncMock
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 

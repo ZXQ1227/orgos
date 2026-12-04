@@ -159,3 +159,22 @@ def test_conflicting_hashes_for_same_source_fail_evidence_integrity():
     result = _evaluate(evidence=evidence)
     assert result["integrity_status"] == "failed"
     assert result["score"] == 0
+
+
+
+def test_assessment_hash_is_stable_and_bound_to_scoring_policy_version():
+    baseline = _evaluate()
+    repeated = _evaluate()
+    alternate_policy = evaluate_experience_quality(
+        experience_version=3,
+        content_hash="b" * 64,
+        expected_outcome="completed",
+        occurrences=[_occurrence()],
+        evidence=[_evidence()],
+        scoring_policy_version="ce1-quality-v2",
+    )
+
+    assert baseline["assessment_hash"] == repeated["assessment_hash"]
+    assert baseline["assessment_hash"] != alternate_policy["assessment_hash"]
+    assert baseline["score"] == alternate_policy["score"]
+    assert baseline["dimension_scores_json"] == alternate_policy["dimension_scores_json"]
