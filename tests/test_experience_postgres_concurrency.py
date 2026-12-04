@@ -1964,10 +1964,27 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
                 )
                 run.delegation_payload = payload
                 run.delegation_signature = signature
+            first_job = await setup.get(ExperienceExtractionJob, job_ids[0])
+            assert first_job is not None
+            setup.add(ExperienceExtractionJob(
+                organization_id=organization_id,
+                source_run_id=first_job.source_run_id,
+                source_agent_id=first_job.source_agent_id,
+                owner_issuer=first_job.owner_issuer,
+                owner_subject_id=first_job.owner_subject_id,
+                owner_actor_type=first_job.owner_actor_type,
+                requested_by=first_job.requested_by,
+                extractor_version="ce1-deterministic-v2-replay",
+                idempotency_key=f"cee-v2-replay-{uuid4().hex}",
+                status="queued",
+                attempt_count=0,
+                max_attempts=3,
+                lease_generation=0,
+            ))
             await setup.commit()
 
         claims = []
-        for index in range(4):
+        for index in range(5):
             async with session_factory() as claim_session:
                 claim = await claim_extraction_job(claim_session, f"v2-worker-{index}")
                 assert claim is not None
@@ -1999,6 +2016,10 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             await review.commit()
 
         assert await process(claims[2]) is True
+
+        # A new extraction job for the same immutable Run reuses the existing
+        # occurrence only after observation and evidence hashes match.
+        assert await process(claims[4]) is True
 
         # A conflicting canonical payload fails closed. The fenced job update,
         # occurrence, and evidence are all rolled back with the failed transaction.
@@ -2065,7 +2086,13 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
                     ExperienceExtractionJob.organization_id == organization_id,
                     ExperienceExtractionJob.status == "completed",
                 )
-            ) == 3
+            ) == 4
+            duplicate_job_occurrences = await verify.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.extraction_job_id == claims[4][0]
+                )
+            )
+            assert duplicate_job_occurrences == 0
             failed_payload_job = await verify.get(
                 ExperienceExtractionJob, claims[3][0]
             )
