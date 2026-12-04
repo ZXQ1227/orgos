@@ -2517,6 +2517,34 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
             )
             await session.commit()
 
+        # A Decision cannot claim a different revision number than its referenced row.
+        async with session_factory() as session:
+            session.add(SkillCandidateDecision(
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision_id=revision_id,
+                expected_revision=2,
+                decision_type="submitted",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+
+        # Candidate.current_revision is a deferred FK, checked at transaction commit.
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate_id)
+                .values(current_revision=2)
+            )
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
         async with session_factory() as session:
             with pytest.raises(DBAPIError):
                 await session.execute(
