@@ -674,7 +674,7 @@ class Experience(TimestampMixin, Base):
             "status IN ('pending_review', 'accepted', 'rejected', 'archived')"
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1"),
-        CheckConstraint("fingerprint_version IN (1, 2)"),
+        CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
         UniqueConstraint("extraction_job_id", "fingerprint"),
         Index(
             "uq_experiences_canonical_identity_v2",
@@ -737,7 +737,7 @@ class ExperienceOccurrence(Base):
 
     __tablename__ = "experience_occurrences"
     __table_args__ = (
-        CheckConstraint("fingerprint_version IN (1, 2)"),
+        CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experience_occurrences_fingerprint_version"),
         CheckConstraint(
             "observation_schema_version >= 0 AND "
             "((observation_schema_version = 0 AND observation_hash IS NULL) OR "
