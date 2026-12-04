@@ -244,3 +244,40 @@ async def test_policy_resolver_requires_explicit_approved_version() -> None:
     assert policy.organization_id == organization_id
     assert policy.version == "candidate-v1"
     assert policy.status == "approved"
+
+
+
+@pytest.mark.asyncio
+async def test_policy_create_persists_unapproved_version_and_audit_event() -> None:
+    session = Mock()
+    session.flush = AsyncMock()
+    session.commit = AsyncMock()
+    session.refresh = AsyncMock()
+    organization_id = uuid4()
+
+    result = await create_candidate_policy(
+        session,
+        organization_id,
+        CandidatePolicyCreate(
+            version="candidate-v2",
+            min_occurrences=4,
+            min_score=85,
+            allowed_scoring_policy_versions=["ce1-quality-v1"],
+        ),
+        actor_issuer="orgos",
+        actor_subject_id="policy-author",
+        actor_type="human",
+    )
+
+    assert result.organization_id == organization_id
+    assert result.version == "candidate-v2"
+    assert result.status == "draft"
+    assert result.revision == 1
+    assert result.approved_by_subject_id is None
+    added = [call.args[0] for call in session.add.call_args_list]
+    assert len(added) == 2
+    assert added[0] is result
+    assert added[1].action == "skill_candidate_policy.created"
+    assert added[1].actor_type == "human"
+    assert len(added[1].actor_id) == 64
+    session.commit.assert_awaited_once()
