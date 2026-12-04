@@ -126,7 +126,7 @@ async def test_extractor_builds_experience_for_each_terminal_run_outcome(outcome
     assert "provider_message" not in records[0]["details_json"]
     assert records[0]["evidence"][1]["source_hash"]
     if outcome == "cancelled":
-        assert records[0]["title"] == "Execution pattern: cancelled"
+        assert records[0]["title"] == "Execution Pattern: cancelled"
 
 
 @pytest.mark.asyncio

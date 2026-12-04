@@ -9,6 +9,12 @@ from fastapi import HTTPException
 from orgos_api import experience_assessment_service as assessment_service
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
+from orgos_api.experience_fingerprint import (
+    FINGERPRINT_VERSION,
+    canonical_sha256,
+    fingerprint_v2,
+    normalize_pattern_v2,
+)
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -1310,6 +1316,11 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
     monkeypatch.setattr(settings, "approval_token_secret", None)
 
     async def successful_extractor(session, run, job):
+        pattern = normalize_pattern_v2(
+            experience_type="execution_pattern",
+            outcome="completed",
+            tool_codes=[],
+        )
         return [{
             "experience_type": "execution_pattern",
             "title": "Uncommitted worker output",
@@ -1322,14 +1333,22 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
                 "failed_tool_event_count": 0,
                 "event_types": [],
             },
+            "pattern_json": pattern,
             "confidence": 0.9,
-            "fingerprint": "6" * 64,
-            "content_hash": "7" * 64,
+            "fingerprint": fingerprint_v2(pattern),
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": canonical_sha256({
+                "fingerprint_version": FINGERPRINT_VERSION,
+                "pattern": pattern,
+            }),
             "evidence": [{
                 "source_type": "agent_run",
                 "source_id": run.id,
                 "source_event_type": None,
-                "source_hash": "8" * 64,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
             }],
         }]
 
@@ -1539,6 +1558,11 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
         else:
             title = "Replacement worker output"
             fingerprint = "5" * 64
+        pattern = normalize_pattern_v2(
+            experience_type="execution_pattern",
+            outcome="completed",
+            tool_codes=[],
+        )
         return [{
             "experience_type": "execution_pattern",
             "title": title,
@@ -1551,14 +1575,22 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
                 "failed_tool_event_count": 0,
                 "event_types": [],
             },
+            "pattern_json": pattern,
             "confidence": 0.9,
-            "fingerprint": fingerprint,
-            "content_hash": fingerprint,
+            "fingerprint": fingerprint_v2(pattern),
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": canonical_sha256({
+                "fingerprint_version": FINGERPRINT_VERSION,
+                "pattern": pattern,
+            }),
             "evidence": [{
                 "source_type": "agent_run",
                 "source_id": run.id,
                 "source_event_type": None,
-                "source_hash": fingerprint,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
             }],
         }]
 
@@ -2064,6 +2096,7 @@ async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_revi
             assert {item.source_run_id for item in occurrences} == {
                 (await verify.get(ExperienceExtractionJob, job_id)).source_run_id
                 for job_id in job_ids
+                if job_id != bad_job_id
             }
 
             evidence = (
