@@ -14,7 +14,7 @@ from orgos_api.experience_schemas import (
     ExperienceExtractionJobRead,
     ExperienceRead,
 )
-from orgos_api.experience_service import (
+from orgos_api.experience_assessment_service import create_or_get_experience_assessment\nfrom orgos_api.experience_service import (
     archive_experience,
     create_extraction_job,
     decide_experience,
@@ -145,3 +145,44 @@ async def post_experience_archive(
         session, organization_id, experience_id, data.reason, data.expected_version
     )
     return await _experience_read(session, item)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/assessments",
+    response_model=ExperienceAssessmentRead,
+)
+async def post_experience_assessment(
+    organization_id: UUID,
+    experience_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await get_owned_experience(session, organization_id, experience_id)
+    try:
+        return await create_or_get_experience_assessment(session, organization_id, item)
+    except ValueError as exc:
+        raise HTTPException(409, f"Experience snapshot cannot be assessed: {exc}") from exc
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/assessments",
+    response_model=list[ExperienceAssessmentRead],
+)
+async def get_experience_assessments(
+    organization_id: UUID,
+    experience_id: UUID,
+    limit: int = Query(default=20, ge=1, le=50),
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await get_owned_experience(session, organization_id, experience_id)
+    rows = await session.scalars(
+        select(ExperienceAssessment).where(
+            ExperienceAssessment.organization_id == organization_id,
+            ExperienceAssessment.experience_id == item.id,
+        ).order_by(
+            ExperienceAssessment.assessed_at.desc(),
+            ExperienceAssessment.id.desc(),
+        ).limit(limit)
+    )
+    return list(rows.all())
