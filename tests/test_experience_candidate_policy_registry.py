@@ -246,7 +246,6 @@ async def test_policy_resolver_requires_explicit_approved_version() -> None:
     assert policy.status == "approved"
 
 
-
 @pytest.mark.asyncio
 async def test_policy_create_persists_unapproved_version_and_audit_event() -> None:
     session = Mock()
