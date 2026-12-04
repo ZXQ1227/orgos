@@ -2479,6 +2479,7 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
                 created_by_subject_id="human:candidate-author",
                 created_by_actor_type="human",
             ))
+            await session.flush()
             session.add(SkillCandidateRevision(
                 id=revision_id,
                 organization_id=organization_id,
@@ -2491,6 +2492,7 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
                 created_by_subject_id="human:candidate-author",
                 created_by_actor_type="human",
             ))
+            await session.flush()
             session.add(SkillCandidateDecision(
                 id=decision_id,
                 organization_id=organization_id,
