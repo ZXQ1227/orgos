@@ -1,11 +1,12 @@
 """Real PostgreSQL concurrency coverage for Experience job claiming."""
 import asyncio
-from unittest.mock import AsyncMock
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from orgos_api import experience_assessment_service as assessment_service
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
 from orgos_api.experience_service import (
@@ -21,6 +22,7 @@ from orgos_api.models import (
     AgentRunEvent,
     AuditEvent,
     Experience,
+    ExperienceAssessment,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
     ExperienceOccurrence,
