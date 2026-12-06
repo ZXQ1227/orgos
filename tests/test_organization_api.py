@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Iterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import reset_test_schema
@@ -265,8 +265,8 @@ def test_task_timeline_integrates_run_tool_recovery_and_deliverable_evidence(
     async def seed_evidence() -> None:
         factory = get_session_factory()
         async with factory() as session:
-            org = await session.get(Organization, org_id)
-            task = await session.get(Task, task_id)
+            org = await session.get(Organization, UUID(org_id))
+            task = await session.get(Task, UUID(task_id))
             assert org is not None and task is not None
             role = Role(
                 organization_id=org.id,
