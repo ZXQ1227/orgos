@@ -119,6 +119,17 @@ async def create_skill_candidate(
         if experience.status != "accepted":
             raise HTTPException(409, "Only accepted Experiences can produce Candidates.")
 
+        # A concurrent request may have passed the initial idempotency lookup
+        # before waiting on this Experience row lock. Re-check after acquiring
+        # the lock so it replays the committed Candidate instead of colliding
+        # with the source-snapshot uniqueness constraint.
+        existing = await _existing_idempotent_candidate(
+            session, organization_id, data.idempotency_key, request_hash,
+            actor_issuer, actor_subject_id,
+        )
+        if existing is not None:
+            return existing
+
         policy = await get_approved_candidate_policy(
             session, organization_id, data.candidate_policy_version
         )
