@@ -66,7 +66,7 @@ async def _lock_candidate_idempotency_key(
     get_bind = getattr(session, "get_bind", None)
     if get_bind is None or get_bind().dialect.name != "postgresql":
         return
-    lock_material = f"{organization_id}\\0{idempotency_key}".encode("utf-8")
+    lock_material = f"{organization_id}\\0{idempotency_key}".encode()
     lock_key = int.from_bytes(sha256(lock_material).digest()[:8], "big", signed=True)
     await session.execute(
         text("SELECT pg_advisory_xact_lock(:lock_key)"),
