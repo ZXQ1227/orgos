@@ -16,8 +16,8 @@ from orgos_api.dispatch_schemas import (
 from orgos_api.dispatch_service import (
     confirm_assignment,
     create_capability,
-    latest_assignment_proposal,
     list_capabilities,
+    latest_assignment_proposal,
     recommend_assignment,
     update_capability,
     verify_capability,

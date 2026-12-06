@@ -168,10 +168,7 @@ async def transition_task(
     if item is None:
         raise HTTPException(status_code=404, detail="Task not found")
     if expected_status is not None and item.status != expected_status:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Task status changed: expected {expected_status}, found {item.status}",
-        )
+        raise HTTPException(status_code=409, detail=f"Task status changed: expected {expected_status}, found {item.status}")
     if item.owner_agent_id is not None:
         require_current_agent_scope(str(item.owner_agent_id))
     try:

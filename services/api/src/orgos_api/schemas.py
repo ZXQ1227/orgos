@@ -139,10 +139,7 @@ class TaskRead(ORMModel):
 
 class TaskTransition(BaseModel):
     target_status: str
-    expected_status: str | None = Field(
-        default=None,
-        pattern=r"^(backlog|ready|running|blocked|review|done|failed|cancelled)$",
-    )
+    expected_status: str | None = Field(default=None, pattern=r"^(backlog|ready|running|blocked|review|done|failed|cancelled)$")
 
 
 class AuditEventRead(ORMModel):
