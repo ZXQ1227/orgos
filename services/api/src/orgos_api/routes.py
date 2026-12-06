@@ -8,20 +8,19 @@ from orgos_api.api_authorization import current_actor_agent_ids, current_actor_c
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentInstance,
-    AuditEvent,
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
     AgentToolCall,
     AssignmentProposal,
-    ToolRecoveryCase,
-    ToolRecoveryEvent,
     Department,
     Goal,
     Organization,
     Role,
     Task,
     TaskDependency,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
 )
 from orgos_api.schemas import (
     AgentCreate,
@@ -228,7 +227,9 @@ async def get_task_timeline(
     session: AsyncSession = Depends(get_session),
 ) -> list[dict]:
     await require_organization(session, organization_id)
-    task = await session.scalar(select(Task).where(Task.id == task_id, Task.organization_id == organization_id))
+    task = await session.scalar(
+        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
+    )
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     timeline: list[dict] = []
