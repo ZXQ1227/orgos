@@ -10,13 +10,13 @@ from orgos_api import experience_assessment_service as assessment_service
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
-from orgos_api.experience_schemas import SkillCandidateCreate
 from orgos_api.experience_fingerprint import (
     FINGERPRINT_VERSION,
     canonical_sha256,
     fingerprint_v2,
     normalize_pattern_v2,
 )
+from orgos_api.experience_schemas import SkillCandidateCreate
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -40,9 +40,9 @@ from orgos_api.models import (
     Role,
     SkillCandidate,
     SkillCandidateDecision,
-    SkillCandidateRevision,
     SkillCandidatePolicy,
     SkillCandidatePolicyDecision,
+    SkillCandidateRevision,
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
@@ -2770,7 +2770,9 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
 
     async def submit():
         async with session_factory() as session:
-            return await candidate_service.create_skill_candidate(session, organization_id, experience_id, data)
+            return await candidate_service.create_skill_candidate(
+                session, organization_id, experience_id, data
+            )
 
     try:
         first, second = await asyncio.gather(submit(), submit())
