@@ -165,13 +165,6 @@ export default function Home() {
     }, `任务状态已更新：${statusLabel[target] || target}`);
   }
 
-  const nav: Array<{ id: Tab; label: string; icon: string }> = [
-    { id: "overview", label: "经营总览", icon: "◫" },
-    { id: "organization", label: "组织与岗位", icon: "⌘" },
-    { id: "goals", label: "经营目标", icon: "◎" },
-    { id: "tasks", label: "任务中心", icon: "☷" },
-    { id: "agents", label: "Agent 名册", icon: "✳" },
-  ];
 
   if (loading) return <main className="loading">正在连接 OrgOS…</main>;
 
