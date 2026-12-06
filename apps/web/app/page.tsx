@@ -15,9 +15,9 @@ type AgentCapability = { id: string; organization_id: string; agent_id: string; 
 type Goal = { id: string; title: string; description: string; status: string; success_metrics: Array<{name?: string; target?: string | number}>; due_at?: string | null };
 type Task = { id: string; title: string; description?: string | null; status: string; goal_id?: string | null; owner_role_id?: string | null; owner_agent_id?: string | null; acceptance_criteria: string[]; budget_limit?: number | null };
 type Tab = "overview" | "organization" | "goals" | "tasks" | "agents";
-type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; capabilities: Record<string, AgentCapability[]>; capabilityErrors: Record<string, boolean>; capabilityLoading: boolean; goals: Goal[]; tasks: Task[] };
+type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; capabilities: Record<string, AgentCapability[]>; capabilityErrors: Record<string, boolean>; capabilityLoadingByAgent: Record<string, boolean>; capabilityLoading: boolean; goals: Goal[]; tasks: Task[] };
 
-const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], capabilities: {}, capabilityErrors: {}, capabilityLoading: false, goals: [], tasks: [] };
+const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], capabilities: {}, capabilityErrors: {}, capabilityLoadingByAgent: {}, capabilityLoading: false, goals: [], tasks: [] };
 const statusLabel: Record<string, string> = { backlog: "待规划", ready: "待执行", running: "执行中", blocked: "受阻", review: "待验收", done: "已完成", failed: "失败", cancelled: "已取消" };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -73,7 +73,7 @@ export default function Home() {
     ]);
     // Publish the core organization snapshot immediately; capability inventory loads progressively below.
     if (requestSequence === snapshotRequestSequence.current) {
-      setSnapshot({ departments, roles, agents, capabilities: {}, capabilityErrors: {}, capabilityLoading: agents.length > 0, goals, tasks });
+      setSnapshot({ departments, roles, agents, capabilities: {}, capabilityErrors: {}, capabilityLoadingByAgent: Object.fromEntries(agents.map((agent) => [agent.id, true])), capabilityLoading: agents.length > 0, goals, tasks });
     }
     // Keep the existing per-Agent API contract, but cap concurrent requests to avoid a burst for large directories.
     for (let index = 0; index < agents.length; index += 6) {
@@ -95,6 +95,7 @@ export default function Home() {
         ...current,
         capabilities: { ...current.capabilities, ...batchCapabilities },
         capabilityErrors: { ...current.capabilityErrors, ...batchErrors },
+        capabilityLoadingByAgent: { ...current.capabilityLoadingByAgent, ...Object.fromEntries(entries.map(([agentId]) => [agentId, false])) },
       }));
     }
     // Organization switches and overlapping refreshes must never let an older response overwrite newer data.
@@ -419,7 +420,7 @@ export default function Home() {
             <div className="agent-directory-grid">{snapshot.agents.map((agent) => {
               const role = snapshot.roles.find((item) => item.id === agent.role_id);
               const department = snapshot.departments.find((item) => item.id === role?.department_id);
-              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} capabilities={snapshot.capabilities[agent.id] || []} capabilityLoadError={snapshot.capabilityErrors[agent.id] || false} capabilityLoading={snapshot.capabilityLoading} />;
+              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} capabilities={snapshot.capabilities[agent.id] || []} capabilityLoadError={snapshot.capabilityErrors[agent.id] || false} capabilityLoading={snapshot.capabilityLoadingByAgent[agent.id] ?? snapshot.capabilityLoading} />;
             })}</div>
             {!snapshot.agents.length && <div className="empty-state">Agent 名册还是空的。</div>}
           </>}
