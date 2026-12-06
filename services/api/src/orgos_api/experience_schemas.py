@@ -207,6 +207,7 @@ class SkillCandidateCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assessment_id: UUID
+    candidate_policy_version: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
     idempotency_key: str = Field(min_length=8, max_length=160)
     proposal: SkillCandidateProposal
 
