@@ -23,6 +23,7 @@ type Props = {
   activeHomeTab?: string;
   onHomeTabChange?: (tab: "overview" | "goals" | "tasks" | "organization" | "agents") => void;
   workspaceSwitcher?: ReactNode;
+  headerActions?: ReactNode;
   children?: ReactNode;
 };
 
@@ -56,7 +57,7 @@ export function WorkbenchSidebar({ activePath = "/", activeHomeTab = "overview",
   );
 }
 
-export function WorkbenchShell({ activePath, children, workspaceSwitcher }: Props) {
+export function WorkbenchShell({ activePath, children, workspaceSwitcher, headerActions }: Props) {
   const title = operations.find((item) => item.href === activePath)?.label || "工作台";
   return (
     <div className="shell">
@@ -64,7 +65,7 @@ export function WorkbenchShell({ activePath, children, workspaceSwitcher }: Prop
       <section className="main-panel">
         <header className="topbar">
           <div><span className="breadcrumb">ORGOS / WORKSPACE /</span> {title}</div>
-          <div className="topbar-right"><span className="workbench-topbar-label">ORGOS WORKBENCH</span><Link className="text-button" href="/">返回公司指挥中心</Link></div>
+          <div className="topbar-right"><span className="workbench-topbar-label">ORGOS WORKBENCH</span>{headerActions}<Link className="text-button" href="/">返回公司指挥中心</Link></div>
         </header>
         {children}
       </section>
