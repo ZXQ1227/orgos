@@ -22,6 +22,7 @@ type Task = {
   required_capabilities: Requirement[];
 };
 type Run = { id: string; task_id: string; agent_id: string; status: string; created_at?: string | null; attempt_count?: number };
+type TimelineEvent = { id: string; type: string; event: string; occurred_at: string; actor_type?: string; actor_id?: string; status?: string; reference_id?: string | null; from_status?: string | null; to_status?: string | null; tool_code?: string; attempt?: number; episode?: number; evidence_hash?: string | null };
 
 const statusMeta: Record<string, { label: string; hint: string; tone: string }> = {
   backlog: { label: "待分派", hint: "任务尚未分派 Agent，需要先完成候选评估与人工确认。", tone: "neutral" },
@@ -69,6 +70,9 @@ export default function TaskWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState("");
 
   const refresh = useCallback(async (organizationId: string) => {
     if (!organizationId) return;
@@ -130,6 +134,16 @@ export default function TaskWorkspace() {
   }, [tasks, filter, query, agentMap, roleMap]);
   const selectedTask = tasks.find((task) => task.id === selectedId) || null;
   const selectedRun = selectedTask ? runs.filter((run) => run.task_id === selectedTask.id).sort((a, b) => (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0))[0] || null : null;
+  useEffect(() => {
+    if (!orgId || !selectedTask) { setTimeline([]); return; }
+    let active = true;
+    setTimelineLoading(true); setTimelineError("");
+    api<TimelineEvent[]>(`/organizations/${orgId}/tasks/${selectedTask.id}/timeline`)
+      .then(items => { if (active) setTimeline(items); })
+      .catch(cause => { if (active) setTimelineError(cause instanceof Error ? cause.message : "加载任务证据时间线失败"); })
+      .finally(() => { if (active) setTimelineLoading(false); });
+    return () => { active = false; };
+  }, [orgId, selectedTask?.id, tasks, runs]);
   const handoffQuery = selectedTask ? new URLSearchParams({ orgId, taskId: selectedTask.id, returnTo: `/tasks?orgId=${encodeURIComponent(orgId)}&status=${filter}&q=${encodeURIComponent(query)}&selected=${encodeURIComponent(selectedTask.id)}` }).toString() : "";
   const counts = useMemo(() => Object.fromEntries(filters.map((key) => [key, key === "all" ? tasks.length : tasks.filter((task) => task.status === key).length])) as Record<Filter, number>, [tasks]);
 
@@ -139,7 +153,7 @@ export default function TaskWorkspace() {
     try {
       await api(`/organizations/${orgId}/tasks/${selectedTask.id}/transitions`, {
         method: "POST",
-        body: JSON.stringify({ target_status: targetStatus }),
+        body: JSON.stringify({ target_status: targetStatus, expected_status: selectedTask.status }),
       });
       await refresh(orgId);
       setNotice(targetStatus === "done" ? "任务已验收完成" : targetStatus === "ready" ? "任务已重新放回待执行" : "任务状态已更新");
@@ -226,6 +240,9 @@ export default function TaskWorkspace() {
                 </div>
               </div>
               {selectedRun && <div className="task-run-reference"><span>最近执行记录</span><strong>{selectedRun.id}</strong><small>{selectedRun.created_at ? new Date(selectedRun.created_at).toLocaleString() : "时间信息不可用"} · 尝试 {selectedRun.attempt_count ?? "未知"}</small></div>}
+              <section className="task-detail-section task-timeline"><div className="timeline-heading"><h3>生命周期与证据</h3><span>{timeline.length} 条记录</span></div>
+                {timelineLoading ? <p className="muted">正在加载任务事件…</p> : timelineError ? <p className="timeline-error">{timelineError}</p> : timeline.length ? <ol>{[...timeline].reverse().map(item => <li key={`${item.type}:${item.id}`}><span className={`timeline-marker ${item.type}`} /><div className="timeline-copy"><strong>{item.event}</strong><small>{new Date(item.occurred_at).toLocaleString()} · {item.actor_type || "system"}{item.actor_id ? ` / ${item.actor_id}` : ""}</small>{(item.from_status || item.to_status) && <small>{item.from_status || "初始"} → {item.to_status || "未知"}</small>}{item.tool_code && <small>Tool：{item.tool_code}</small>}{item.attempt !== undefined && <small>执行尝试：{item.attempt}</small>}{item.episode !== undefined && <small>恢复轮次：{item.episode}</small>}{item.evidence_hash && <code title={item.evidence_hash}>SHA-256 · {item.evidence_hash.slice(0, 16)}…</code>}{item.reference_id && <small>关联记录：{item.reference_id}</small>}</div><span className="timeline-type">{item.type}</span></li>)}</ol> : <p className="muted">暂无生命周期事件。任务创建、分派、运行与交付记录会在这里汇总。</p>}
+              </section>
             </> : <div className="empty-state">选择一项任务，查看它的负责人、能力要求、执行记录和下一步操作。</div>}
           </section>
         </div>
@@ -235,6 +252,15 @@ export default function TaskWorkspace() {
         .task-workspace-actions,.task-next-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
         .task-workspace-layout{display:grid;grid-template-columns:minmax(290px, .85fr) minmax(0,1.4fr);gap:14px;align-items:start}
         .task-inbox,.task-detail{min-width:0}
+        .task-timeline ol{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:0}
+        .timeline-heading{display:flex;align-items:center;justify-content:space-between}
+        .timeline-heading span,.timeline-type{font-size:9px;color:#87938a}
+        .task-timeline li{position:relative;display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #edf0ed;align-items:flex-start}
+        .timeline-marker{width:8px;height:8px;border-radius:50%;background:#91a99a;margin-top:4px;flex:none}
+        .timeline-copy{display:grid;gap:4px;min-width:0;flex:1}
+        .timeline-copy strong{font-size:10px;color:#34473a;overflow-wrap:anywhere}
+        .timeline-copy small,.timeline-copy code{font-size:9px;color:#87938a;overflow-wrap:anywhere}
+        .timeline-error{font-size:10px;color:#a34b42}
         .task-inbox{position:sticky;top:14px}
         .task-filter-list{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
         .task-filter-list button{display:flex;gap:8px;align-items:center;border:1px solid #e5eae5;border-radius:7px;background:#fff;color:#68776c;padding:7px 9px;font-size:10px}
