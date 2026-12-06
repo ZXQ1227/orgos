@@ -8,7 +8,7 @@ The policy evaluator is separate from Experience Assessment scoring. It requires
 
 No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. Migration 0033 adds immutable organization/version-scoped policy definitions, approval/disable decisions, database transition guards, and append-only decision updates. The service layer creates draft versions, requires a different human to approve, permits explicit disable with a reason, and resolves only an explicitly named approved version. There is no implicit default policy.
 
-The registry work is not yet wired to HTTP routes or Candidate creation. Candidate creation therefore remains unavailable and fail-closed. Route authorization, API-level policy administration, transactional Candidate creation, idempotency, and Candidate review separation remain pending. CI validation for the registry branch is pending; no migration or runtime pass is claimed yet.
+The CE-2.1 branch now exposes organization-scoped Policy administration routes for draft creation, policy listing/detail, distinct-human approval, reasoned disable, and immutable decision-history reads. Mutating routes require the dedicated `experience.policy.manage` permission in addition to the central signed-token, revocation, and organization-scope checks. Candidate creation remains unavailable and fail-closed. Transactional Candidate creation, idempotency, Candidate review separation, and later Skill evaluation/release governance remain pending. CI validation for the latest API-route commit is running; no full workflow pass is claimed yet.
 
 ## 1. Purpose and non-goals
 
