@@ -43,9 +43,32 @@ Route: `/tasks`.
 
 ## P2.3 — Lifecycle consistency and evidence
 
-- Define a single status/action matrix across planning, task transitions, dispatch, execution, review, retry, and recovery.
-- Ensure UI action visibility mirrors server-side transition eligibility; server remains authoritative.
-- Add integration coverage for organization switching, stale request races, dispatch-to-execution hand-off, review approval/rejection, and failed-run retry.
+### Authoritative task status matrix
+
+| Current state | Allowed next states | Preconditions / authority |
+|---|---|---|
+| `backlog` | `ready`, `cancelled` | Dispatch confirmation assigns an accountable Agent; cancellation is an explicit task transition |
+| `ready` | `running`, `cancelled` | Runtime claims the run to start execution; cancellation is an explicit transition |
+| `running` | `blocked`, `review`, `failed`, `cancelled` | Runtime completion/failure/cancellation or authorized blocker action |
+| `blocked` | `ready`, `failed`, `cancelled` | Operator resolves blocker and re-queues, or applies terminal resolution |
+| `review` | `done`, `ready`, `failed` | Human acceptance, return for rework, or explicit failure resolution |
+| `failed` | `ready`, `cancelled` | Operator chooses retry/re-queue or cancellation |
+| `done`, `cancelled` | none | Terminal states; create a new task for further work |
+
+- `packages/domain/orgos_domain/tasks.py` remains the canonical transition graph.
+- Transition requests may include `expected_status`; stale writes return HTTP 409. The API locks the task row before validation and persistence.
+- Runtime remains authoritative for `ready → running` and execution completion/failure; dispatch confirmation remains authoritative for assignment and proposal decisions. Capability fit does not grant tool permissions.
+- An organization-scoped task timeline joins task audit events, dispatch proposals, AgentRuns, run events, ToolCalls, Recovery Episodes/events, and deliverable hashes. Raw tool inputs/outputs, provider messages, and arbitrary event payloads are intentionally excluded.
+
+### P2.3 delivery status
+
+- [x] Add expected-status optimistic concurrency to task transitions.
+- [x] Add exhaustive domain transition-matrix tests and API tests for illegal, terminal, and stale transitions.
+- [x] Add organization-scoped timeline evidence for Audit, Dispatch, AgentRun, run events, ToolCalls, Recovery Episodes/events, and Deliverables.
+- [x] Add bounded page size (1–100), offset pagination, stable descending ordering, and per-source query limits.
+- [x] Add integration coverage for Run, ToolCall, Recovery, Deliverable evidence, pagination, ordering, and sensitive-payload non-disclosure.
+- [ ] Browser-level acceptance of timeline filtering, load-more behavior, and status-conflict feedback.
+
 - Prefer deterministic API/integration tests before introducing browser automation dependencies.
 
 ## P2.4 — Operational governance
@@ -78,4 +101,15 @@ Route: `/tasks`.
 
 - P2.1 implementation is in PR #38 on `workbench/p2-task-lifecycle`; CI passed, PR remains Draft and unmerged.
 - P2.2 implementation is in progress on `workbench/p2-cross-surface-context`; code-level hand-off behavior is implemented, while browser-level acceptance remains open.
-- P2.3–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
+- P2.3 implementation is in PR #40 on `workbench/p2-lifecycle-consistency-evidence`; status transition guards, evidence aggregation, pagination, and integration tests are implemented in the current draft. CI and browser acceptance remain open.
+- P2.4 remains planned and must not be described as implemented until its acceptance gates pass.
+
+
+### Timeline API contract
+
+- `GET /organizations/{organization_id}/tasks/{task_id}/timeline?limit=50&offset=0`
+- Response shape: `{ items, limit, offset, has_more }`; maximum page size is 100 and offset is bounded.
+- Each source query joins through the task's organization-scoped AgentRun/ToolCall/Recovery relationships, is ordered by its own event timestamp and stable ID tie-breaker, and is bounded to the requested window before the merged page is sorted. Related IDs are not loaded into unbounded `IN` clauses.
+- The merged timeline is newest-first, ordered by `occurred_at DESC, type DESC, id DESC`; the UI keeps this order and appends older pages.
+- The response exposes controlled metadata only: status, actor reference, tool code, structured error code, retry/recovery counters, deliverable title, and hashes. It never returns raw tool input/result, recovery payload, deliverable body, provider messages, or arbitrary event payloads.
+- The UI supports event-type filtering and explicit load-more; changing task or organization resets the page state.

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from orgos_domain.execution import RunStatus
 from orgos_domain.policy import ApprovalGrant, Decision, RiskLevel, authorize
-from orgos_domain.tasks import Task, TaskStatus, transition
+from orgos_domain.tasks import ALLOWED_TRANSITIONS, Task, TaskStatus, transition
 
 
 def test_task_transition_happy_path() -> None:
@@ -82,3 +82,14 @@ def test_low_and_medium_risk_do_not_require_approval() -> None:
 def test_agent_run_has_explicit_tool_wait_states() -> None:
     assert RunStatus.AWAITING_TOOL_APPROVAL.value == "awaiting_tool_approval"
     assert RunStatus.AWAITING_TOOL_RESULT.value == "awaiting_tool_result"
+
+
+def test_every_task_status_transition_matches_the_canonical_graph() -> None:
+    for current in TaskStatus:
+        for target in TaskStatus:
+            task = Task("matrix-task", "Transition matrix", current)
+            if target in ALLOWED_TRANSITIONS[current]:
+                assert transition(task, target).status is target
+            else:
+                with pytest.raises(ValueError, match="Invalid task transition"):
+                    transition(task, target)
