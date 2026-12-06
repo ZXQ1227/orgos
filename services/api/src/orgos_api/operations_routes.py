@@ -156,11 +156,16 @@ async def get_operations_inbox(
             ))
         else:
             is_blocked = task.status == "blocked"
+            description = (
+                "任务处于阻塞状态，需要排除阻塞"
+                if is_blocked
+                else "任务已失败，需要检查原因并决定后续处理"
+            )
             items.append(_item(
                 kind="blocked_task" if is_blocked else "failed_task",
                 category="task", priority="high",
                 title=task.title,
-                description="任务处于阻塞状态，需要排除阻塞" if is_blocked else "任务已失败，需要检查原因并决定后续处理",
+                description=description,
                 occurred_at=task.updated_at, organization_id=organization_id,
                 task_id=task.id, status=task.status,
                 href=f"/tasks?orgId={organization_id}&status={task.status}&selected={task.id}",
@@ -183,12 +188,17 @@ async def get_operations_inbox(
         truncated_sources.append("execution_runs")
     for run, task in runs_rows:
         awaiting = run.status == "awaiting_approval"
+        description = (
+            "执行请求等待审批"
+            if awaiting
+            else f"Agent 执行失败：{run.error_code or '原因待检查'}"
+        )
         items.append(_item(
             kind="execution_approval" if awaiting else "failed_run",
             category="approval" if awaiting else "execution",
             priority="high",
             title=task.title,
-            description="执行请求等待审批" if awaiting else f"Agent 执行失败：{run.error_code or '原因待检查'}",
+            description=description,
             occurred_at=run.updated_at or run.created_at,
             organization_id=organization_id, task_id=task.id,
             run_id=run.id, reference_id=run.id, status=run.status,
