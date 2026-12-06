@@ -9,6 +9,13 @@ from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentInstance,
     AuditEvent,
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    AgentToolCall,
+    AssignmentProposal,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
     Department,
     Goal,
     Organization,
@@ -214,6 +221,93 @@ async def list_tasks(
     return list(result.all())
 
 
+@router.get("/organizations/{organization_id}/tasks/{task_id}/timeline")
+async def get_task_timeline(
+    organization_id: UUID,
+    task_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> list[dict]:
+    await require_organization(session, organization_id)
+    task = await session.scalar(select(Task).where(Task.id == task_id, Task.organization_id == organization_id))
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    timeline: list[dict] = []
+    audits = await session.scalars(select(AuditEvent).where(
+        AuditEvent.organization_id == organization_id, AuditEvent.aggregate_type == "task",
+        AuditEvent.aggregate_id == task_id,
+    ))
+    for event in audits.all():
+        payload = event.payload or {}
+        timeline.append({"id": str(event.id), "type": "audit", "event": event.action,
+            "occurred_at": event.occurred_at, "actor_type": event.actor_type, "actor_id": event.actor_id,
+            "task_id": str(task_id), "from_status": payload.get("from"), "to_status": payload.get("to"),
+            "reference_id": payload.get("run_id") or payload.get("proposal_id")})
+    proposals = await session.scalars(select(AssignmentProposal).where(
+        AssignmentProposal.organization_id == organization_id, AssignmentProposal.task_id == task_id))
+    for item in proposals.all():
+        timeline.append({"id": str(item.id), "type": "dispatch", "event": "dispatch." + item.status,
+            "occurred_at": item.updated_at or item.created_at, "actor_type": "system",
+            "actor_id": "orgos:dispatcher", "task_id": str(task_id), "reference_id": str(item.id),
+            "status": item.status})
+    runs = await session.scalars(select(AgentRun).where(
+        AgentRun.organization_id == organization_id, AgentRun.task_id == task_id))
+    run_rows = list(runs.all())
+    run_ids = [item.id for item in run_rows]
+    for item in run_rows:
+        timeline.append({"id": str(item.id), "type": "run", "event": "run." + item.status,
+            "occurred_at": item.completed_at or item.started_at or item.created_at,
+            "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
+            "reference_id": str(item.id), "status": item.status, "attempt": item.attempt_count})
+    if run_ids:
+        events = await session.scalars(select(AgentRunEvent).where(
+            AgentRunEvent.organization_id == organization_id, AgentRunEvent.run_id.in_(run_ids)))
+        for item in events.all():
+            payload = item.payload or {}
+            timeline.append({"id": str(item.id), "type": "run_event", "event": item.event_type,
+                "occurred_at": item.occurred_at, "actor_type": "agent", "actor_id": "runtime",
+                "task_id": str(task_id), "reference_id": str(item.run_id),
+                "evidence_hash": payload.get("deliverable_hash") or payload.get("output_hash")})
+        deliverables = await session.scalars(select(AgentRunDeliverable).where(
+            AgentRunDeliverable.organization_id == organization_id, AgentRunDeliverable.run_id.in_(run_ids)))
+        for item in deliverables.all():
+            timeline.append({"id": str(item.id), "type": "deliverable", "event": "deliverable.created",
+                "occurred_at": item.created_at, "actor_type": "agent", "actor_id": "runtime",
+                "task_id": str(task_id), "reference_id": str(item.run_id), "status": item.kind,
+                "evidence_hash": item.content_hash})
+        calls = await session.scalars(select(AgentToolCall).where(
+            AgentToolCall.organization_id == organization_id, AgentToolCall.run_id.in_(run_ids)))
+        call_rows = list(calls.all())
+        for item in call_rows:
+            timeline.append({"id": str(item.id), "type": "tool_call", "event": "tool." + item.status,
+                "occurred_at": item.completed_at or item.started_at or item.created_at,
+                "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
+                "reference_id": str(item.run_id), "status": item.status, "tool_code": item.tool_code,
+                "evidence_hash": item.output_hash or item.input_hash})
+        call_ids = [item.id for item in call_rows]
+        if call_ids:
+            cases = await session.scalars(select(ToolRecoveryCase).where(
+                ToolRecoveryCase.organization_id == organization_id,
+                ToolRecoveryCase.tool_call_id.in_(call_ids)))
+            case_rows = list(cases.all())
+            for item in case_rows:
+                timeline.append({"id": str(item.id), "type": "recovery", "event": "recovery." + item.status,
+                    "occurred_at": item.resolved_at or item.opened_at, "actor_type": "operator",
+                    "actor_id": item.resolved_by or "system", "task_id": str(task_id),
+                    "reference_id": str(item.tool_call_id), "status": item.status, "episode": item.episode})
+            case_ids = [item.id for item in case_rows]
+            if case_ids:
+                recovery_events = await session.scalars(select(ToolRecoveryEvent).where(
+                    ToolRecoveryEvent.organization_id == organization_id,
+                    ToolRecoveryEvent.case_id.in_(case_ids)))
+                for item in recovery_events.all():
+                    timeline.append({"id": str(item.id), "type": "recovery_event",
+                        "event": "recovery." + item.event_type, "occurred_at": item.occurred_at,
+                        "actor_type": "operator", "actor_id": item.actor_id, "task_id": str(task_id),
+                        "reference_id": str(item.case_id), "evidence_hash": item.event_hash})
+    timeline.sort(key=lambda item: (item["occurred_at"], item["id"]))
+    return timeline[-500:]
+
+
 @router.post(
     "/organizations/{organization_id}/tasks/{task_id}/transitions",
     response_model=TaskRead,
@@ -224,7 +318,7 @@ async def post_task_transition(
     data: TaskTransition,
     session: AsyncSession = Depends(get_session),
 ) -> Task:
-    item = await transition_task(session, organization_id, task_id, data.target_status)
+    item = await transition_task(session, organization_id, task_id, data.target_status, data.expected_status)
     await session.commit()
     await session.refresh(item)
     return item
