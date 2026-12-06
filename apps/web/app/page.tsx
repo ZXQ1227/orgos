@@ -2,20 +2,22 @@
 
 import { apiFetch } from "../lib/api";
 import { AgentWorkStatus } from "../components/agent-work-status";
+import { AgentIdentityCard } from "../components/agent-identity-card";
 import { WorkbenchSidebar } from "../components/workbench-shell";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Organization = { id: string; name: string; slug: string; description?: string | null; status: string };
 type Department = { id: string; name: string; slug: string; parent_id?: string | null };
 type Role = { id: string; name: string; code: string; department_id?: string | null; responsibility: string; risk_ceiling: string };
 type Agent = { id: string; display_name: string; role_id: string; provider?: string | null; model?: string | null; status: string };
+type AgentCapability = { id: string; organization_id: string; agent_id: string; code: string; proficiency: number; verified: boolean; status: string; evidence?: string | null };
 type Goal = { id: string; title: string; description: string; status: string; success_metrics: Array<{name?: string; target?: string | number}>; due_at?: string | null };
 type Task = { id: string; title: string; description?: string | null; status: string; goal_id?: string | null; owner_role_id?: string | null; owner_agent_id?: string | null; acceptance_criteria: string[]; budget_limit?: number | null };
 type Tab = "overview" | "organization" | "goals" | "tasks" | "agents";
-type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; goals: Goal[]; tasks: Task[] };
+type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; capabilities: Record<string, AgentCapability[]>; capabilityErrors: Record<string, boolean>; capabilityLoadingByAgent: Record<string, boolean>; capabilityLoading: boolean; goals: Goal[]; tasks: Task[] };
 
-const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], goals: [], tasks: [] };
+const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], capabilities: {}, capabilityErrors: {}, capabilityLoadingByAgent: {}, capabilityLoading: false, goals: [], tasks: [] };
 const statusLabel: Record<string, string> = { backlog: "待规划", ready: "待执行", running: "执行中", blocked: "受阻", review: "待验收", done: "已完成", failed: "失败", cancelled: "已取消" };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -37,6 +39,7 @@ function SectionTitle({ eyebrow, title, detail, action }: { eyebrow: string; tit
 }
 
 export default function Home() {
+  const snapshotRequestSequence = useRef(0);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
@@ -58,6 +61,7 @@ export default function Home() {
   }, [organizationId]);
 
   const refreshSnapshot = useCallback(async (id: string) => {
+    const requestSequence = ++snapshotRequestSequence.current;
     if (!id) { setSnapshot(emptySnapshot); return; }
     const root = `/organizations/${id}`;
     const [departments, roles, agents, goals, tasks] = await Promise.all([
@@ -67,7 +71,37 @@ export default function Home() {
       request<Goal[]>(`${root}/goals`),
       request<Task[]>(`${root}/tasks`),
     ]);
-    setSnapshot({ departments, roles, agents, goals, tasks });
+    // Publish the core organization snapshot immediately; capability inventory loads progressively below.
+    if (requestSequence === snapshotRequestSequence.current) {
+      setSnapshot({ departments, roles, agents, capabilities: {}, capabilityErrors: {}, capabilityLoadingByAgent: Object.fromEntries(agents.map((agent) => [agent.id, true])), capabilityLoading: agents.length > 0, goals, tasks });
+    }
+    // Keep the existing per-Agent API contract, but cap concurrent requests to avoid a burst for large directories.
+    for (let index = 0; index < agents.length; index += 6) {
+      if (requestSequence !== snapshotRequestSequence.current) return;
+      const batch = agents.slice(index, index + 6);
+      const entries = await Promise.all(batch.map(async (agent) => {
+        try {
+          const records = await request<AgentCapability[]>(`${root}/agents/${agent.id}/capabilities`);
+          return [agent.id, records, false] as const;
+        } catch {
+          // Capability data is supplemental; one failed Agent endpoint must not block the core snapshot.
+          return [agent.id, [] as AgentCapability[], true] as const;
+        }
+      }));
+      if (requestSequence !== snapshotRequestSequence.current) return;
+      const batchCapabilities = Object.fromEntries(entries.map(([agentId, records]) => [agentId, records]));
+      const batchErrors = Object.fromEntries(entries.filter(([, , failed]) => failed).map(([agentId]) => [agentId, true]));
+      setSnapshot((current) => ({
+        ...current,
+        capabilities: { ...current.capabilities, ...batchCapabilities },
+        capabilityErrors: { ...current.capabilityErrors, ...batchErrors },
+        capabilityLoadingByAgent: { ...current.capabilityLoadingByAgent, ...Object.fromEntries(entries.map(([agentId]) => [agentId, false])) },
+      }));
+    }
+    // Organization switches and overlapping refreshes must never let an older response overwrite newer data.
+    if (requestSequence === snapshotRequestSequence.current) {
+      setSnapshot((current) => ({ ...current, capabilityLoading: false }));
+    }
   }, []);
 
   useEffect(() => {
@@ -91,6 +125,7 @@ export default function Home() {
   useEffect(() => {
     if (!organizationId) { setSnapshot(emptySnapshot); return; }
     let active = true;
+    setSnapshot(emptySnapshot);
     refreshSnapshot(organizationId).catch((err: Error) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [organizationId, refreshSnapshot]);
@@ -101,6 +136,49 @@ export default function Home() {
   const progress = snapshot.tasks.length ? Math.round((completedTasks / snapshot.tasks.length) * 100) : 0;
   const roleById = useMemo(() => new Map(snapshot.roles.map((item) => [item.id, item.name])), [snapshot.roles]);
   const agentById = useMemo(() => new Map(snapshot.agents.map((item) => [item.id, item.display_name])), [snapshot.agents]);
+  // Registry inventory only: role requirements are not structured in the current domain model.
+  const capabilityOverview = useMemo(() => {
+    const activeVerified = snapshot.agents.flatMap((agent) =>
+      (snapshot.capabilities[agent.id] || [])
+        .filter((capability) => capability.status === "active" && capability.verified)
+        .map((capability) => ({ agent, capability }))
+    );
+    const pending = snapshot.agents.reduce((total, agent) =>
+      total + (snapshot.capabilities[agent.id] || []).filter((capability) => capability.status === "active" && !capability.verified).length, 0);
+    const inactive = snapshot.agents.reduce((total, agent) =>
+      total + (snapshot.capabilities[agent.id] || []).filter((capability) => capability.status !== "active").length, 0);
+    const agentsWithVerified = new Set(activeVerified.map(({ agent }) => agent.id)).size;
+    const byCode = new Map<string, Set<string>>();
+    for (const { agent, capability } of activeVerified) {
+      const owners = byCode.get(capability.code) || new Set<string>();
+      owners.add(agent.id);
+      byCode.set(capability.code, owners);
+    }
+    const capabilityRows = [...byCode.entries()]
+      .map(([code, owners]) => ({ code, agentCount: owners.size }))
+      .sort((a, b) => b.agentCount - a.agentCount || a.code.localeCompare(b.code))
+      .slice(0, 8);
+    // Include every department, including zero-coverage departments, so the inventory does not hide gaps.
+    const byDepartment = new Map<string, { name: string; agentIds: Set<string>; codes: Set<string> }>(
+      snapshot.departments.map((department) => [department.id, {
+        name: department.name, agentIds: new Set<string>(), codes: new Set<string>(),
+      }])
+    );
+    for (const { agent, capability } of activeVerified) {
+      const role = snapshot.roles.find((item) => item.id === agent.role_id);
+      const department = snapshot.departments.find((item) => item.id === role?.department_id);
+      const key = department?.id || "__unassigned__";
+      const entry = byDepartment.get(key) || { name: department?.name || "未归属部门", agentIds: new Set<string>(), codes: new Set<string>() };
+      entry.agentIds.add(agent.id);
+      entry.codes.add(capability.code);
+      byDepartment.set(key, entry);
+    }
+    const departmentRows = [...byDepartment.entries()]
+      .map(([id, entry]) => ({ id, name: entry.name, agentCount: entry.agentIds.size, capabilityCount: entry.codes.size }))
+      .sort((a, b) => b.capabilityCount - a.capabilityCount || a.name.localeCompare(b.name));
+    return { verifiedCount: activeVerified.length, agentsWithVerified, pending, inactive, capabilityRows, departmentRows };
+  }, [snapshot]);
+
 
   async function runAction(action: () => Promise<void>, success: string) {
     setBusy(true); setError(""); setNotice("");
@@ -260,14 +338,58 @@ export default function Home() {
 
           {tab === "organization" && <>
             <SectionTitle eyebrow="ORG STRUCTURE" title="组织与岗位" detail="先定义责任边界，再将 Agent 实例配置到岗位上。" />
+            <section className="panel-card org-capability-panel">
+              <div className="panel-heading">
+                <div><h2>组织能力分布</h2><p>基于 Agent Capability Registry 的已验证能力汇总，不代表岗位要求匹配度</p></div>
+                <a className="text-button" href="/dispatch">管理能力 →</a>
+              </div>
+              <div className="org-capability-metrics">
+                <div><strong>{capabilityOverview.verifiedCount}</strong><span>有效已验证能力记录</span></div>
+                <div><strong>{capabilityOverview.agentsWithVerified}/{snapshot.agents.length}</strong><span>拥有已验证能力的 Agent</span></div>
+                <div><strong>{capabilityOverview.pending}</strong><span>待验证记录</span></div>
+                <div><strong>{capabilityOverview.inactive}</strong><span>已停用记录</span></div>
+              </div>
+              {Object.keys(snapshot.capabilityErrors).length > 0 && <p className="org-capability-warning">{Object.keys(snapshot.capabilityErrors).length} 个 Agent 的能力数据加载失败，当前汇总可能不完整，请刷新后重试。</p>}
+              <div className="org-capability-columns">
+                <div>
+                  <h3>能力分布</h3>
+                  {capabilityOverview.capabilityRows.length ? capabilityOverview.capabilityRows.map((item) => <div className="org-capability-row" key={item.code}><span>{item.code}</span><div className="org-capability-bar"><i style={{ width: (snapshot.agents.length ? item.agentCount / snapshot.agents.length * 100 : 0) + "%" }} /></div><small>{item.agentCount} 个 Agent</small></div>) : <div className="org-capability-empty">尚无有效且已验证的能力记录</div>}
+                </div>
+                <div>
+                  <h3>部门能力覆盖</h3>
+                  {capabilityOverview.departmentRows.length ? capabilityOverview.departmentRows.map((item) => <div className="org-department-capability" key={item.id}><strong>{item.name}</strong><span>{item.agentCount} 个 Agent · {item.capabilityCount} 种已验证能力</span></div>) : <div className="org-capability-empty">完成 Agent 能力登记与验证后，这里会汇总各部门的能力分布</div>}
+                </div>
+              </div>
+              <p className="org-capability-footnote">{snapshot.capabilityLoading ? "正在加载 Agent 能力记录，统计结果会随数据返回逐步更新。" : "统计口径：仅计入 status=active 且 verified=true 的能力；按 Agent 去重统计能力覆盖人数。当前岗位职责为文本字段，尚不能据此计算岗位能力缺口或匹配分。"}</p>
+            </section>
             <div className="two-column">
               <section className="panel-card"><div className="panel-heading"><div><h2>部门</h2><p>{snapshot.departments.length} 个部门</p></div></div>
-                {snapshot.departments.map((dept) => <div className="list-row" key={dept.id}><span className="dept-icon">▦</span><div className="grow"><strong>{dept.name}</strong><small>{dept.slug}</small></div></div>)}
+                <div className="department-grid">{snapshot.departments.map((dept) => {
+                  const parent = snapshot.departments.find((item) => item.id === dept.parent_id);
+                  const departmentRoles = snapshot.roles.filter((role) => role.department_id === dept.id);
+                  return <article className="department-card" key={dept.id}>
+                    <div className="department-card-icon">▦</div>
+                    <div className="department-card-copy"><strong>{dept.name}</strong><small>{parent ? `隶属 ${parent.name}` : "一级部门"} · {dept.slug}</small></div>
+                    <span className="department-count">{departmentRoles.length} 个岗位</span>
+                  </article>;
+                })}</div>
                 {!snapshot.departments.length && <div className="empty-state">还没有部门。</div>}
                 <details className="inline-form"><summary>＋ 添加部门</summary><form onSubmit={createDepartment} className="stack-form"><Field label="部门名称"><input name="name" required placeholder="产品部" /></Field><Field label="标识"><input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="product" /></Field><Field label="上级部门"><select name="parent_id"><option value="">无（一级部门）</option>{snapshot.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><button className="primary-button" disabled={busy}>保存部门</button></form></details>
               </section>
               <section className="panel-card"><div className="panel-heading"><div><h2>岗位</h2><p>{snapshot.roles.length} 个岗位定义</p></div></div>
-                {snapshot.roles.map((role) => <div className="list-row" key={role.id}><span className="role-icon">◇</span><div className="grow"><strong>{role.name}</strong><small>{roleById.get(role.id) ? "" : role.code} · {role.responsibility}</small></div><span className="pill neutral">{role.risk_ceiling}</span></div>)}
+                <div className="role-directory">{snapshot.roles.map((role) => {
+                  const department = snapshot.departments.find((item) => item.id === role.department_id);
+                  const assignedAgents = snapshot.agents.filter((agent) => agent.role_id === role.id).length;
+                  const responsibilityTags = role.responsibility.split(/[、，,；;。/|]+/).map((item) => item.trim()).filter(Boolean).slice(0, 4);
+                  return <article className="role-directory-card" key={role.id}>
+                    <div className="role-directory-top"><span className="role-icon">◇</span><span className={`risk-tag risk-${role.risk_ceiling.toLowerCase()}`}>{({low:"低风险",medium:"中风险",high:"高风险",critical:"关键风险"} as Record<string,string>)[role.risk_ceiling.toLowerCase()] || role.risk_ceiling}</span></div>
+                    <h3>{role.name}</h3>
+                    <div className="role-directory-department">{department?.name || "暂未归属部门"} · {role.code}</div>
+                    <p>{role.responsibility}</p>
+                    {responsibilityTags.length > 0 && <div className="agent-capability-tags">{responsibilityTags.map((tag) => <span className="agent-capability-tag" key={tag}>{tag}</span>)}</div>}
+                    <div className="role-directory-foot"><span>{assignedAgents} 个 Agent 已绑定</span><span>职责与风险边界</span></div>
+                  </article>;
+                })}</div>
                 {!snapshot.roles.length && <div className="empty-state">还没有岗位定义。</div>}
                 <details className="inline-form"><summary>＋ 添加岗位</summary><form onSubmit={createRole} className="stack-form"><Field label="岗位名称"><input name="name" required placeholder="产品负责人" /></Field><Field label="岗位编码"><input name="code" required pattern="[a-z0-9_.-]+" placeholder="product_owner" /></Field><Field label="所属部门"><select name="department_id"><option value="">暂不归属</option>{snapshot.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><Field label="核心职责"><textarea name="responsibility" required rows={2} placeholder="对产品目标和交付结果负责" /></Field><Field label="风险上限"><select name="risk_ceiling"><option value="low">低风险</option><option value="medium">中风险</option><option value="high">高风险</option><option value="critical">关键风险</option></select></Field><button className="primary-button" disabled={busy}>保存岗位</button></form></details>
               </section>
@@ -294,7 +416,12 @@ export default function Home() {
           {tab === "agents" && <>
             <SectionTitle eyebrow="AGENT REGISTRY" title="Agent 名册" detail="Agent 实例绑定岗位。当前阶段只登记配置，不启动模型或工具执行。" />
             <div className="panel-card form-card"><h2>登记 Agent 实例</h2>{snapshot.roles.length ? <form onSubmit={createAgent} className="goal-form"><Field label="实例名称"><input name="display_name" required placeholder="产品分析 Agent" /></Field><Field label="所属岗位"><select name="role_id" required>{snapshot.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></Field><Field label="模型提供方"><input name="provider" placeholder="openai / anthropic / local" /></Field><Field label="模型名称"><input name="model" placeholder="模型 ID" /></Field><button className="primary-button" disabled={busy}>＋ 登记 Agent</button></form> : <div className="empty-state">请先在「组织与岗位」中定义岗位，再登记 Agent。</div>}</div>
-            <div className="agent-grid">{snapshot.agents.map((agent) => <article className="panel-card agent-card" key={agent.id}><div className="agent-avatar">✳</div><div className="agent-info"><h2>{agent.display_name}</h2><p>{roleById.get(agent.role_id) || "未识别岗位"}</p><span className="pill neutral">{agent.status}</span></div><div className="agent-model">{agent.provider || "Provider 未配置"}{agent.model ? ` · ${agent.model}` : ""}</div></article>)}</div>
+            <div className="agent-directory-toolbar"><div><strong>{snapshot.agents.length} 个已登记 Agent</strong><span>按岗位查看身份、职责范围与 Registry 状态</span></div></div>
+            <div className="agent-directory-grid">{snapshot.agents.map((agent) => {
+              const role = snapshot.roles.find((item) => item.id === agent.role_id);
+              const department = snapshot.departments.find((item) => item.id === role?.department_id);
+              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} capabilities={snapshot.capabilities[agent.id] || []} capabilityLoadError={snapshot.capabilityErrors[agent.id] || false} capabilityLoading={snapshot.capabilityLoadingByAgent[agent.id] ?? snapshot.capabilityLoading} />;
+            })}</div>
             {!snapshot.agents.length && <div className="empty-state">Agent 名册还是空的。</div>}
           </>}
           <footer className="footer-note">OrgOS · 组织事实与业务状态以 PostgreSQL 为准 · Agent 执行受风险审批与运行策略约束</footer>
