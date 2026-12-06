@@ -6,7 +6,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,28 @@ def _request_hash(
     return proposal_hash, sha256(material.encode("utf-8")).hexdigest()
 
 
+async def _lock_candidate_idempotency_key(
+    session: AsyncSession,
+    organization_id,
+    idempotency_key: str,
+) -> None:
+    """Serialize organization-scoped requests sharing one idempotency key.
+
+    PostgreSQL transaction advisory locks close the gap before source-row
+    locking and also protect keys reused across different Experience IDs.
+    Other database backends retain the unique-constraint conflict fallback.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    lock_material = f"{organization_id}\\0{idempotency_key}".encode("utf-8")
+    lock_key = int.from_bytes(sha256(lock_material).digest()[:8], "big", signed=True)
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_key)"),
+        {"lock_key": lock_key},
+    )
+
+
 async def _existing_idempotent_candidate(
     session: AsyncSession,
     organization_id,
@@ -93,6 +115,9 @@ async def create_skill_candidate(
     proposal = data.proposal.model_dump(mode="json")
     proposal_hash, request_hash = _request_hash(organization_id, experience_id, data)
 
+    await _lock_candidate_idempotency_key(
+        session, organization_id, data.idempotency_key
+    )
     existing = await _existing_idempotent_candidate(
         session, organization_id, data.idempotency_key, request_hash,
         actor_issuer, actor_subject_id,
