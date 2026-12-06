@@ -62,6 +62,12 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/execution-runs/run/tool-calls/call/audit-events"
     ) == "tool.audit.read"
     assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/experiences/id/assessments"
+    ) == "org.write"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/experiences/id/assessments"
+    ) == "org.read"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/decision"
     ) == "org.write"
     assert permission_for_request(

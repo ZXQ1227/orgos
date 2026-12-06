@@ -1,12 +1,21 @@
 """Real PostgreSQL concurrency coverage for Experience job claiming."""
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from orgos_api import experience_assessment_service as assessment_service
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.config import settings
+from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+from orgos_api.experience_fingerprint import (
+    FINGERPRINT_VERSION,
+    canonical_sha256,
+    fingerprint_v2,
+    normalize_pattern_v2,
+)
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -20,6 +29,7 @@ from orgos_api.models import (
     AgentRunEvent,
     AuditEvent,
     Experience,
+    ExperienceAssessment,
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
     ExperienceOccurrence,
@@ -27,6 +37,9 @@ from orgos_api.models import (
     IdentitySubjectLock,
     Organization,
     Role,
+    SkillCandidate,
+    SkillCandidateDecision,
+    SkillCandidateRevision,
     Task,
 )
 from orgos_api.worker_identity import create_worker_delegation
@@ -170,6 +183,35 @@ async def test_postgres_v2_canonical_identity_is_unique_without_merging_v1(
             await session.rollback()
     finally:
         async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )
@@ -1307,6 +1349,11 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
     monkeypatch.setattr(settings, "approval_token_secret", None)
 
     async def successful_extractor(session, run, job):
+        pattern = normalize_pattern_v2(
+            experience_type="execution_pattern",
+            outcome="completed",
+            tool_codes=[],
+        )
         return [{
             "experience_type": "execution_pattern",
             "title": "Uncommitted worker output",
@@ -1319,14 +1366,22 @@ async def test_postgres_worker_crash_before_job_commit_rolls_back_experience_bun
                 "failed_tool_event_count": 0,
                 "event_types": [],
             },
+            "pattern_json": pattern,
             "confidence": 0.9,
-            "fingerprint": "6" * 64,
-            "content_hash": "7" * 64,
+            "fingerprint": fingerprint_v2(pattern),
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": canonical_sha256({
+                "fingerprint_version": FINGERPRINT_VERSION,
+                "pattern": pattern,
+            }),
             "evidence": [{
                 "source_type": "agent_run",
                 "source_id": run.id,
                 "source_event_type": None,
-                "source_hash": "8" * 64,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
             }],
         }]
 
@@ -1532,10 +1587,13 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
             old_extractor_started.set()
             await release_old_extractor.wait()
             title = "Stale worker output"
-            fingerprint = "4" * 64
         else:
             title = "Replacement worker output"
-            fingerprint = "5" * 64
+        pattern = normalize_pattern_v2(
+            experience_type="execution_pattern",
+            outcome="completed",
+            tool_codes=[],
+        )
         return [{
             "experience_type": "execution_pattern",
             "title": title,
@@ -1548,14 +1606,22 @@ async def test_postgres_replacement_worker_commits_while_stale_worker_is_still_r
                 "failed_tool_event_count": 0,
                 "event_types": [],
             },
+            "pattern_json": pattern,
             "confidence": 0.9,
-            "fingerprint": fingerprint,
-            "content_hash": fingerprint,
+            "fingerprint": fingerprint_v2(pattern),
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": canonical_sha256({
+                "fingerprint_version": FINGERPRINT_VERSION,
+                "pattern": pattern,
+            }),
             "evidence": [{
                 "source_type": "agent_run",
                 "source_id": run.id,
                 "source_event_type": None,
-                "source_hash": fingerprint,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
             }],
         }]
 
@@ -1853,6 +1919,686 @@ async def test_postgres_experience_occurrence_rejects_updates_but_allows_retenti
                 delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
             )
             await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_v2_worker_upsert_preserves_occurrences_evidence_and_review_state(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent Runs converge on one pattern while retaining independent evidence."""
+    from orgos_api.experience_fingerprint import (
+        FINGERPRINT_VERSION,
+        canonical_sha256,
+        fingerprint_v2,
+        normalize_pattern_v2,
+    )
+
+    engine = create_async_engine(test_database_url, pool_size=6, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=4)
+    subject_id = f"cee-v2-owner-{uuid4().hex}"
+    monkeypatch.setattr(
+        settings,
+        "api_access_token_secret",
+        "worker-delegation-test-secret-at-least-32-bytes",
+    )
+
+    pattern = normalize_pattern_v2(
+        experience_type="execution_pattern",
+        outcome="completed",
+        tool_codes=["http.fetch"],
+    )
+    fingerprint = fingerprint_v2(pattern)
+    both_extracting = asyncio.Event()
+    extraction_count = 0
+    bad_job_id = job_ids[3]
+
+    async def fake_extract(session, run, job):
+        nonlocal extraction_count
+        extraction_count += 1
+        if extraction_count <= 2:
+            if extraction_count == 2:
+                both_extracting.set()
+            await both_extracting.wait()
+        observation = {
+            "outcome": "completed",
+            "attempt_count": int(run.attempt_count or 0),
+            "retry_event_count": 0,
+            "tool_codes": ["http.fetch"],
+            "failed_tool_event_count": 0,
+            "event_types": ["tool.call_completed"],
+        }
+        return [{
+            "experience_type": "execution_pattern",
+            "title": "Execution pattern: completed",
+            "summary": "Observed completed with 1 distinct allowlisted tool(s).",
+            "details_json": observation,
+            "pattern_json": pattern,
+            "fingerprint": fingerprint,
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "content_hash": (
+                "0" * 64
+                if job.id == bad_job_id
+                else canonical_sha256({
+                    "fingerprint_version": FINGERPRINT_VERSION,
+                    "pattern": pattern,
+                })
+            ),
+            "confidence": 0.8,
+            "evidence": [{
+                "source_type": "agent_run",
+                "source_id": run.id,
+                "source_event_type": None,
+                "source_hash": canonical_sha256({
+                    "source_run_id": str(run.id),
+                    "action_hash": run.action_hash,
+                }),
+            }],
+        }]
+
+    monkeypatch.setattr(
+        "orgos_api.experience_extractor.extract_experiences",
+        fake_extract,
+    )
+
+    try:
+        async with session_factory() as setup:
+            for job_id in job_ids:
+                job = await setup.get(ExperienceExtractionJob, job_id)
+                assert job is not None
+                job.extractor_version = "ce1-deterministic-v2"
+                job.owner_subject_id = subject_id
+                run = await setup.get(AgentRun, job.source_run_id)
+                assert run is not None
+                payload, signature = create_worker_delegation(
+                    {
+                        "iss": "orgos",
+                        "sub": subject_id,
+                        "actor_type": "human",
+                        "org_ids": [str(organization_id)],
+                        "agent_ids": [str(job.source_agent_id)],
+                        "permissions": ["org.read", "org.write", "tool.invoke"],
+                    },
+                    run.id,
+                    organization_id,
+                    job.source_agent_id,
+                )
+                run.delegation_payload = payload
+                run.delegation_signature = signature
+            first_job = await setup.get(ExperienceExtractionJob, job_ids[0])
+            assert first_job is not None
+            setup.add(ExperienceExtractionJob(
+                organization_id=organization_id,
+                source_run_id=first_job.source_run_id,
+                source_agent_id=first_job.source_agent_id,
+                owner_issuer=first_job.owner_issuer,
+                owner_subject_id=first_job.owner_subject_id,
+                owner_actor_type=first_job.owner_actor_type,
+                requested_by=first_job.requested_by,
+                extractor_version="ce1-deterministic-v2-replay",
+                idempotency_key=f"cee-v2-replay-{uuid4().hex}",
+                status="queued",
+                attempt_count=0,
+                max_attempts=3,
+                lease_generation=0,
+            ))
+            await setup.commit()
+
+        claims = []
+        for index in range(5):
+            async with session_factory() as claim_session:
+                claim = await claim_extraction_job(claim_session, f"v2-worker-{index}")
+                assert claim is not None
+                claims.append(claim)
+
+        async def process(claim):
+            async with session_factory() as worker_session:
+                return await process_extraction_job(
+                    worker_session, claim[0], f"v2-worker-{claims.index(claim)}", claim[1]
+                )
+
+        # Both extraction tasks reach the persistence boundary together. The
+        # PostgreSQL partial unique index, not an application read-before-write,
+        # arbitrates the canonical Experience row.
+        first_results = await asyncio.gather(process(claims[0]), process(claims[1]))
+        assert first_results == [True, True]
+
+        async with session_factory() as review:
+            canonical = await review.scalar(
+                select(Experience).where(
+                    Experience.organization_id == organization_id,
+                    Experience.fingerprint == fingerprint,
+                    Experience.fingerprint_version == FINGERPRINT_VERSION,
+                )
+            )
+            assert canonical is not None
+            canonical.status = "accepted"
+            canonical.title = "Human-reviewed canonical title"
+            await review.commit()
+
+        assert await process(claims[2]) is True
+
+        # A new extraction job for the same immutable Run reuses the existing
+        # occurrence only after observation and evidence hashes match.
+        assert await process(claims[4]) is True
+
+        # A conflicting canonical payload fails closed. The fenced job update,
+        # occurrence, and evidence are all rolled back with the failed transaction.
+        with pytest.raises(ValueError, match="content hash conflicts"):
+            async with session_factory() as conflicting:
+                await process_extraction_job(
+                    conflicting, claims[3][0], "v2-worker-3", claims[3][1]
+                )
+
+        # A completed job cannot be replayed by the same lease generation.
+        async with session_factory() as replay:
+            assert await process_extraction_job(
+                replay, claims[0][0], "v2-worker-0", claims[0][1]
+            ) is False
+
+        async with session_factory() as verify:
+            experiences = (
+                await verify.scalars(
+                    select(Experience).where(
+                        Experience.organization_id == organization_id,
+                        Experience.fingerprint == fingerprint,
+                        Experience.fingerprint_version == FINGERPRINT_VERSION,
+                    )
+                )
+            ).all()
+            assert len(experiences) == 1
+            assert experiences[0].status == "accepted"
+            assert experiences[0].title == "Human-reviewed canonical title"
+
+            occurrences = (
+                await verify.scalars(
+                    select(ExperienceOccurrence).where(
+                        ExperienceOccurrence.experience_id == experiences[0].id
+                    )
+                )
+            ).all()
+            assert len(occurrences) == 3
+            assert {item.source_run_id for item in occurrences} == {
+                (await verify.get(ExperienceExtractionJob, job_id)).source_run_id
+                for job_id in job_ids
+                if job_id != bad_job_id
+            }
+
+            evidence = (
+                await verify.scalars(
+                    select(ExperienceEvidenceRef).where(
+                        ExperienceEvidenceRef.experience_id == experiences[0].id
+                    )
+                )
+            ).all()
+            assert len(evidence) == 3
+            occurrence_by_id = {item.id: item for item in occurrences}
+            assert {
+                (occurrence_by_id[item.occurrence_id].source_run_id, item.source_id)
+                for item in evidence
+            } == {(run_id, run_id) for run_id in {
+                occurrence.source_run_id for occurrence in occurrences
+            }}
+            assert all(
+                item.source_id == occurrence_by_id[item.occurrence_id].source_run_id
+                for item in evidence
+            )
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id,
+                    ExperienceExtractionJob.status == "completed",
+                )
+            ) == 4
+            duplicate_job_occurrences = await verify.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.extraction_job_id == claims[4][0]
+                )
+            )
+            assert duplicate_job_occurrences == 0
+            failed_payload_job = await verify.get(
+                ExperienceExtractionJob, claims[3][0]
+            )
+            assert failed_payload_job is not None
+            assert failed_payload_job.status == "running"
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceOccurrence).where(
+                    ExperienceOccurrence.extraction_job_id == claims[3][0]
+                )
+            ) == 0
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.execute(
+                delete(IdentitySubjectLock).where(
+                    IdentitySubjectLock.issuer == "orgos",
+                    IdentitySubjectLock.subject_id == subject_id,
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+
+async def _seed_assessment_target(session_factory, organization_id, job_id):
+    async with session_factory() as session:
+        job = await session.get(ExperienceExtractionJob, job_id)
+        assert job is not None
+        experience = Experience(
+            organization_id=organization_id,
+            extraction_job_id=job.id,
+            source_run_id=job.source_run_id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type="human",
+            experience_type="execution_pattern",
+            title="Assessment concurrency target",
+            summary="Stable canonical Experience for assessment tests",
+            details_json={"outcome": "completed"},
+            confidence=0.9,
+            status="pending_review",
+            version=1,
+            fingerprint="e" * 64,
+            fingerprint_version=2,
+            content_hash="f" * 64,
+            extractor_version=job.extractor_version,
+        )
+        session.add(experience)
+        await session.commit()
+        return experience.id
+
+
+def _assessment_result():
+    return {
+        "experience_version": 1,
+        "content_hash": "f" * 64,
+        "occurrence_set_hash": "a" * 64,
+        "assessment_schema_version": 1,
+        "scoring_policy_version": "ce1-quality-v1",
+        "assessment_type": "deterministic",
+        "assessment_hash": "b" * 64,
+        "score": 77,
+        "dimension_scores_json": {
+            "evidence_coverage": 100,
+            "information_completeness": 100,
+            "independent_recurrence": 20,
+            "source_diversity": 25,
+            "consistency": 100,
+        },
+        "signals_json": {"contradictions": []},
+        "evidence_snapshot_json": {"occurrences": [], "evidence": []},
+        "integrity_status": "verified",
+    }
+
+
+@pytest.mark.asyncio
+async def test_postgres_assessment_creation_is_concurrent_idempotent_and_immutable(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(session_factory, organization_id, job_ids[0])
+    monkeypatch.setattr(
+        assessment_service,
+        "load_assessment_snapshot",
+        AsyncMock(return_value={
+            "experience_version": 1,
+            "content_hash": "f" * 64,
+            "expected_outcome": "completed",
+            "occurrences": [],
+            "evidence": [],
+        }),
+    )
+    monkeypatch.setattr(
+        assessment_service,
+        "evaluate_experience_quality",
+        lambda **_: _assessment_result(),
+    )
+
+    async def assess():
+        async with session_factory() as session:
+            experience = await session.get(Experience, experience_id)
+            assert experience is not None
+            return await assessment_service.create_or_get_experience_assessment(
+                session, organization_id, experience
+            )
+
+    try:
+        first, second = await asyncio.gather(assess(), assess())
+        assert first.id == second.id
+
+        async with session_factory() as verify:
+            assert await verify.scalar(
+                select(func.count()).select_from(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id,
+                    ExperienceAssessment.experience_id == experience_id,
+                )
+            ) == 1
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(ExperienceAssessment)
+                    .where(ExperienceAssessment.id == first.id)
+                    .values(score=78)
+                )
+            await verify.rollback()
+
+        async with session_factory() as verify:
+            persisted = await verify.get(ExperienceAssessment, first.id)
+            assert persisted is not None
+            assert persisted.score == 77
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(AgentRunEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(delete(Organization).where(Organization.id == organization_id))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_assessment_composite_foreign_key_rejects_cross_tenant_binding(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(session_factory, organization_id, job_ids[0])
+    foreign_organization_id = uuid4()
+
+    try:
+        async with session_factory() as session:
+            session.add(Organization(
+                id=foreign_organization_id,
+                name="Foreign assessment tenant",
+                slug=f"foreign-assessment-{foreign_organization_id.hex}",
+            ))
+            await session.flush()
+            session.add(ExperienceAssessment(
+                organization_id=foreign_organization_id,
+                experience_id=experience_id,
+                experience_version=1,
+                content_hash="f" * 64,
+                occurrence_set_hash="a" * 64,
+                assessment_schema_version=1,
+                scoring_policy_version="ce1-quality-v1",
+                assessment_type="deterministic",
+                assessment_hash="b" * 64,
+                score=77,
+                dimension_scores_json={},
+                signals_json={},
+                evidence_snapshot_json={},
+                integrity_status="verified",
+                assessed_by_type="system",
+                assessed_by_id="ce1-quality-engine",
+            ))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceAssessment).where(
+                    ExperienceAssessment.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(AgentRunEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Task).where(Task.organization_id == organization_id))
+            await cleanup.execute(
+                delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
+            )
+            await cleanup.execute(delete(Role).where(Role.organization_id == organization_id))
+            await cleanup.execute(
+                delete(Organization).where(
+                    Organization.id.in_([organization_id, foreign_organization_id])
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_postgres_skill_candidate_provenance_and_immutable_history(
+    test_database_url: str,
+) -> None:
+    engine = create_async_engine(test_database_url, pool_size=3, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id = await _seed_assessment_target(
+        session_factory, organization_id, job_ids[0]
+    )
+    candidate_id = uuid4()
+    revision_id = uuid4()
+    decision_id = uuid4()
+
+    try:
+        async with session_factory() as session:
+            job = await session.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            assessment = ExperienceAssessment(
+                organization_id=organization_id,
+                experience_id=experience_id,
+                experience_version=1,
+                content_hash="f" * 64,
+                occurrence_set_hash="a" * 64,
+                assessment_schema_version=1,
+                scoring_policy_version="ce1-quality-v1",
+                assessment_type="deterministic",
+                assessment_hash="b" * 64,
+                score=77,
+                dimension_scores_json={},
+                signals_json={},
+                evidence_snapshot_json={},
+                integrity_status="verified",
+                assessed_by_type="system",
+                assessed_by_id="ce1-quality-engine",
+            )
+            session.add(assessment)
+            await session.flush()
+
+            session.add(SkillCandidate(
+                id=candidate_id,
+                organization_id=organization_id,
+                experience_id=experience_id,
+                assessment_id=assessment.id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type=job.owner_actor_type,
+                source_experience_version=assessment.experience_version,
+                source_content_hash=assessment.content_hash,
+                source_occurrence_set_hash=assessment.occurrence_set_hash,
+                source_assessment_hash=assessment.assessment_hash,
+                source_assessment_schema_version=assessment.assessment_schema_version,
+                source_scoring_policy_version=assessment.scoring_policy_version,
+                source_integrity_status=assessment.integrity_status,
+                candidate_policy_version="ce1-candidate-v1",
+                status="draft",
+                current_revision=1,
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            ))
+            await session.flush()
+            candidate_proposal = {"name": "Evidence summary", "steps": []}
+            session.add(SkillCandidateRevision(
+                id=revision_id,
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision=1,
+                schema_version=1,
+                proposal_json=candidate_proposal,
+                content_hash=canonical_candidate_proposal_hash(candidate_proposal),
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            ))
+            await session.flush()
+            session.add(SkillCandidateDecision(
+                id=decision_id,
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision_id=revision_id,
+                expected_revision=1,
+                decision_type="submitted",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            await session.commit()
+
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate_id)
+                .values(status="in_review")
+            )
+            await session.commit()
+
+        # A Decision cannot claim a different revision number than its referenced row.
+        async with session_factory() as session:
+            session.add(SkillCandidateDecision(
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                revision_id=revision_id,
+                expected_revision=2,
+                decision_type="submitted",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+
+        # Candidate.current_revision is a deferred FK, checked at transaction commit.
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate_id)
+                .values(current_revision=2)
+            )
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidate)
+                    .where(SkillCandidate.id == candidate_id)
+                    .values(source_scoring_policy_version="forged-policy")
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidateRevision)
+                    .where(SkillCandidateRevision.id == revision_id)
+                    .values(proposal_json={"name": "rewritten"})
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    update(SkillCandidateDecision)
+                    .where(SkillCandidateDecision.id == decision_id)
+                    .values(reason="rewritten decision history")
+                )
+            await session.rollback()
+
+        async with session_factory() as session:
+            forged = SkillCandidate(
+                organization_id=organization_id,
+                experience_id=experience_id,
+                assessment_id=assessment.id,
+                source_agent_id=job.source_agent_id,
+                owner_issuer=job.owner_issuer,
+                owner_subject_id=job.owner_subject_id,
+                owner_actor_type=job.owner_actor_type,
+                source_experience_version=1,
+                source_content_hash="f" * 64,
+                source_occurrence_set_hash="a" * 64,
+                source_assessment_hash="b" * 64,
+                source_assessment_schema_version=1,
+                source_scoring_policy_version="forged-policy",
+                source_integrity_status="verified",
+                candidate_policy_version="ce1-candidate-v1-forged",
+                created_by_issuer="orgos",
+                created_by_subject_id="human:candidate-author",
+                created_by_actor_type="human",
+            )
+            session.add(forged)
+            with pytest.raises(IntegrityError):
+                await session.flush()
+            await session.rollback()
+    finally:
+        async with session_factory() as cleanup:
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )

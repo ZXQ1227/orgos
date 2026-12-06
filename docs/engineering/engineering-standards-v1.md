@@ -162,6 +162,7 @@ Automated acceptance:
 
 Requirements:
 - README and architecture docs must distinguish current behavior from historical phase plans.
+- Capability-evolution records must distinguish design-only, schema-persisted, evaluated, human-reviewed, and released states. Persisted assessment data alone does not establish a validated quality evaluator or authorize Skill creation/release.
 - Every security/reliability capability states its maturity using the vocabulary in section 1.
 - Each major architecture document records last verified commit or verification date.
 - Historical plans remain useful but cannot be mistaken for current system truth.
