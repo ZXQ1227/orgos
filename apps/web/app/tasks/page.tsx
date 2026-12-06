@@ -58,6 +58,13 @@ export default function TaskWorkspace() {
   const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialStatus = params.get("status") as Filter | null;
+    if (initialStatus && filters.includes(initialStatus)) setFilter(initialStatus);
+    setQuery(params.get("q") || "");
+    setSelectedId(params.get("selected") || "");
+  }, []);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -87,7 +94,8 @@ export default function TaskWorkspace() {
       .then((items) => {
         if (!active) return;
         setOrganizations(items);
-        setOrgId(items[0]?.id || "");
+        const requestedOrgId = new URLSearchParams(window.location.search).get("orgId");
+        setOrgId(items.find((org) => org.id === requestedOrgId)?.id || items[0]?.id || "");
       })
       .catch((cause: Error) => { if (active) setError(cause.message); })
       .finally(() => { if (active) setLoading(false); });
@@ -121,7 +129,8 @@ export default function TaskWorkspace() {
     });
   }, [tasks, filter, query, agentMap, roleMap]);
   const selectedTask = tasks.find((task) => task.id === selectedId) || null;
-  const selectedRun = selectedTask ? runs.find((run) => run.task_id === selectedTask.id) : null;
+  const selectedRun = selectedTask ? runs.filter((run) => run.task_id === selectedTask.id).sort((a, b) => (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0))[0] || null : null;
+  const handoffQuery = selectedTask ? new URLSearchParams({ orgId, taskId: selectedTask.id, returnTo: `/tasks?orgId=${encodeURIComponent(orgId)}&status=${filter}&q=${encodeURIComponent(query)}&selected=${encodeURIComponent(selectedTask.id)}` }).toString() : "";
   const counts = useMemo(() => Object.fromEntries(filters.map((key) => [key, key === "all" ? tasks.length : tasks.filter((task) => task.status === key).length])) as Record<Filter, number>, [tasks]);
 
   async function transition(targetStatus: string) {
@@ -157,7 +166,7 @@ export default function TaskWorkspace() {
       <main className="content task-workspace">
         <div className="section-title">
           <div><div className="eyebrow">TASK LIFECYCLE WORKSPACE</div><h1>任务工作台</h1><p>从任务分派、Agent 执行到交付验收，沿着同一条任务记录跟踪全生命周期。</p></div>
-          <div className="task-workspace-actions"><Link className="secondary-button" href="/dispatch">打开任务调度</Link><Link className="primary-button" href="/execution">打开执行控制台</Link></div>
+          <div className="task-workspace-actions"><Link className="secondary-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>打开任务调度</Link><Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>打开执行控制台</Link></div>
         </div>
         {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
         {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}
@@ -206,14 +215,14 @@ export default function TaskWorkspace() {
                 <strong>当前阶段建议</strong>
                 <p>{statusMeta[selectedTask.status]?.hint || "请查看任务状态并选择下一步操作。"}</p>
                 <div className="task-next-actions">
-                  {selectedTask.status === "backlog" && <Link className="primary-button" href="/dispatch">前往生成分派建议</Link>}
-                  {selectedTask.status === "ready" && <Link className="primary-button" href="/execution">前往创建执行</Link>}
-                  {(selectedTask.status === "running" || selectedTask.status === "failed") && <Link className="primary-button" href="/execution">查看执行记录</Link>}
+                  {selectedTask.status === "backlog" && <Link className="primary-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>前往生成分派建议</Link>}
+                  {selectedTask.status === "ready" && <Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>前往创建执行</Link>}
+                  {(selectedTask.status === "running" || selectedTask.status === "failed") && <Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>查看执行记录</Link>}
                   {selectedTask.status === "review" && <><button className="primary-button" disabled={busy} onClick={() => transition("done")}>验收通过</button><button className="secondary-button" disabled={busy} onClick={() => transition("ready")}>退回待执行</button></>}
                   {selectedTask.status === "blocked" && <button className="primary-button" disabled={busy} onClick={() => transition("ready")}>解除阻塞并重新排队</button>}
                   {selectedTask.status === "done" && <span className="pill done">已完成交付</span>}
                   {selectedTask.status === "cancelled" && <span className="muted">任务已取消，不提供快捷状态变更。</span>}
-                  {!selectedTask.owner_agent_id && selectedTask.status !== "backlog" && <Link className="text-button" href="/dispatch">查看调度工作台 →</Link>}
+                  {!selectedTask.owner_agent_id && selectedTask.status !== "backlog" && <Link className="text-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>查看调度工作台 →</Link>}
                 </div>
               </div>
               {selectedRun && <div className="task-run-reference"><span>最近执行记录</span><strong>{selectedRun.id}</strong><small>{selectedRun.created_at ? new Date(selectedRun.created_at).toLocaleString() : "时间信息不可用"} · 尝试 {selectedRun.attempt_count ?? "未知"}</small></div>}

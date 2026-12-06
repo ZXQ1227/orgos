@@ -2,8 +2,9 @@
 
 import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
+import Link from "next/link";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Org = { id: string; name: string };
 type Agent = { id: string; display_name: string; provider?: string | null; model?: string | null };
@@ -64,6 +65,12 @@ function dollars(value:number | null) {
 }
 
 export default function ExecutionConsole() {
+  const [requestedTaskId,setRequestedTaskId] = useState("");
+  const [requestedOrgId,setRequestedOrgId] = useState("");
+  const [returnTo,setReturnTo] = useState("/tasks");
+  const [paramsReady,setParamsReady] = useState(false);
+  const initializedTaskView = useRef(false);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");const requestedReturn=params.get("returnTo")||"/tasks";setReturnTo(requestedReturn==="/tasks"||requestedReturn.startsWith("/tasks?")?requestedReturn:"/tasks");setParamsReady(true)},[]);
   const [orgs,setOrgs] = useState<Org[]>([]);
   const [orgId,setOrgId] = useState("");
   const [agents,setAgents] = useState<Agent[]>([]);
@@ -86,6 +93,7 @@ export default function ExecutionConsole() {
   const [maxActive,setMaxActive] = useState("5");
   const [paused,setPaused] = useState(false);
   const [pauseReason,setPauseReason] = useState("");
+  const [taskContextMissing,setTaskContextMissing] = useState(false);
 
   const refresh = useCallback(async (id:string) => {
     if (!id) return;
@@ -102,13 +110,14 @@ export default function ExecutionConsole() {
   },[selected]);
 
   useEffect(()=>{
+    if(!paramsReady)return;
     let live=true;
     api<Org[]>("/organizations").then(rows=>{
       if (!live) return;
-      setOrgs(rows); setOrgId(rows[0]?.id || "");
+      setOrgs(rows); setOrgId(rows.find(row=>row.id===requestedOrgId)?.id || rows[0]?.id || "");
     }).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});
     return ()=>{live=false};
-  },[]);
+  },[paramsReady,requestedOrgId]);
   useEffect(()=>{
     if(!orgId)return;
     let live=true;
@@ -136,6 +145,13 @@ export default function ExecutionConsole() {
     return ()=>{live=false};
   },[orgId,selected,runs]);
 
+  useEffect(()=>{
+    if(!requestedTaskId || !tasks.some(task=>task.id===requestedTaskId)) return;
+    if(!initializedTaskView.current){setTab("runs");initializedTaskView.current=true}
+    const matching=runs.filter(run=>run.task_id===requestedTaskId).sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+    if(matching.length){setSelected(current=>current && runs.some(run=>run.id===current && run.task_id===requestedTaskId) ? current : matching[0].id);setTaskContextMissing(false)}else{setSelected("");setTaskContextMissing(true)}
+  },[requestedTaskId,tasks,runs]);
+  const requestedTask=tasks.find(task=>task.id===requestedTaskId)||null;
   const agentMap=useMemo(()=>new Map(agents.map(a=>[a.id,a.display_name])),[agents]);
   const taskMap=useMemo(()=>new Map(tasks.map(t=>[t.id,t.title])),[tasks]);
   const selectedRun=runs.find(r=>r.id===selected);
@@ -156,7 +172,7 @@ export default function ExecutionConsole() {
       const run=await api<Run>(`/organizations/${orgId}/tasks/${task.id}/execution-runs`,{
         method:"POST",body:JSON.stringify({idempotency_key:crypto.randomUUID()}),
       });
-      setSelected(run.id);setTab("runs");
+      setSelected(run.id);setTaskContextMissing(false);setTab("runs");
     },"执行已创建");
   }
   async function approve(run:Run,approved:boolean) {
@@ -206,7 +222,7 @@ export default function ExecutionConsole() {
   if(loading)return <main className="loading">正在加载执行控制台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
   return <WorkbenchShell activePath="/execution" headerActions={<button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button>} workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setSelected("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
-      <div className="content"><div className="workbench-subnav">{([{id:"overview",label:"运行总览"},{id:"runs",label:"执行中心"},{id:"governance",label:"预算与治理"}] as const).map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}</div>
+      <div className="content"><div className="workbench-subnav">{([{id:"overview",label:"运行总览"},{id:"runs",label:"执行中心"},{id:"governance",label:"预算与治理"}] as const).map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}{requestedTaskId&&<Link className="text-button" href={returnTo}>← 返回任务工作台</Link>}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         {tab==="overview"&&<>
@@ -238,6 +254,7 @@ export default function ExecutionConsole() {
           </section>
         </>}
         {tab==="runs"&&<>
+          {requestedTaskId&&<section className="panel-card task-context-panel"><div className="panel-heading"><div><div className="eyebrow">TASK CONTEXT</div><h2>{requestedTask?.title || "任务上下文"}</h2><p>{requestedTask ? `任务状态：${requestedTask.status} · ${requestedTask.id}` : "任务未在当前组织中找到，或当前账号无权访问。"}</p></div><span className="pill neutral">{selectedRun ? (labels[selectedRun.status]||selectedRun.status) : "尚无运行记录"}</span></div>{requestedTask&&taskContextMissing&&<div className="runtime-banner"><strong>该任务尚无执行记录</strong><span>{requestedTask.status==="ready"&&requestedTask.owner_agent_id ? "任务已分派，可以创建一次执行。创建后仍按服务端审批与运行策略执行。" : "当前任务尚不满足创建执行的条件。请先返回任务工作台或调度工作台处理任务状态与负责人。"}</span>{requestedTask.status==="ready"&&requestedTask.owner_agent_id&&<button className="primary-button compact" disabled={busy||policy?.paused} onClick={()=>createRun(requestedTask)}>创建执行</button>}</div>}</section>}
           <div className="section-title"><div><div className="eyebrow">RUN INSPECTOR</div><h1>执行中心</h1><p>检查每次执行的状态、审批、事件、成本和交付物，并在必要时人工干预。</p></div><button className="text-button" onClick={()=>refresh(orgId)}>↻ 刷新</button></div>
           <div className="runtime-inspector">
             <section className="panel-card run-list"><div className="panel-heading"><div><h2>运行列表</h2><p>{runs.length} 条记录</p></div></div>

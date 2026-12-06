@@ -17,6 +17,7 @@ from orgos_api.dispatch_service import (
     confirm_assignment,
     create_capability,
     list_capabilities,
+    latest_assignment_proposal,
     recommend_assignment,
     update_capability,
     verify_capability,
@@ -104,6 +105,19 @@ async def create_recommendation(
 ) -> AssignmentProposal:
     await require_organization(session, organization_id)
     return await recommend_assignment(session, organization_id, data.task_id)
+
+
+@router.get(
+    "/dispatch/tasks/{task_id}/recommendation",
+    response_model=DispatchProposalRead | None,
+)
+async def get_latest_task_recommendation(
+    organization_id: UUID,
+    task_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> AssignmentProposal | None:
+    await require_organization(session, organization_id)
+    return await latest_assignment_proposal(session, organization_id, task_id)
 
 
 @router.post(
