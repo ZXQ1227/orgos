@@ -282,7 +282,8 @@ async def create_skill_candidate(
             return replay
         raise HTTPException(
             409,
-            "Candidate already exists for this source snapshot and policy, or the request conflicted with concurrent creation.",
+            "Candidate already exists for this source snapshot and policy, "
+            "or the request conflicted with concurrent creation.",
         ) from exc
     except ValueError as exc:
         await session.rollback()
