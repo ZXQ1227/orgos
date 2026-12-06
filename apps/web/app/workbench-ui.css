@@ -179,3 +179,43 @@ td strong { color: var(--orgos-ink); font-weight: 650; }
   .workbench-topbar-label { display: none; }
   .workbench-subnav { margin-bottom: 14px; }
 }
+
+/* P1 organization directory and shared Agent identity system */
+.department-grid { display: grid; gap: 9px; }
+.department-card { display: grid; grid-template-columns: 34px minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--orgos-line); border-radius: 10px; background: var(--orgos-surface-soft); }
+.department-card-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--orgos-brand); background: var(--orgos-brand-soft); }
+.department-card-copy { min-width: 0; }
+.department-card-copy strong { display: block; color: var(--orgos-ink); font-size: 11px; }
+.department-card-copy small { display: block; margin-top: 4px; color: var(--orgos-muted); font-size: 9px; }
+.department-count { color: #78867d; font-size: 9px; white-space: nowrap; }
+.role-directory { display: grid; gap: 10px; }
+.role-directory-card { padding: 13px; border: 1px solid var(--orgos-line); border-radius: 10px; background: var(--orgos-surface-soft); }
+.role-directory-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.role-directory-card h3 { margin: 10px 0 4px; color: var(--orgos-ink); font-size: 12px; }
+.role-directory-department { color: #89958d; font-size: 9px; }
+.role-directory-card p { margin: 9px 0; color: #657269; font-size: 10px; line-height: 1.6; }
+.role-directory-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 9px; border-top: 1px solid #e9eee9; color: #8a968e; font-size: 9px; }
+.risk-tag { display: inline-flex; align-items: center; width: fit-content; padding: 4px 7px; border-radius: 6px; color: #68766d; background: #edf1ed; font-size: 9px; font-weight: 650; white-space: nowrap; }
+.risk-low { color: #477457; background: #eaf3ec; }
+.risk-medium { color: #7d6a3e; background: #f7f2e7; }
+.risk-high { color: #94643b; background: #f8eee5; }
+.risk-critical { color: #a65d52; background: #fbefed; }
+.agent-directory-toolbar { display: flex; justify-content: space-between; margin: 0 0 12px; }
+.agent-directory-toolbar strong { display: block; color: var(--orgos-ink); font-size: 11px; }
+.agent-directory-toolbar span { display: block; margin-top: 4px; color: var(--orgos-muted); font-size: 9px; }
+.agent-directory-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.agent-identity-card { min-width: 0; padding: 16px; border: 1px solid var(--orgos-line); border-radius: 12px; background: var(--orgos-surface); box-shadow: var(--orgos-shadow); }
+.agent-identity-top { display: grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items: center; gap: 11px; }
+.agent-identity-avatar { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #dce8df; border-radius: 13px; color: var(--orgos-brand); background: var(--orgos-brand-soft); font-size: 16px; font-weight: 750; }
+.agent-identity-heading { min-width: 0; }
+.agent-identity-heading h2 { overflow: hidden; margin: 0; color: var(--orgos-ink); font-size: 13px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
+.agent-identity-role { margin-top: 4px; color: #52675a; font-size: 10px; font-weight: 650; }
+.agent-identity-department { margin-top: 3px; color: #98a29a; font-size: 9px; }
+.agent-identity-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 13px; padding: 9px 0; border-top: 1px solid #eef1ed; border-bottom: 1px solid #eef1ed; color: #89958d; font-size: 9px; }
+.agent-identity-capabilities { display: grid; gap: 7px; margin-top: 12px; }
+.agent-identity-label { color: #829087; font-size: 9px; font-weight: 700; }
+.agent-capability-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.agent-capability-tag { display: inline-flex; padding: 5px 7px; border: 1px solid #e4ebe5; border-radius: 6px; color: #5e7064; background: #f5f8f5; font-size: 9px; line-height: 1.2; }
+.agent-identity-footnote { margin: 10px 0 0; color: #a0aaa2; font-size: 8px; line-height: 1.45; }
+@media (max-width: 900px) { .agent-directory-grid { grid-template-columns: 1fr; } }
+@media (max-width: 680px) { .department-card { grid-template-columns: 32px minmax(0,1fr); } .department-count { grid-column: 2; } .agent-identity-top { grid-template-columns: 38px minmax(0,1fr); } .agent-identity-avatar { width: 38px; height: 38px; } .agent-identity-top .agent-work-status { grid-column: 2; justify-self: start; } .agent-identity-meta { align-items: flex-start; flex-direction: column; } }
