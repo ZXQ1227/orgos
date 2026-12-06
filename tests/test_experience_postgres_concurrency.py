@@ -2775,7 +2775,12 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
             )
 
     try:
-        first, second = await asyncio.gather(submit(), submit())
+        results = await asyncio.gather(
+            submit(), submit(), return_exceptions=True
+        )
+        errors = [result for result in results if isinstance(result, BaseException)]
+        assert not errors, f"Concurrent Candidate submissions failed: {errors!r}"
+        first, second = results
         assert first.id == second.id
         assert first.idempotency_key == idempotency_key
         assert first.status == "in_review"
