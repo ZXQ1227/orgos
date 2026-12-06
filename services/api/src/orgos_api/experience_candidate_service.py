@@ -6,7 +6,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,28 @@ def _request_hash(
     return proposal_hash, sha256(material.encode("utf-8")).hexdigest()
 
 
+async def _lock_candidate_idempotency_key(
+    session: AsyncSession,
+    organization_id,
+    idempotency_key: str,
+) -> None:
+    """Serialize organization-scoped requests sharing one idempotency key.
+
+    PostgreSQL transaction advisory locks close the gap before source-row
+    locking and also protect keys reused across different Experience IDs.
+    Other database backends retain the unique-constraint conflict fallback.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    lock_material = f"{organization_id}\\0{idempotency_key}".encode()
+    lock_key = int.from_bytes(sha256(lock_material).digest()[:8], "big", signed=True)
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_key)"),
+        {"lock_key": lock_key},
+    )
+
+
 async def _existing_idempotent_candidate(
     session: AsyncSession,
     organization_id,
@@ -93,6 +115,9 @@ async def create_skill_candidate(
     proposal = data.proposal.model_dump(mode="json")
     proposal_hash, request_hash = _request_hash(organization_id, experience_id, data)
 
+    await _lock_candidate_idempotency_key(
+        session, organization_id, data.idempotency_key
+    )
     existing = await _existing_idempotent_candidate(
         session, organization_id, data.idempotency_key, request_hash,
         actor_issuer, actor_subject_id,
@@ -118,6 +143,17 @@ async def create_skill_candidate(
         require_current_agent_scope(str(experience.source_agent_id))
         if experience.status != "accepted":
             raise HTTPException(409, "Only accepted Experiences can produce Candidates.")
+
+        # A concurrent request may have passed the initial idempotency lookup
+        # before waiting on this Experience row lock. Re-check after acquiring
+        # the lock so it replays the committed Candidate instead of colliding
+        # with the source-snapshot uniqueness constraint.
+        existing = await _existing_idempotent_candidate(
+            session, organization_id, data.idempotency_key, request_hash,
+            actor_issuer, actor_subject_id,
+        )
+        if existing is not None:
+            return existing
 
         policy = await get_approved_candidate_policy(
             session, organization_id, data.candidate_policy_version
@@ -233,9 +269,14 @@ async def create_skill_candidate(
             created_by_subject_id=actor_subject_id,
             created_by_actor_type="human",
         )
+        # Flush the aggregate in FK dependency order. The Candidate's
+        # current-revision FK is deferred, but the Decision must reference an
+        # already-persisted Revision before it can be inserted.
+        session.add(candidate)
+        await session.flush()
+        session.add(revision)
+        await session.flush()
         session.add_all([
-            candidate,
-            revision,
             SkillCandidateDecision(
                 organization_id=organization_id,
                 candidate_id=candidate_id,
@@ -245,7 +286,7 @@ async def create_skill_candidate(
                 reason=None,
                 actor_issuer=actor_issuer,
                 actor_subject_id=actor_subject_id,
-                actor_type="human",
+                actor_type=actor_type,
             ),
             AuditEvent(
                 organization_id=organization_id,
