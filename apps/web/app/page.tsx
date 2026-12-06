@@ -15,9 +15,9 @@ type AgentCapability = { id: string; organization_id: string; agent_id: string; 
 type Goal = { id: string; title: string; description: string; status: string; success_metrics: Array<{name?: string; target?: string | number}>; due_at?: string | null };
 type Task = { id: string; title: string; description?: string | null; status: string; goal_id?: string | null; owner_role_id?: string | null; owner_agent_id?: string | null; acceptance_criteria: string[]; budget_limit?: number | null };
 type Tab = "overview" | "organization" | "goals" | "tasks" | "agents";
-type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; capabilities: Record<string, AgentCapability[]>; goals: Goal[]; tasks: Task[] };
+type Snapshot = { departments: Department[]; roles: Role[]; agents: Agent[]; capabilities: Record<string, AgentCapability[]>; capabilityErrors: Record<string, boolean>; goals: Goal[]; tasks: Task[] };
 
-const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], capabilities: {}, goals: [], tasks: [] };
+const emptySnapshot: Snapshot = { departments: [], roles: [], agents: [], capabilities: {}, capabilityErrors: {}, goals: [], tasks: [] };
 const statusLabel: Record<string, string> = { backlog: "待规划", ready: "待执行", running: "执行中", blocked: "受阻", review: "待验收", done: "已完成", failed: "失败", cancelled: "已取消" };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -69,12 +69,18 @@ export default function Home() {
       request<Goal[]>(`${root}/goals`),
       request<Task[]>(`${root}/tasks`),
     ]);
-    const capabilityEntries = await Promise.all(agents.map(async (agent) => [
-      agent.id,
-      await request<AgentCapability[]>(`${root}/agents/${agent.id}/capabilities`),
-    ] as const));
-    const capabilities = Object.fromEntries(capabilityEntries);
-    setSnapshot({ departments, roles, agents, capabilities, goals, tasks });
+    const capabilityEntries = await Promise.all(agents.map(async (agent) => {
+      try {
+        const records = await request<AgentCapability[]>(`${root}/agents/${agent.id}/capabilities`);
+        return [agent.id, records, false] as const;
+      } catch {
+        // Capability data is supplemental; one failed Agent endpoint must not block the core snapshot.
+        return [agent.id, [], true] as const;
+      }
+    }));
+    const capabilities = Object.fromEntries(capabilityEntries.map(([agentId, records]) => [agentId, records]));
+    const capabilityErrors = Object.fromEntries(capabilityEntries.filter(([, , failed]) => failed).map(([agentId]) => [agentId, true]));
+    setSnapshot({ departments, roles, agents, capabilities, capabilityErrors, goals, tasks });
   }, []);
 
   useEffect(() => {
@@ -325,7 +331,7 @@ export default function Home() {
             <div className="agent-directory-grid">{snapshot.agents.map((agent) => {
               const role = snapshot.roles.find((item) => item.id === agent.role_id);
               const department = snapshot.departments.find((item) => item.id === role?.department_id);
-              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} capabilities={snapshot.capabilities[agent.id] || []} />;
+              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} capabilities={snapshot.capabilities[agent.id] || []} capabilityLoadError={snapshot.capabilityErrors[agent.id] || false} />;
             })}</div>
             {!snapshot.agents.length && <div className="empty-state">Agent 名册还是空的。</div>}
           </>}
