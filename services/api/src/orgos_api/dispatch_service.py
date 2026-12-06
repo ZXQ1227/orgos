@@ -339,6 +339,25 @@ async def recommend_assignment(
     return proposal
 
 
+async def latest_assignment_proposal(
+    session: AsyncSession, organization_id: UUID, task_id: UUID
+) -> AssignmentProposal | None:
+    task = await session.scalar(
+        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return await session.scalar(
+        select(AssignmentProposal)
+        .where(
+            AssignmentProposal.organization_id == organization_id,
+            AssignmentProposal.task_id == task_id,
+        )
+        .order_by(AssignmentProposal.created_at.desc(), AssignmentProposal.id.desc())
+        .limit(1)
+    )
+
+
 async def confirm_assignment(
     session: AsyncSession,
     organization_id: UUID,
