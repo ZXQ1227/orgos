@@ -4,7 +4,7 @@ import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import Link from "next/link";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Org = { id: string; name: string };
 type Agent = { id: string; display_name: string; provider?: string | null; model?: string | null };
@@ -69,6 +69,7 @@ export default function ExecutionConsole() {
   const [requestedOrgId,setRequestedOrgId] = useState("");
   const [returnTo,setReturnTo] = useState("/tasks");
   const [paramsReady,setParamsReady] = useState(false);
+  const initializedTaskView = useRef(false);
   useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");setReturnTo(params.get("returnTo")||"/tasks");setParamsReady(true)},[]);
   const [orgs,setOrgs] = useState<Org[]>([]);
   const [orgId,setOrgId] = useState("");
@@ -146,7 +147,7 @@ export default function ExecutionConsole() {
 
   useEffect(()=>{
     if(!requestedTaskId || !tasks.some(task=>task.id===requestedTaskId)) return;
-    setTab("runs");
+    if(!initializedTaskView.current){setTab("runs");initializedTaskView.current=true}
     const matching=runs.filter(run=>run.task_id===requestedTaskId).sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
     if(matching.length){setSelected(current=>current && runs.some(run=>run.id===current && run.task_id===requestedTaskId) ? current : matching[0].id);setTaskContextMissing(false)}else{setSelected("");setTaskContextMissing(true)}
   },[requestedTaskId,tasks,runs]);
