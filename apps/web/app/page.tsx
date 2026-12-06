@@ -2,6 +2,7 @@
 
 import { apiFetch } from "../lib/api";
 import { AgentWorkStatus } from "../components/agent-work-status";
+import { WorkbenchSidebar } from "../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -67,6 +68,11 @@ export default function Home() {
       request<Task[]>(`${root}/tasks`),
     ]);
     setSnapshot({ departments, roles, agents, goals, tasks });
+  }, []);
+
+  useEffect(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (["overview", "organization", "goals", "tasks", "agents"].includes(requestedTab || "")) setTab(requestedTab as Tab);
   }, []);
 
   useEffect(() => {
@@ -189,32 +195,13 @@ export default function Home() {
 
   return (
     <main className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">BETA</span></div>
+      <WorkbenchSidebar activePath="/" activeHomeTab={tab} onHomeTabChange={setTab} workspaceSwitcher={
         <div className="company-switcher">
           <span className="company-avatar">{selectedOrg?.name.slice(0, 1).toUpperCase()}</span>
           <span className="company-name">{selectedOrg?.name}</span>
           <select aria-label="切换公司" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}>{organizations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>
         </div>
-        <div className="nav-group">
-          <div className="nav-label">公司经营</div>
-          <nav>{nav.filter((item) => ["overview", "goals", "tasks"].includes(item.id)).map((item) => <button key={item.id} className={tab === item.id ? "nav-item active" : "nav-item"} onClick={() => setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-        </div>
-        <div className="nav-group">
-          <div className="nav-label">组织管理</div>
-          <nav>{nav.filter((item) => ["organization", "agents"].includes(item.id)).map((item) => <button key={item.id} className={tab === item.id ? "nav-item active" : "nav-item"} onClick={() => setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-        </div>
-        <div className="nav-group">
-          <div className="nav-label">智能体运营</div>
-          <nav>
-            <a className="nav-item route-item" href="/planning"><span>✳</span>AI 计划审批</a>
-            <a className="nav-item route-item" href="/dispatch"><span>☷</span>任务调度</a>
-            <a className="nav-item route-item" href="/execution"><span>▶</span>执行控制台</a>
-            <a className="nav-item route-item" href="/tools"><span>⌘</span>Tools 与 Sandbox</a>
-          </nav>
-        </div>
-        <div className="sidebar-bottom"><span className="status-dot" />本机运行环境 <small>OrgOS Runtime</small></div>
-      </aside>
+      } />
 
       <section className="main-panel">
         <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
