@@ -127,6 +127,44 @@ export default function Home() {
   const progress = snapshot.tasks.length ? Math.round((completedTasks / snapshot.tasks.length) * 100) : 0;
   const roleById = useMemo(() => new Map(snapshot.roles.map((item) => [item.id, item.name])), [snapshot.roles]);
   const agentById = useMemo(() => new Map(snapshot.agents.map((item) => [item.id, item.display_name])), [snapshot.agents]);
+  // Registry inventory only: role requirements are not structured in the current domain model.
+  const capabilityOverview = useMemo(() => {
+    const activeVerified = snapshot.agents.flatMap((agent) =>
+      (snapshot.capabilities[agent.id] || [])
+        .filter((capability) => capability.status === "active" && capability.verified)
+        .map((capability) => ({ agent, capability }))
+    );
+    const pending = snapshot.agents.reduce((total, agent) =>
+      total + (snapshot.capabilities[agent.id] || []).filter((capability) => capability.status === "active" && !capability.verified).length, 0);
+    const inactive = snapshot.agents.reduce((total, agent) =>
+      total + (snapshot.capabilities[agent.id] || []).filter((capability) => capability.status !== "active").length, 0);
+    const agentsWithVerified = new Set(activeVerified.map(({ agent }) => agent.id)).size;
+    const byCode = new Map<string, Set<string>>();
+    for (const { agent, capability } of activeVerified) {
+      const owners = byCode.get(capability.code) || new Set<string>();
+      owners.add(agent.id);
+      byCode.set(capability.code, owners);
+    }
+    const capabilityRows = [...byCode.entries()]
+      .map(([code, owners]) => ({ code, agentCount: owners.size }))
+      .sort((a, b) => b.agentCount - a.agentCount || a.code.localeCompare(b.code))
+      .slice(0, 8);
+    const byDepartment = new Map<string, { name: string; agentIds: Set<string>; codes: Set<string> }>();
+    for (const { agent, capability } of activeVerified) {
+      const role = snapshot.roles.find((item) => item.id === agent.role_id);
+      const department = snapshot.departments.find((item) => item.id === role?.department_id);
+      const key = department?.id || "__unassigned__";
+      const entry = byDepartment.get(key) || { name: department?.name || "未归属部门", agentIds: new Set<string>(), codes: new Set<string>() };
+      entry.agentIds.add(agent.id);
+      entry.codes.add(capability.code);
+      byDepartment.set(key, entry);
+    }
+    const departmentRows = [...byDepartment.entries()]
+      .map(([id, entry]) => ({ id, name: entry.name, agentCount: entry.agentIds.size, capabilityCount: entry.codes.size }))
+      .sort((a, b) => b.capabilityCount - a.capabilityCount || a.name.localeCompare(b.name));
+    return { verifiedCount: activeVerified.length, agentsWithVerified, pending, inactive, capabilityRows, departmentRows };
+  }, [snapshot]);
+
 
   async function runAction(action: () => Promise<void>, success: string) {
     setBusy(true); setError(""); setNotice("");
@@ -286,6 +324,30 @@ export default function Home() {
 
           {tab === "organization" && <>
             <SectionTitle eyebrow="ORG STRUCTURE" title="组织与岗位" detail="先定义责任边界，再将 Agent 实例配置到岗位上。" />
+            <section className="panel-card org-capability-panel">
+              <div className="panel-heading">
+                <div><h2>组织能力分布</h2><p>基于 Agent Capability Registry 的已验证能力汇总，不代表岗位要求匹配度</p></div>
+                <a className="text-button" href="/dispatch">管理能力 →</a>
+              </div>
+              <div className="org-capability-metrics">
+                <div><strong>{capabilityOverview.verifiedCount}</strong><span>有效已验证能力记录</span></div>
+                <div><strong>{capabilityOverview.agentsWithVerified}/{snapshot.agents.length}</strong><span>拥有已验证能力的 Agent</span></div>
+                <div><strong>{capabilityOverview.pending}</strong><span>待验证记录</span></div>
+                <div><strong>{capabilityOverview.inactive}</strong><span>已停用记录</span></div>
+              </div>
+              {Object.keys(snapshot.capabilityErrors).length > 0 && <p className="org-capability-warning">{Object.keys(snapshot.capabilityErrors).length} 个 Agent 的能力数据加载失败，当前汇总可能不完整，请刷新后重试。</p>}
+              <div className="org-capability-columns">
+                <div>
+                  <h3>能力分布</h3>
+                  {capabilityOverview.capabilityRows.length ? capabilityOverview.capabilityRows.map((item) => <div className="org-capability-row" key={item.code}><span>{item.code}</span><div className="org-capability-bar"><i style={{ width: (snapshot.agents.length ? item.agentCount / snapshot.agents.length * 100 : 0) + "%" }} /></div><small>{item.agentCount} 个 Agent</small></div>) : <div className="org-capability-empty">尚无有效且已验证的能力记录</div>}
+                </div>
+                <div>
+                  <h3>部门能力覆盖</h3>
+                  {capabilityOverview.departmentRows.length ? capabilityOverview.departmentRows.map((item) => <div className="org-department-capability" key={item.id}><strong>{item.name}</strong><span>{item.agentCount} 个 Agent · {item.capabilityCount} 种已验证能力</span></div>) : <div className="org-capability-empty">完成 Agent 能力登记与验证后，这里会汇总各部门的能力分布</div>}
+                </div>
+              </div>
+              <p className="org-capability-footnote">统计口径：仅计入 status=active 且 verified=true 的能力；按 Agent 去重统计能力覆盖人数。当前岗位职责为文本字段，尚不能据此计算岗位能力缺口或匹配分。</p>
+            </section>
             <div className="two-column">
               <section className="panel-card"><div className="panel-heading"><div><h2>部门</h2><p>{snapshot.departments.length} 个部门</p></div></div>
                 <div className="department-grid">{snapshot.departments.map((dept) => {
