@@ -12,6 +12,7 @@ type Props = {
   model?: string | null;
   status: string;
   capabilities: Array<{ id: string; code: string; proficiency: number; verified: boolean; status: string; evidence?: string | null }>;
+  capabilityLoadError?: boolean;
 };
 
 const riskLabels: Record<string, string> = {
@@ -39,6 +40,7 @@ export function AgentIdentityCard({
   model,
   status,
   capabilities,
+  capabilityLoadError = false,
 }: Props) {
   const tags = responsibilityTags(responsibility);
 
@@ -65,7 +67,7 @@ export function AgentIdentityCard({
       )}
       <div className="agent-identity-capabilities">
         <div className="agent-identity-capability-heading"><span className="agent-identity-label">已登记能力</span><a href="/dispatch">管理与验证 →</a></div>
-        {capabilities.length ? <div className="agent-capability-tags">{capabilities.map((capability) => (
+        {capabilityLoadError ? <div className="agent-capability-error">能力数据暂时无法加载，请稍后刷新</div> : capabilities.length ? <div className="agent-capability-tags">{capabilities.map((capability) => (
           <span className={`agent-capability-tag ${capability.verified && capability.status === "active" ? "capability-verified" : capability.status !== "active" ? "capability-inactive" : "capability-pending"}`} key={capability.id} title={capability.evidence || "暂无能力证据"}>
             {capability.code}<span className="capability-proficiency">{capability.proficiency}/5</span>{capability.verified && capability.status === "active" ? "已验证" : capability.status !== "active" ? "已停用" : "待验证"}
           </span>
