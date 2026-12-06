@@ -76,7 +76,6 @@ export default function Home() {
       setSnapshot({ departments, roles, agents, capabilities: {}, capabilityErrors: {}, capabilityLoading: agents.length > 0, goals, tasks });
     }
     // Keep the existing per-Agent API contract, but cap concurrent requests to avoid a burst for large directories.
-    const capabilityEntries: Array<readonly [string, AgentCapability[], boolean]> = [];
     for (let index = 0; index < agents.length; index += 6) {
       if (requestSequence !== snapshotRequestSequence.current) return;
       const batch = agents.slice(index, index + 6);
@@ -89,7 +88,6 @@ export default function Home() {
           return [agent.id, [] as AgentCapability[], true] as const;
         }
       }));
-      capabilityEntries.push(...entries);
       if (requestSequence !== snapshotRequestSequence.current) return;
       const batchCapabilities = Object.fromEntries(entries.map(([agentId, records]) => [agentId, records]));
       const batchErrors = Object.fromEntries(entries.filter(([, , failed]) => failed).map(([agentId]) => [agentId, true]));
