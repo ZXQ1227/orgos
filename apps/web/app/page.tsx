@@ -157,7 +157,12 @@ export default function Home() {
       .map(([code, owners]) => ({ code, agentCount: owners.size }))
       .sort((a, b) => b.agentCount - a.agentCount || a.code.localeCompare(b.code))
       .slice(0, 8);
-    const byDepartment = new Map<string, { name: string; agentIds: Set<string>; codes: Set<string> }>();
+    // Include every department, including zero-coverage departments, so the inventory does not hide gaps.
+    const byDepartment = new Map<string, { name: string; agentIds: Set<string>; codes: Set<string> }>(
+      snapshot.departments.map((department) => [department.id, {
+        name: department.name, agentIds: new Set<string>(), codes: new Set<string>(),
+      }])
+    );
     for (const { agent, capability } of activeVerified) {
       const role = snapshot.roles.find((item) => item.id === agent.role_id);
       const department = snapshot.departments.find((item) => item.id === role?.department_id);
