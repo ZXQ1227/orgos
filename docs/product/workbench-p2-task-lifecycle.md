@@ -81,7 +81,7 @@ Initial item types:
 
 - **Approval:** pending PlanProposal approval, execution approval, and ToolCall approval.
 - **Dispatch:** pending AssignmentProposal confirmation and unassigned backlog tasks without a pending proposal.
-- **Task:** blocked and failed tasks.
+- **Task:** blocked and failed tasks, plus tasks in review awaiting deliverable acceptance.
 - **Execution:** failed AgentRuns.
 - **Recovery:** open ToolRecoveryCases requiring evidence or operator resolution.
 - **Cost:** terminal AgentRuns with attempts whose usage remains unpriced.

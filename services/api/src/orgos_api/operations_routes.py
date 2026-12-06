@@ -125,7 +125,7 @@ async def get_operations_inbox(
         select(Task)
         .where(
             Task.organization_id == organization_id,
-            Task.status.in_(("backlog", "blocked", "failed")),
+            Task.status.in_(("backlog", "blocked", "failed", "review")),
         )
         .order_by(Task.updated_at.desc(), Task.id.desc())
         .limit(SOURCE_LIMIT)
@@ -144,6 +144,15 @@ async def get_operations_inbox(
                 task_id=task.id, status=task.status,
                 href=f"/dispatch?orgId={organization_id}&taskId={task.id}",
                 action_label="开始分派",
+            ))
+        elif task.status == "review":
+            items.append(_item(
+                kind="review_task", category="task", priority="high",
+                title=task.title, description="交付物等待人工验收",
+                occurred_at=task.updated_at, organization_id=organization_id,
+                task_id=task.id, status=task.status,
+                href=f"/tasks?orgId={organization_id}&status=review&selected={task.id}",
+                action_label="验收交付物",
             ))
         else:
             is_blocked = task.status == "blocked"
