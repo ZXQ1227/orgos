@@ -94,7 +94,8 @@ export default function TaskWorkspace() {
       .then((items) => {
         if (!active) return;
         setOrganizations(items);
-        setOrgId(items[0]?.id || "");
+        const requestedOrgId = new URLSearchParams(window.location.search).get("orgId");
+        setOrgId(items.find((org) => org.id === requestedOrgId)?.id || items[0]?.id || "");
       })
       .catch((cause: Error) => { if (active) setError(cause.message); })
       .finally(() => { if (active) setLoading(false); });
@@ -129,7 +130,7 @@ export default function TaskWorkspace() {
   }, [tasks, filter, query, agentMap, roleMap]);
   const selectedTask = tasks.find((task) => task.id === selectedId) || null;
   const selectedRun = selectedTask ? runs.filter((run) => run.task_id === selectedTask.id).sort((a, b) => (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0))[0] || null : null;
-  const handoffQuery = selectedTask ? new URLSearchParams({ orgId, taskId: selectedTask.id, returnTo: `/tasks?status=${filter}&q=${encodeURIComponent(query)}&selected=${encodeURIComponent(selectedTask.id)}` }).toString() : "";
+  const handoffQuery = selectedTask ? new URLSearchParams({ orgId, taskId: selectedTask.id, returnTo: `/tasks?orgId=${encodeURIComponent(orgId)}&status=${filter}&q=${encodeURIComponent(query)}&selected=${encodeURIComponent(selectedTask.id)}` }).toString() : "";
   const counts = useMemo(() => Object.fromEntries(filters.map((key) => [key, key === "all" ? tasks.length : tasks.filter((task) => task.status === key).length])) as Record<Filter, number>, [tasks]);
 
   async function transition(targetStatus: string) {
