@@ -2,6 +2,7 @@
 
 import { apiFetch } from "../lib/api";
 import { AgentWorkStatus } from "../components/agent-work-status";
+import { AgentIdentityCard } from "../components/agent-identity-card";
 import { WorkbenchSidebar } from "../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -262,12 +263,32 @@ export default function Home() {
             <SectionTitle eyebrow="ORG STRUCTURE" title="组织与岗位" detail="先定义责任边界，再将 Agent 实例配置到岗位上。" />
             <div className="two-column">
               <section className="panel-card"><div className="panel-heading"><div><h2>部门</h2><p>{snapshot.departments.length} 个部门</p></div></div>
-                {snapshot.departments.map((dept) => <div className="list-row" key={dept.id}><span className="dept-icon">▦</span><div className="grow"><strong>{dept.name}</strong><small>{dept.slug}</small></div></div>)}
+                <div className="department-grid">{snapshot.departments.map((dept) => {
+                  const parent = snapshot.departments.find((item) => item.id === dept.parent_id);
+                  const departmentRoles = snapshot.roles.filter((role) => role.department_id === dept.id);
+                  return <article className="department-card" key={dept.id}>
+                    <div className="department-card-icon">▦</div>
+                    <div className="department-card-copy"><strong>{dept.name}</strong><small>{parent ? `隶属 ${parent.name}` : "一级部门"} · {dept.slug}</small></div>
+                    <span className="department-count">{departmentRoles.length} 个岗位</span>
+                  </article>;
+                })}</div>
                 {!snapshot.departments.length && <div className="empty-state">还没有部门。</div>}
                 <details className="inline-form"><summary>＋ 添加部门</summary><form onSubmit={createDepartment} className="stack-form"><Field label="部门名称"><input name="name" required placeholder="产品部" /></Field><Field label="标识"><input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="product" /></Field><Field label="上级部门"><select name="parent_id"><option value="">无（一级部门）</option>{snapshot.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><button className="primary-button" disabled={busy}>保存部门</button></form></details>
               </section>
               <section className="panel-card"><div className="panel-heading"><div><h2>岗位</h2><p>{snapshot.roles.length} 个岗位定义</p></div></div>
-                {snapshot.roles.map((role) => <div className="list-row" key={role.id}><span className="role-icon">◇</span><div className="grow"><strong>{role.name}</strong><small>{roleById.get(role.id) ? "" : role.code} · {role.responsibility}</small></div><span className="pill neutral">{role.risk_ceiling}</span></div>)}
+                <div className="role-directory">{snapshot.roles.map((role) => {
+                  const department = snapshot.departments.find((item) => item.id === role.department_id);
+                  const assignedAgents = snapshot.agents.filter((agent) => agent.role_id === role.id).length;
+                  const responsibilityTags = role.responsibility.split(/[、，,；;。/|]+/).map((item) => item.trim()).filter(Boolean).slice(0, 4);
+                  return <article className="role-directory-card" key={role.id}>
+                    <div className="role-directory-top"><span className="role-icon">◇</span><span className={`risk-tag risk-${role.risk_ceiling.toLowerCase()}`}>{({low:"低风险",medium:"中风险",high:"高风险",critical:"关键风险"} as Record<string,string>)[role.risk_ceiling.toLowerCase()] || role.risk_ceiling}</span></div>
+                    <h3>{role.name}</h3>
+                    <div className="role-directory-department">{department?.name || "暂未归属部门"} · {role.code}</div>
+                    <p>{role.responsibility}</p>
+                    {responsibilityTags.length > 0 && <div className="agent-capability-tags">{responsibilityTags.map((tag) => <span className="agent-capability-tag" key={tag}>{tag}</span>)}</div>}
+                    <div className="role-directory-foot"><span>{assignedAgents} 个 Agent 已绑定</span><span>职责与风险边界</span></div>
+                  </article>;
+                })}</div>
                 {!snapshot.roles.length && <div className="empty-state">还没有岗位定义。</div>}
                 <details className="inline-form"><summary>＋ 添加岗位</summary><form onSubmit={createRole} className="stack-form"><Field label="岗位名称"><input name="name" required placeholder="产品负责人" /></Field><Field label="岗位编码"><input name="code" required pattern="[a-z0-9_.-]+" placeholder="product_owner" /></Field><Field label="所属部门"><select name="department_id"><option value="">暂不归属</option>{snapshot.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><Field label="核心职责"><textarea name="responsibility" required rows={2} placeholder="对产品目标和交付结果负责" /></Field><Field label="风险上限"><select name="risk_ceiling"><option value="low">低风险</option><option value="medium">中风险</option><option value="high">高风险</option><option value="critical">关键风险</option></select></Field><button className="primary-button" disabled={busy}>保存岗位</button></form></details>
               </section>
@@ -294,7 +315,12 @@ export default function Home() {
           {tab === "agents" && <>
             <SectionTitle eyebrow="AGENT REGISTRY" title="Agent 名册" detail="Agent 实例绑定岗位。当前阶段只登记配置，不启动模型或工具执行。" />
             <div className="panel-card form-card"><h2>登记 Agent 实例</h2>{snapshot.roles.length ? <form onSubmit={createAgent} className="goal-form"><Field label="实例名称"><input name="display_name" required placeholder="产品分析 Agent" /></Field><Field label="所属岗位"><select name="role_id" required>{snapshot.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></Field><Field label="模型提供方"><input name="provider" placeholder="openai / anthropic / local" /></Field><Field label="模型名称"><input name="model" placeholder="模型 ID" /></Field><button className="primary-button" disabled={busy}>＋ 登记 Agent</button></form> : <div className="empty-state">请先在「组织与岗位」中定义岗位，再登记 Agent。</div>}</div>
-            <div className="agent-grid">{snapshot.agents.map((agent) => <article className="panel-card agent-card" key={agent.id}><div className="agent-avatar">✳</div><div className="agent-info"><h2>{agent.display_name}</h2><p>{roleById.get(agent.role_id) || "未识别岗位"}</p><span className="pill neutral">{agent.status}</span></div><div className="agent-model">{agent.provider || "Provider 未配置"}{agent.model ? ` · ${agent.model}` : ""}</div></article>)}</div>
+            <div className="agent-directory-toolbar"><div><strong>{snapshot.agents.length} 个已登记 Agent</strong><span>按岗位查看身份、职责范围与 Registry 状态</span></div></div>
+            <div className="agent-directory-grid">{snapshot.agents.map((agent) => {
+              const role = snapshot.roles.find((item) => item.id === agent.role_id);
+              const department = snapshot.departments.find((item) => item.id === role?.department_id);
+              return <AgentIdentityCard key={agent.id} name={agent.display_name} roleName={role?.name || "未绑定岗位"} departmentName={department?.name} responsibility={role?.responsibility} riskCeiling={role?.risk_ceiling} provider={agent.provider} model={agent.model} status={agent.status} />;
+            })}</div>
             {!snapshot.agents.length && <div className="empty-state">Agent 名册还是空的。</div>}
           </>}
           <footer className="footer-note">OrgOS · 组织事实与业务状态以 PostgreSQL 为准 · Agent 执行受风险审批与运行策略约束</footer>
