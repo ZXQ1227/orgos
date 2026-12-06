@@ -32,6 +32,15 @@ Route: `/tasks`.
 - Execution should open the latest run for the requested task, or clearly guide the operator to create one when no run exists.
 - Return navigation should preserve the operator's previous filter and selected task.
 
+## P2.2 delivery status
+
+- [x] Task Workspace hand-off carries organization ID, task ID, and a return URL containing the prior status filter, search query, and selected task.
+- [x] Dispatch reads the requested organization/task, opens the task tab, highlights the target task, and provides a return link. Candidate generation and human confirmation remain explicit operator actions.
+- [x] Execution reads the requested organization/task, selects the most recent matching run, and opens the run inspector.
+- [x] When no run exists, Execution displays task context and only exposes Create Execution when the task is `ready` and has an assigned Agent; existing server-side approval and runtime policy remain authoritative.
+- [x] Return links restore the Task Workspace URL state.
+- [ ] Browser-level acceptance across all three surfaces and organization switching.
+
 ## P2.3 — Lifecycle consistency and evidence
 
 - Define a single status/action matrix across planning, task transitions, dispatch, execution, review, retry, and recovery.
@@ -67,4 +76,6 @@ Route: `/tasks`.
 
 ## Delivery status
 
-P2.1 implementation is in progress on `workbench/p2-task-lifecycle`. P2.2–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
+- P2.1 implementation is in PR #38 on `workbench/p2-task-lifecycle`; CI passed, PR remains Draft and unmerged.
+- P2.2 implementation is in progress on `workbench/p2-cross-surface-context`; code-level hand-off behavior is implemented, while browser-level acceptance remains open.
+- P2.3–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
