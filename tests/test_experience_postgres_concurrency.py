@@ -2657,6 +2657,7 @@ async def _seed_candidate_creation_context(session_factory, organization_id, job
             assessed_by_id="ce1-quality-engine",
         )
         policy = SkillCandidatePolicy(
+            id=uuid4(),
             organization_id=organization_id,
             version="candidate-concurrency-v1",
             status="approved",
