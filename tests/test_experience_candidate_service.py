@@ -115,6 +115,7 @@ def _setup(
     scalar_results = [existing] if existing is not None else [None, experience, None, assessment]
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=scalar_results),
+        add=MagicMock(),
         add_all=MagicMock(),
         flush=AsyncMock(),
         commit=AsyncMock(),
@@ -147,14 +148,15 @@ async def test_candidate_creation_commits_candidate_revision_decision_and_audit_
     assert candidate.candidate_policy_version == "candidate-v1"
     assert candidate.source_integrity_status == "verified"
     assert candidate.idempotency_key == data.idempotency_key
-    session.flush.assert_awaited_once()
+    assert session.flush.await_count == 3
     session.commit.assert_awaited_once()
     session.rollback.assert_not_awaited()
-    added = session.add_all.call_args.args[0]
-    assert sum(isinstance(item, SkillCandidate) for item in added) == 1
-    assert sum(isinstance(item, SkillCandidateRevision) for item in added) == 1
-    assert sum(isinstance(item, SkillCandidateDecision) for item in added) == 1
-    assert sum(isinstance(item, AuditEvent) for item in added) == 1
+    individually_added = [call.args[0] for call in session.add.call_args_list]
+    batch_added = session.add_all.call_args.args[0]
+    assert sum(isinstance(item, SkillCandidate) for item in individually_added) == 1
+    assert sum(isinstance(item, SkillCandidateRevision) for item in individually_added) == 1
+    assert sum(isinstance(item, SkillCandidateDecision) for item in batch_added) == 1
+    assert sum(isinstance(item, AuditEvent) for item in batch_added) == 1
 
 
 @pytest.mark.asyncio
