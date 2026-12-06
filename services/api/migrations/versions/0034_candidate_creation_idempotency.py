@@ -43,9 +43,34 @@ def upgrade() -> None:
         "skill_candidates",
         ["organization_id", "idempotency_key"],
     )
+    op.execute(
+        """
+        CREATE FUNCTION guard_skill_candidate_idempotency_immutable()
+        RETURNS trigger AS $
+        BEGIN
+            IF NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+               OR NEW.idempotency_request_hash IS DISTINCT FROM OLD.idempotency_request_hash THEN
+                RAISE EXCEPTION 'Skill Candidate idempotency identity is immutable';
+            END IF;
+            RETURN NEW;
+        END;
+        $ LANGUAGE plpgsql
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_skill_candidate_idempotency_immutable
+        BEFORE UPDATE ON skill_candidates
+        FOR EACH ROW EXECUTE FUNCTION guard_skill_candidate_idempotency_immutable()
+        """
+    )
 
 
 def downgrade() -> None:
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_skill_candidate_idempotency_immutable ON skill_candidates"
+    )
+    op.execute("DROP FUNCTION IF EXISTS guard_skill_candidate_idempotency_immutable()")
     op.drop_constraint(
         "uq_skill_candidates_org_idempotency_key",
         "skill_candidates",
