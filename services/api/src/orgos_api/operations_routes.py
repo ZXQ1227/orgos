@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.api_authorization import current_actor_context
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentRun,
@@ -68,6 +69,13 @@ async def get_operations_inbox(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await require_organization(session, organization_id)
+    actor = current_actor_context.get() or {}
+    permissions = set(actor.get("permissions", []))
+    is_admin = "*" in permissions or "org.admin" in permissions
+
+    def can(permission: str) -> bool:
+        return is_admin or permission in permissions
+
     items: list[dict] = []
     truncated_sources: list[str] = []
 
@@ -83,7 +91,7 @@ async def get_operations_inbox(
     plans_rows = plans.all()
     if len(plans_rows) == SOURCE_LIMIT:
         truncated_sources.append("plan_approvals")
-    for proposal in plans_rows:
+    for proposal in plans_rows if can("planning.approve") else []:
         items.append(_item(
             kind="plan_approval", category="approval", priority="high",
             title=proposal.title, description="AI 计划等待人工审批",
@@ -111,6 +119,8 @@ async def get_operations_inbox(
         truncated_sources.append("dispatch_proposals")
     for proposal, task in proposals_rows:
         pending_dispatch_task_ids.add(task.id)
+        if not can("dispatch.approve"):
+            continue
         items.append(_item(
             kind="dispatch_approval", category="dispatch", priority="high",
             title=task.title, description="Agent 分派建议等待人工确认",
@@ -135,7 +145,11 @@ async def get_operations_inbox(
         truncated_sources.append("tasks")
     for task in tasks_rows:
         if task.status == "backlog":
-            if task.owner_agent_id is not None or task.id in pending_dispatch_task_ids:
+            if (
+                not can("dispatch.recommend")
+                or task.owner_agent_id is not None
+                or task.id in pending_dispatch_task_ids
+            ):
                 continue
             items.append(_item(
                 kind="unassigned_task", category="dispatch", priority="normal",
@@ -188,6 +202,8 @@ async def get_operations_inbox(
         truncated_sources.append("execution_runs")
     for run, task in runs_rows:
         awaiting = run.status == "awaiting_approval"
+        if awaiting and not can("execution.approve"):
+            continue
         description = (
             "执行请求等待审批"
             if awaiting
@@ -223,6 +239,10 @@ async def get_operations_inbox(
     if len(tool_calls_rows) == SOURCE_LIMIT:
         truncated_sources.append("tool_calls")
     for call, run, task in tool_calls_rows:
+        if not can("tool.approve"):
+            continue
+        if call.risk_level in {"high", "critical"} and not can("tool.approve.high"):
+            continue
         items.append(_item(
             kind="tool_approval",
             category="approval",
@@ -256,6 +276,8 @@ async def get_operations_inbox(
     if len(recoveries_rows) == SOURCE_LIMIT:
         truncated_sources.append("recovery_cases")
     for case, call, run, task in recoveries_rows:
+        if not can("tool.recovery.read"):
+            continue
         items.append(_item(
             kind="recovery_required", category="recovery", priority="critical",
             title=f"{task.title} · {call.tool_code}",
