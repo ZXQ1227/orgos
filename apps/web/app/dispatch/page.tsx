@@ -58,6 +58,7 @@ export default function DispatchWorkspace() {
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
   const [proposalByTask,setProposalByTask] = useState<Record<string,Proposal>>({});
+  const [proposalLoadedFor,setProposalLoadedFor] = useState("");
   const [selectedByProposal,setSelectedByProposal] = useState<Record<string,string>>({});
   const [reasonByProposal,setReasonByProposal] = useState<Record<string,string>>({});
   const [expandedTask,setExpandedTask] = useState("");
@@ -99,6 +100,19 @@ export default function DispatchWorkspace() {
   },[orgId,refresh]);
 
   useEffect(()=>{if(requestedTaskId && tasks.some(task=>task.id===requestedTaskId)){setTab("tasks");setExpandedTask(requestedTaskId)}},[requestedTaskId,tasks]);
+  useEffect(()=>{
+    if(!requestedTaskId || !orgId || proposalLoadedFor===requestedTaskId || !tasks.some(task=>task.id===requestedTaskId)) return;
+    setProposalLoadedFor(requestedTaskId);
+    api<Proposal | null>(`/organizations/${orgId}/dispatch/tasks/${requestedTaskId}/recommendation`)
+      .then(proposal=>{
+        if(!proposal) return;
+        setProposalByTask(prev=>({...prev,[requestedTaskId]:proposal}));
+        const first=proposal.candidate_snapshot.find(candidate=>candidate.eligible);
+        if(first)setSelectedByProposal(prev=>({...prev,[proposal.id]:first.agent_id}));
+        setExpandedTask(requestedTaskId);
+      })
+      .catch(cause=>setError(cause instanceof Error?cause.message:"读取历史分派建议失败"));
+  },[requestedTaskId,orgId,tasks,proposalLoadedFor]);
   const requestedTask = tasks.find(task=>task.id===requestedTaskId);
   const roleMap = useMemo(()=>new Map(roles.map(x=>[x.id,x])),[roles]);
   const agentMap = useMemo(()=>new Map(agents.map(x=>[x.id,x])),[agents]);
