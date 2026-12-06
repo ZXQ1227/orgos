@@ -5,7 +5,7 @@ import { AgentWorkStatus } from "../components/agent-work-status";
 import { AgentIdentityCard } from "../components/agent-identity-card";
 import { WorkbenchSidebar } from "../components/workbench-shell";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Organization = { id: string; name: string; slug: string; description?: string | null; status: string };
 type Department = { id: string; name: string; slug: string; parent_id?: string | null };
@@ -39,6 +39,7 @@ function SectionTitle({ eyebrow, title, detail, action }: { eyebrow: string; tit
 }
 
 export default function Home() {
+  const snapshotRequestSequence = useRef(0);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
@@ -60,6 +61,7 @@ export default function Home() {
   }, [organizationId]);
 
   const refreshSnapshot = useCallback(async (id: string) => {
+    const requestSequence = ++snapshotRequestSequence.current;
     if (!id) { setSnapshot(emptySnapshot); return; }
     const root = `/organizations/${id}`;
     const [departments, roles, agents, goals, tasks] = await Promise.all([
@@ -69,18 +71,27 @@ export default function Home() {
       request<Goal[]>(`${root}/goals`),
       request<Task[]>(`${root}/tasks`),
     ]);
-    const capabilityEntries = await Promise.all(agents.map(async (agent) => {
-      try {
-        const records = await request<AgentCapability[]>(`${root}/agents/${agent.id}/capabilities`);
-        return [agent.id, records, false] as const;
-      } catch {
-        // Capability data is supplemental; one failed Agent endpoint must not block the core snapshot.
-        return [agent.id, [] as AgentCapability[], true] as const;
-      }
-    }));
+    // Keep the existing per-Agent API contract, but cap concurrent requests to avoid a burst for large directories.
+    const capabilityEntries: Array<readonly [string, AgentCapability[], boolean]> = [];
+    for (let index = 0; index < agents.length; index += 6) {
+      const batch = agents.slice(index, index + 6);
+      const entries = await Promise.all(batch.map(async (agent) => {
+        try {
+          const records = await request<AgentCapability[]>(`${root}/agents/${agent.id}/capabilities`);
+          return [agent.id, records, false] as const;
+        } catch {
+          // Capability data is supplemental; one failed Agent endpoint must not block the core snapshot.
+          return [agent.id, [] as AgentCapability[], true] as const;
+        }
+      }));
+      capabilityEntries.push(...entries);
+    }
     const capabilities = Object.fromEntries(capabilityEntries.map(([agentId, records]) => [agentId, records]));
     const capabilityErrors = Object.fromEntries(capabilityEntries.filter(([, , failed]) => failed).map(([agentId]) => [agentId, true]));
-    setSnapshot({ departments, roles, agents, capabilities, capabilityErrors, goals, tasks });
+    // Organization switches and overlapping refreshes must never let an older response overwrite newer data.
+    if (requestSequence === snapshotRequestSequence.current) {
+      setSnapshot({ departments, roles, agents, capabilities, capabilityErrors, goals, tasks });
+    }
   }, []);
 
   useEffect(() => {
@@ -104,6 +115,7 @@ export default function Home() {
   useEffect(() => {
     if (!organizationId) { setSnapshot(emptySnapshot); return; }
     let active = true;
+    setSnapshot(emptySnapshot);
     refreshSnapshot(organizationId).catch((err: Error) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [organizationId, refreshSnapshot]);
