@@ -28,6 +28,8 @@ type InboxSummary = {
   normal: number;
   low: number;
   by_category: Record<string, number>;
+  is_complete: boolean;
+  truncated_sources: string[];
 };
 type InboxPage = {
   items: InboxItem[];
@@ -196,6 +198,7 @@ export default function OperationsInboxPage() {
             {priorities.map((item) => <button key={item.id} className={priority === item.id ? "selected" : ""} onClick={() => setPriority(item.id)}>{item.label}</button>)}
           </div>
 
+          {summary && !summary.is_complete && <div className="error-banner">部分事项来源达到单类读取上限，当前汇总为截断视图。请缩小筛选范围后继续检查。</div>}
           {error && <div className="error-banner">{error}</div>}
           {loading ? <div className="empty-state">正在汇总组织待办…</div> : items.length ? (
             <div className="inbox-list">

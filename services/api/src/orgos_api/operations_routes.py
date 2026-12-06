@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
+    AgentInstance,
     AgentRun,
     AgentToolCall,
-    AgentInstance,
     AssignmentProposal,
     PlanProposal,
     Task,
@@ -17,7 +17,10 @@ from orgos_api.models import (
 )
 from orgos_api.services import require_organization
 
-router = APIRouter(prefix="/api/v1/organizations/{organization_id}/operations", tags=["operations-inbox"])
+router = APIRouter(
+    prefix="/api/v1/organizations/{organization_id}/operations",
+    tags=["operations-inbox"],
+)
 
 TERMINAL_RUN_STATUSES = ("completed", "failed", "cancelled")
 SOURCE_LIMIT = 250
@@ -67,6 +70,7 @@ async def get_operations_inbox(
 ) -> dict:
     await require_organization(session, organization_id)
     items: list[dict] = []
+    truncated_sources: list[str] = []
 
     plans = await session.scalars(
         select(PlanProposal)
@@ -77,7 +81,10 @@ async def get_operations_inbox(
         .order_by(PlanProposal.created_at.desc(), PlanProposal.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for proposal in plans.all():
+    plans_rows = plans.all()
+    if len(plans_rows) == SOURCE_LIMIT:
+        truncated_sources.append("plan_approvals")
+    for proposal in plans_rows:
         items.append(_item(
             kind="plan_approval", category="approval", priority="high",
             title=proposal.title, description="AI 计划等待人工审批",
@@ -100,7 +107,10 @@ async def get_operations_inbox(
         .limit(SOURCE_LIMIT)
     )
     pending_dispatch_task_ids: set[UUID] = set()
-    for proposal, task in proposals.all():
+    proposals_rows = proposals.all()
+    if len(proposals_rows) == SOURCE_LIMIT:
+        truncated_sources.append("dispatch_proposals")
+    for proposal, task in proposals_rows:
         pending_dispatch_task_ids.add(task.id)
         items.append(_item(
             kind="dispatch_approval", category="dispatch", priority="high",
@@ -121,7 +131,10 @@ async def get_operations_inbox(
         .order_by(Task.updated_at.desc(), Task.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for task in tasks.all():
+    tasks_rows = tasks.all()
+    if len(tasks_rows) == SOURCE_LIMIT:
+        truncated_sources.append("tasks")
+    for task in tasks_rows:
         if task.status == "backlog":
             if task.owner_agent_id is not None or task.id in pending_dispatch_task_ids:
                 continue
@@ -157,7 +170,10 @@ async def get_operations_inbox(
         .order_by(AgentRun.updated_at.desc(), AgentRun.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for run, task in runs.all():
+    runs_rows = runs.all()
+    if len(runs_rows) == SOURCE_LIMIT:
+        truncated_sources.append("execution_runs")
+    for run, task in runs_rows:
         awaiting = run.status == "awaiting_approval"
         items.append(_item(
             kind="execution_approval" if awaiting else "failed_run",
@@ -185,9 +201,16 @@ async def get_operations_inbox(
         .order_by(AgentToolCall.created_at.desc(), AgentToolCall.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for call, run, task in tool_calls.all():
+    tool_calls_rows = tool_calls.all()
+    if len(tool_calls_rows) == SOURCE_LIMIT:
+        truncated_sources.append("tool_calls")
+    for call, run, task in tool_calls_rows:
         items.append(_item(
-            kind="tool_approval", category="approval", priority="critical" if call.risk_level in {"high", "critical"} else "high",
+            kind="tool_approval",
+            category="approval",
+            priority=(
+                "critical" if call.risk_level in {"high", "critical"} else "high"
+            ),
             title=f"{task.title} · {call.tool_code}",
             description=f"工具调用等待审批，风险等级：{call.risk_level}",
             occurred_at=call.created_at, organization_id=organization_id,
@@ -211,7 +234,10 @@ async def get_operations_inbox(
         .order_by(ToolRecoveryCase.opened_at.desc(), ToolRecoveryCase.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for case, call, run, task in recoveries.all():
+    recoveries_rows = recoveries.all()
+    if len(recoveries_rows) == SOURCE_LIMIT:
+        truncated_sources.append("recovery_cases")
+    for case, call, run, task in recoveries_rows:
         items.append(_item(
             kind="recovery_required", category="recovery", priority="critical",
             title=f"{task.title} · {call.tool_code}",
@@ -236,7 +262,10 @@ async def get_operations_inbox(
         .order_by(AgentRun.updated_at.desc(), AgentRun.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    for run, task in unpriced.all():
+    unpriced_rows = unpriced.all()
+    if len(unpriced_rows) == SOURCE_LIMIT:
+        truncated_sources.append("unpriced_runs")
+    for run, task in unpriced_rows:
         items.append(_item(
             kind="unpriced_usage", category="cost", priority="low",
             title=task.title, description="执行已结束，但成本尚未完成计价",
@@ -265,6 +294,8 @@ async def get_operations_inbox(
             key: sum(item["category"] == key for item in items)
             for key in ("approval", "dispatch", "task", "execution", "recovery", "cost")
         },
+        "is_complete": not truncated_sources,
+        "truncated_sources": truncated_sources,
     }
     filtered = [
         item for item in items
