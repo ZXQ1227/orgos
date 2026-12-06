@@ -269,9 +269,14 @@ async def create_skill_candidate(
             created_by_subject_id=actor_subject_id,
             created_by_actor_type="human",
         )
+        # Flush the aggregate in FK dependency order. The Candidate's
+        # current-revision FK is deferred, but the Decision must reference an
+        # already-persisted Revision before it can be inserted.
+        session.add(candidate)
+        await session.flush()
+        session.add(revision)
+        await session.flush()
         session.add_all([
-            candidate,
-            revision,
             SkillCandidateDecision(
                 organization_id=organization_id,
                 candidate_id=candidate_id,
@@ -281,7 +286,7 @@ async def create_skill_candidate(
                 reason=None,
                 actor_issuer=actor_issuer,
                 actor_subject_id=actor_subject_id,
-                actor_type="human",
+                actor_type=actor_type,
             ),
             AuditEvent(
                 organization_id=organization_id,
