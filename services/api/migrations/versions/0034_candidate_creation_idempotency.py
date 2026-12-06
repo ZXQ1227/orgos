@@ -1,13 +1,13 @@
 """Persist Candidate creation idempotency keys and request fingerprints.
 
-Revision ID: 0034_candidate_creation_idempotency
+Revision ID: 0034_candidate_idempotency
 Revises: 0033_candidate_policy_registry
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0034_candidate_creation_idempotency"
+revision = "0034_candidate_idempotency"
 down_revision = "0033_candidate_policy_registry"
 branch_labels = None
 depends_on = None
