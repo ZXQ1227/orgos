@@ -235,7 +235,7 @@ export default function DispatchWorkspace() {
             <button className="primary-button" disabled={busy}>＋ 创建任务</button>
           </form></section>
           <section className="panel-card"><div className="panel-heading"><div><h2>待分派任务</h2><p>{unassigned.length} 项可生成分派建议</p></div></div>
-            {unassigned.length?unassigned.map(task=><article className={requestedTaskId===task.id?"dispatch-task context-target":"dispatch-task"} key={task.id}>
+            {unassigned.length?unassigned.map(task=><article className="dispatch-task" style={requestedTaskId===task.id?{border:"2px solid #8eae96",background:"#f5faf5"}:undefined} key={task.id}>
               <div className="dispatch-task-head"><div><strong>{task.title}</strong><p>{task.description||"暂无任务说明"}</p></div><span className={`pill risk-${task.risk_level}`}>{riskLabel[task.risk_level]||task.risk_level}</span></div>
               <div className="requirement-chips">{(task.required_capabilities||[]).length?(task.required_capabilities||[]).map(req=><span key={req.code}>{req.code} · ≥{req.min_proficiency}/5</span>):<span>未指定能力要求</span>}</div>
               {task.owner_role_id&&<small className="muted">限定岗位：{roleMap.get(task.owner_role_id)?.name||"岗位"}</small>}
