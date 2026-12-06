@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -165,17 +166,8 @@ export default function DispatchWorkspace() {
   ];
   if(loading)return <main className="loading">正在加载调度工作台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
-  return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">DISPATCH</span></div>
-      <div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
-      <div className="nav-label">DISPATCH WORKSPACE</div>
-      <nav>{nav.map(item=><button key={item.id} className={tab===item.id?"nav-item active":"nav-item"} onClick={()=>setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-      <div className="sidebar-bottom"><span className="status-dot"/>策略 capability-fit-v1 <small>Phase 2.2</small></div>
-    </aside>
-    <section className="main-panel">
-      <header className="topbar"><div><span className="breadcrumb">ORGOS / DISPATCH /</span>{orgs.find(o=>o.id===orgId)?.name}</div><div className="topbar-right"><a className="text-button" href="/">← 返回公司工作台</a><button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button></div></header>
-      <div className="content">
+  return <WorkbenchShell activePath="/dispatch" workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
+      <div className="content"><div className="workbench-subnav">{nav.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         {tab==="overview"&&<>
@@ -261,6 +253,5 @@ export default function DispatchWorkspace() {
         </>}
         <footer className="footer-note">OrgOS · 调度决策可解释、人工确认、服务端复核 · 当前不启动 Agent 执行</footer>
       </div>
-    </section>
-  </main>;
+    </WorkbenchShell>;
 }
