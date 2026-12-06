@@ -112,7 +112,7 @@ def _setup(
     )
     monkeypatch.setattr(service, "require_current_agent_scope", lambda _: None)
 
-    scalar_results = [existing] if existing is not None else [None, experience, assessment]
+    scalar_results = [existing] if existing is not None else [None, experience, None, assessment]
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=scalar_results),
         add_all=MagicMock(),
