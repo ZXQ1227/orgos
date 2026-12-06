@@ -101,7 +101,8 @@ Route: `/tasks`.
 
 - P2.1 implementation is in PR #38 on `workbench/p2-task-lifecycle`; CI passed, PR remains Draft and unmerged.
 - P2.2 implementation is in progress on `workbench/p2-cross-surface-context`; code-level hand-off behavior is implemented, while browser-level acceptance remains open.
-- P2.3–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
+- P2.3 implementation is in PR #40 on `workbench/p2-lifecycle-consistency-evidence`; status transition guards, evidence aggregation, pagination, and integration tests are implemented in the current draft. CI and browser acceptance remain open.
+- P2.4 remains planned and must not be described as implemented until its acceptance gates pass.
 
 
 ### Timeline API contract

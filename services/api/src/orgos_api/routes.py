@@ -8,20 +8,20 @@ from orgos_api.api_authorization import current_actor_agent_ids, current_actor_c
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentInstance,
-    AuditEvent,
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
     AgentToolCall,
     AssignmentProposal,
-    ToolRecoveryCase,
-    ToolRecoveryEvent,
+    AuditEvent,
     Department,
     Goal,
     Organization,
     Role,
     Task,
     TaskDependency,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
 )
 from orgos_api.schemas import (
     AgentCreate,
