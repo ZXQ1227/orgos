@@ -166,7 +166,7 @@ export default function DispatchWorkspace() {
   ];
   if(loading)return <main className="loading">正在加载调度工作台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
-  return <WorkbenchShell activePath="/dispatch" workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
+  return <WorkbenchShell activePath="/dispatch" headerActions={<button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button>} workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
       <div className="content"><div className="workbench-subnav">{nav.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
