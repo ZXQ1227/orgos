@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -204,19 +205,8 @@ export default function ExecutionConsole() {
 
   if(loading)return <main className="loading">正在加载执行控制台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
-  return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">RUNTIME</span></div>
-      <div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setSelected("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
-      <div className="nav-label">EXECUTION CONTROL</div>
-      <nav>
-        {([{id:"overview",label:"运行总览",icon:"◫"},{id:"runs",label:"执行中心",icon:"▶"},{id:"governance",label:"预算与治理",icon:"◈"}] as const).map(item=><button key={item.id} className={tab===item.id?"nav-item active":"nav-item"} onClick={()=>setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}
-      </nav>
-      <div className="sidebar-bottom"><span className="status-dot"/>{policy?.paused?"运行已暂停":"Runtime Online"}<small>Phase 2.4</small></div>
-    </aside>
-    <section className="main-panel">
-      <header className="topbar"><div><span className="breadcrumb">ORGOS / RUNTIME /</span>{orgs.find(o=>o.id===orgId)?.name}</div><div className="topbar-right"><a className="text-button" href="/">← 公司工作台</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><a className="text-button" href="/tools">⌘ 工具与沙箱</a><button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button></div></header>
-      <div className="content">
+  return <WorkbenchShell activePath="/execution" headerActions={<button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button>} workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setSelected("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
+      <div className="content"><div className="workbench-subnav">{([{id:"overview",label:"运行总览"},{id:"runs",label:"执行中心"},{id:"governance",label:"预算与治理"}] as const).map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         {tab==="overview"&&<>
@@ -360,6 +350,5 @@ export default function ExecutionConsole() {
           </section>
         </>}
       </div>
-    </section>
-  </main>;
+    </WorkbenchShell>;
 }

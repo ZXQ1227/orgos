@@ -1,6 +1,8 @@
 "use client";
 
 import { apiFetch } from "../lib/api";
+import { AgentWorkStatus } from "../components/agent-work-status";
+import { WorkbenchSidebar } from "../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -66,6 +68,11 @@ export default function Home() {
       request<Task[]>(`${root}/tasks`),
     ]);
     setSnapshot({ departments, roles, agents, goals, tasks });
+  }, []);
+
+  useEffect(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (["overview", "organization", "goals", "tasks", "agents"].includes(requestedTab || "")) setTab(requestedTab as Tab);
   }, []);
 
   useEffect(() => {
@@ -158,13 +165,6 @@ export default function Home() {
     }, `任务状态已更新：${statusLabel[target] || target}`);
   }
 
-  const nav: Array<{ id: Tab; label: string; icon: string }> = [
-    { id: "overview", label: "经营总览", icon: "◫" },
-    { id: "organization", label: "组织与岗位", icon: "⌘" },
-    { id: "goals", label: "经营目标", icon: "◎" },
-    { id: "tasks", label: "任务中心", icon: "☷" },
-    { id: "agents", label: "Agent 名册", icon: "✳" },
-  ];
 
   if (loading) return <main className="loading">正在连接 OrgOS…</main>;
 
@@ -188,26 +188,22 @@ export default function Home() {
 
   return (
     <main className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">BETA</span></div>
+      <WorkbenchSidebar activePath="/" activeHomeTab={tab} onHomeTabChange={setTab} workspaceSwitcher={
         <div className="company-switcher">
           <span className="company-avatar">{selectedOrg?.name.slice(0, 1).toUpperCase()}</span>
           <span className="company-name">{selectedOrg?.name}</span>
           <select aria-label="切换公司" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}>{organizations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>
         </div>
-        <div className="nav-label">WORKSPACE</div>
-        <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "nav-item active" : "nav-item"} onClick={() => setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-bottom"><span className="status-dot" />本机运行环境 <small>OrgOS Runtime</small></div>
-      </aside>
+      } />
 
       <section className="main-panel">
-        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><a className="text-button" href="/planning">✳ AI 计划审批</a><a className="text-button" href="/dispatch">☷ 调度工作台</a><a className="text-button" href="/execution">▶ 执行控制台</a><a className="text-button" href="/tools">⌘ 工具与沙箱</a><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
+        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
         <div className="content">
           {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
           {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}
 
           {tab === "overview" && <>
-            <SectionTitle eyebrow="COMPANY OVERVIEW" title="经营总览" detail="从目标到任务，掌握这家公司的运行状态。" action={<button className="primary-button compact" onClick={() => setTab("goals")}>＋ 新建目标</button>} />
+            <SectionTitle eyebrow="COMPANY COMMAND CENTER" title="公司指挥中心" detail="从经营目标到 Agent 执行，集中掌握公司的工作进展与待处理事项。" action={<button className="primary-button compact" onClick={() => setTab("goals")}>＋ 新建目标</button>} />
             <section className="panel-card" style={{ marginBottom: 16 }}>
               <div className="panel-heading">
                 <div><h2>快速开始</h2><p>完成以下几步，让你的 AI 公司从组织架构走向实际工作。</p></div>
@@ -234,6 +230,20 @@ export default function Home() {
               <div className="metric-card"><span>已完成任务</span><strong>{completedTasks}</strong><small>任务完成率 {progress}%</small></div>
               <div className="metric-card"><span>组织规模</span><strong>{snapshot.departments.length + snapshot.roles.length}</strong><small>{snapshot.departments.length} 个部门 · {snapshot.roles.length} 个岗位</small></div>
             </div>
+            <section className="panel-card agent-work-panel">
+              <div className="panel-heading">
+                <div><h2>Agent 工作状态</h2><p>查看已登记 Agent 的当前状态与岗位归属</p></div>
+                <button className="text-button" onClick={() => setTab("agents")}>管理 Agent →</button>
+              </div>
+              {snapshot.agents.length ? <div className="agent-work-grid">{snapshot.agents.slice(0, 6).map((agent) => (
+                <article className="agent-work-card" key={agent.id}>
+                  <span className="agent-work-avatar">✳</span>
+                  <div className="agent-work-copy"><strong>{agent.display_name}</strong><small>{roleById.get(agent.role_id) || "未绑定岗位"}{agent.model ? ` · ${agent.model}` : ""}</small></div>
+                  <AgentWorkStatus status={agent.status} />
+                </article>
+              ))}</div> : <div className="empty-state">还没有登记 Agent。先定义岗位，再将 Agent 加入组织。</div>}
+              <p className="agent-status-note">状态来自 Agent Registry 的 status 字段。实时运行心跳、当前任务与执行健康度将在后续 Runtime 数据接入后展示。</p>
+            </section>
             <div className="overview-grid">
               <section className="panel-card"><div className="panel-heading"><div><h2>经营目标</h2><p>当前公司希望实现的结果</p></div><button className="text-button" onClick={() => setTab("goals")}>查看全部 →</button></div>
                 {snapshot.goals.length ? snapshot.goals.slice(0, 4).map((goal) => <div className="goal-row" key={goal.id}><div className="goal-icon">◎</div><div className="grow"><strong>{goal.title}</strong><small>{goal.description}</small></div><span className="pill neutral">{goal.status}</span></div>) : <div className="empty-state">还没有经营目标。先定义公司要达成的结果。</div>}
