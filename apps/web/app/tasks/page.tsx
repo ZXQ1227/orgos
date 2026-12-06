@@ -146,7 +146,8 @@ export default function TaskWorkspace() {
     if (!orgId || !selectedTask) { setTimeline([]); setTimelineHasMore(false); return; }
     const sequence = ++timelineSequence.current;
     let active = true;
-    setTimeline([]); setTimelineHasMore(false); setTimelineLoading(true); setTimelineError("");
+    setTimeline([]); setTimelineHasMore(false); setTimelineLoadingMore(false);
+    setTimelineLoading(true); setTimelineError("");
     api<TimelinePage>(`/organizations/${orgId}/tasks/${selectedTask.id}/timeline?limit=50&offset=0`)
       .then(page => { if (active && sequence === timelineSequence.current) { setTimeline(page.items); setTimelineHasMore(page.has_more); } })
       .catch(cause => { if (active && sequence === timelineSequence.current) setTimelineError(cause instanceof Error ? cause.message : "加载任务证据时间线失败"); })
