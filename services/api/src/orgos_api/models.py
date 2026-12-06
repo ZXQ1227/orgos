@@ -1016,7 +1016,7 @@ class SkillCandidate(TimestampMixin, Base):
         CheckConstraint(
             "length(trim(idempotency_key)) BETWEEN 8 AND 160 AND "
             "idempotency_key = btrim(idempotency_key) AND "
-            "idempotency_request_hash ~ '^[0-9a-f]{64}
+            "idempotency_request_hash ~ '^[0-9a-f]{64}$'",
             name="ck_skill_candidates_idempotency",
         ),
         UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
@@ -1313,26 +1313,6 @@ class SkillCandidatePolicyDecision(Base):
     actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-",
-            name="ck_skill_candidates_idempotency",
-        ),
-        UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
-        ForeignKeyConstraint(
-            ["id", "organization_id", "current_revision"],
-            [
-                "skill_candidate_revisions.candidate_id",
-                "skill_candidate_revisions.organization_id",
-                "skill_candidate_revisions.revision",
-            ],
-            deferrable=True,
-            initially="DEFERRED",
-            name="fk_skill_candidates_current_revision",
-        ),
-        Index(
-            "ix_skill_candidates_owner_status_created",
-            "organization_id", "owner_issuer", "owner_subject_id", "status", "created_at",
-        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
