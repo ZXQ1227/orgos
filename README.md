@@ -27,6 +27,19 @@ The macOS app bundles the matching OrgOS runtime source, so users do not need Gi
 
 ---
 
+## See OrgOS in action
+
+OrgOS is more than an agent framework: it is a workspace for defining an organization, turning goals into approved plans, assigning work to capable agents, and supervising execution.
+
+![OrgOS company workspace preview](docs/assets/orgos-console-preview.svg)
+
+<sub>Illustrative interface preview based on the current console. Company name, task names, and metrics are sample data, not a live system screenshot.</sub>
+
+**Explore the product**
+- [Run the two-Agent end-to-end demo](docs/demo/two-agent-product-launch.md): goal → plan → approval → dispatch → execution → deliverables.
+- [Explore the visual system architecture](docs/architecture/orgos-visual-architecture.md).
+- [Open the Web Console source](apps/web/app).
+
 ## Why OrgOS?
 
 An AI agent can reason and call tools. A workflow can coordinate a sequence of steps. But neither, by itself, is an organization.
@@ -228,6 +241,8 @@ Contributions should follow the repository's [Engineering Standards](docs/engine
 
 ## Documentation
 
+- [End-to-end two-Agent product launch demo](docs/demo/two-agent-product-launch.md)
+- [OrgOS console showcase preview](docs/assets/orgos-console-preview.svg)
 - [Visual system architecture & execution lifecycle](docs/architecture/orgos-visual-architecture.md)
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
 - [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
