@@ -228,3 +228,5 @@ td strong { color: var(--orgos-ink); font-weight: 650; }
 .agent-capability-tag.capability-inactive { border-color: #e7e9e7; color: #9aa39c; background: #f3f4f3; text-decoration: line-through; }
 .capability-proficiency { margin-left: 3px; color: inherit; opacity: .75; font-variant-numeric: tabular-nums; }
 .agent-capability-empty { padding: 8px 9px; border: 1px dashed #e2e8e2; border-radius: 7px; color: #9aa49c; background: #fafbfa; font-size: 9px; }
+
+.agent-capability-error { padding: 8px 9px; border: 1px solid #f0dfd9; border-radius: 7px; color: #986a5d; background: #fcf5f2; font-size: 9px; }
