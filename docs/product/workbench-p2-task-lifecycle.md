@@ -43,9 +43,31 @@ Route: `/tasks`.
 
 ## P2.3 — Lifecycle consistency and evidence
 
-- Define a single status/action matrix across planning, task transitions, dispatch, execution, review, retry, and recovery.
-- Ensure UI action visibility mirrors server-side transition eligibility; server remains authoritative.
-- Add integration coverage for organization switching, stale request races, dispatch-to-execution hand-off, review approval/rejection, and failed-run retry.
+### Authoritative task status matrix
+
+| Current state | Allowed next states | Preconditions / authority |
+|---|---|---|
+| `backlog` | `ready`, `cancelled` | Dispatch confirmation assigns an accountable Agent; cancellation is an explicit task transition |
+| `ready` | `running`, `cancelled` | Runtime claims the run to start execution; cancellation is an explicit transition |
+| `running` | `blocked`, `review`, `failed`, `cancelled` | Runtime completion/failure/cancellation or authorized blocker action |
+| `blocked` | `ready`, `failed`, `cancelled` | Operator resolves blocker and re-queues, or applies terminal resolution |
+| `review` | `done`, `ready`, `failed` | Human acceptance, return for rework, or explicit failure resolution |
+| `failed` | `ready`, `cancelled` | Operator chooses retry/re-queue or cancellation |
+| `done`, `cancelled` | none | Terminal states; create a new task for further work |
+
+- `packages/domain/orgos_domain/tasks.py` remains the canonical transition graph.
+- Transition requests may include `expected_status`; stale writes return HTTP 409. The API locks the task row before validation and persistence.
+- Runtime remains authoritative for `ready → running` and execution completion/failure; dispatch confirmation remains authoritative for assignment and proposal decisions. Capability fit does not grant tool permissions.
+- An organization-scoped task timeline joins task audit events, dispatch proposals, AgentRuns, run events, ToolCalls, Recovery Episodes/events, and deliverable hashes. Raw tool inputs/outputs, provider messages, and arbitrary event payloads are intentionally excluded.
+
+### P2.3 delivery status
+
+- [x] Add expected-status optimistic concurrency to task transitions.
+- [x] Add task lifecycle timeline read model with evidence references.
+- [x] Add API tests for stale transition rejection, timeline evidence, and cross-organization isolation.
+- [ ] Extend integration tests through AgentRun failure/retry, ToolCall, Recovery Episode, and deliverable lifecycle.
+- [ ] Browser-level acceptance of timeline and status-conflict behavior.
+
 - Prefer deterministic API/integration tests before introducing browser automation dependencies.
 
 ## P2.4 — Operational governance
