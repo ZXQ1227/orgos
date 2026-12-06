@@ -109,7 +109,7 @@ Route: `/tasks`.
 
 - `GET /organizations/{organization_id}/tasks/{task_id}/timeline?limit=50&offset=0`
 - Response shape: `{ items, limit, offset, has_more }`; maximum page size is 100 and offset is bounded.
-- Each source query is ordered by its own event timestamp and stable ID tie-breaker, and bounded to the requested window before the merged page is sorted.
+- Each source query joins through the task's organization-scoped AgentRun/ToolCall/Recovery relationships, is ordered by its own event timestamp and stable ID tie-breaker, and is bounded to the requested window before the merged page is sorted. Related IDs are not loaded into unbounded `IN` clauses.
 - The merged timeline is newest-first, ordered by `occurred_at DESC, type DESC, id DESC`; the UI keeps this order and appends older pages.
 - The response exposes controlled metadata only: status, actor reference, tool code, structured error code, retry/recovery counters, deliverable title, and hashes. It never returns raw tool input/result, recovery payload, deliverable body, provider messages, or arbitrary event payloads.
 - The UI supports event-type filtering and explicit load-more; changing task or organization resets the page state.

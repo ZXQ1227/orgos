@@ -54,6 +54,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export default function TaskWorkspace() {
   const requestSequence = useRef(0);
+  const timelineSequence = useRef(0);
   const [organizations, setOrganizations] = useState<Org[]>([]);
   const [orgId, setOrgId] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -143,26 +144,29 @@ export default function TaskWorkspace() {
   const selectedRun = selectedTask ? runs.filter((run) => run.task_id === selectedTask.id).sort((a, b) => (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0))[0] || null : null;
   useEffect(() => {
     if (!orgId || !selectedTask) { setTimeline([]); setTimelineHasMore(false); return; }
+    const sequence = ++timelineSequence.current;
     let active = true;
     setTimeline([]); setTimelineHasMore(false); setTimelineLoading(true); setTimelineError("");
     api<TimelinePage>(`/organizations/${orgId}/tasks/${selectedTask.id}/timeline?limit=50&offset=0`)
-      .then(page => { if (active) { setTimeline(page.items); setTimelineHasMore(page.has_more); } })
-      .catch(cause => { if (active) setTimelineError(cause instanceof Error ? cause.message : "加载任务证据时间线失败"); })
-      .finally(() => { if (active) setTimelineLoading(false); });
-    return () => { active = false; };
+      .then(page => { if (active && sequence === timelineSequence.current) { setTimeline(page.items); setTimelineHasMore(page.has_more); } })
+      .catch(cause => { if (active && sequence === timelineSequence.current) setTimelineError(cause instanceof Error ? cause.message : "加载任务证据时间线失败"); })
+      .finally(() => { if (active && sequence === timelineSequence.current) setTimelineLoading(false); });
+    return () => { active = false; timelineSequence.current += 1; };
   }, [orgId, selectedTask?.id, tasks, runs]);
 
   async function loadMoreTimeline() {
     if (!orgId || !selectedTask || timelineLoadingMore || !timelineHasMore) return;
     setTimelineLoadingMore(true);
+    const sequence = timelineSequence.current;
     try {
       const page = await api<TimelinePage>(`/organizations/${orgId}/tasks/${selectedTask.id}/timeline?limit=50&offset=${timeline.length}`);
+      if (sequence !== timelineSequence.current) return;
       setTimeline(current => [...current, ...page.items]);
       setTimelineHasMore(page.has_more);
     } catch (cause) {
-      setTimelineError(cause instanceof Error ? cause.message : "加载更多任务事件失败");
+      if (sequence === timelineSequence.current) setTimelineError(cause instanceof Error ? cause.message : "加载更多任务事件失败");
     } finally {
-      setTimelineLoadingMore(false);
+      if (sequence === timelineSequence.current) setTimelineLoadingMore(false);
     }
   }
   const handoffQuery = selectedTask ? new URLSearchParams({ orgId, taskId: selectedTask.id, returnTo: `/tasks?orgId=${encodeURIComponent(orgId)}&status=${filter}&q=${encodeURIComponent(query)}&selected=${encodeURIComponent(selectedTask.id)}` }).toString() : "";

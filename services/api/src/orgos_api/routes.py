@@ -275,12 +275,6 @@ async def get_task_timeline(
             "reference_id": str(item.id), "status": item.status,
         })
 
-    run_ids_result = await session.scalars(
-        select(AgentRun.id).where(
-            AgentRun.organization_id == organization_id, AgentRun.task_id == task_id
-        )
-    )
-    run_ids = list(run_ids_result.all())
     runs = await session.scalars(
         select(AgentRun)
         .where(AgentRun.organization_id == organization_id, AgentRun.task_id == task_id)
@@ -299,119 +293,119 @@ async def get_task_timeline(
             "error_code": item.error_code,
         })
 
-    if run_ids:
-        events = await session.scalars(
-            select(AgentRunEvent)
-            .where(
-                AgentRunEvent.organization_id == organization_id,
-                AgentRunEvent.run_id.in_(run_ids),
-            )
-            .order_by(AgentRunEvent.occurred_at.desc(), AgentRunEvent.id.desc())
-            .limit(window_end)
+    events = await session.scalars(
+        select(AgentRunEvent)
+        .join(AgentRun, AgentRunEvent.run_id == AgentRun.id)
+        .where(
+            AgentRunEvent.organization_id == organization_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.task_id == task_id,
         )
-        for item in events.all():
-            payload = item.payload or {}
-            timeline.append({
-                "id": str(item.id), "type": "run_event", "event": item.event_type,
-                "occurred_at": item.occurred_at, "actor_type": "agent", "actor_id": "runtime",
-                "task_id": str(task_id), "reference_id": str(item.run_id),
-                "evidence_hash": payload.get("deliverable_hash") or payload.get("output_hash"),
-            })
+        .order_by(AgentRunEvent.occurred_at.desc(), AgentRunEvent.id.desc())
+        .limit(window_end)
+    )
+    for item in events.all():
+        payload = item.payload or {}
+        timeline.append({
+            "id": str(item.id), "type": "run_event", "event": item.event_type,
+            "occurred_at": item.occurred_at, "actor_type": "agent", "actor_id": "runtime",
+            "task_id": str(task_id), "reference_id": str(item.run_id),
+            "evidence_hash": payload.get("deliverable_hash") or payload.get("output_hash"),
+        })
 
-        deliverables = await session.scalars(
-            select(AgentRunDeliverable)
-            .where(
-                AgentRunDeliverable.organization_id == organization_id,
-                AgentRunDeliverable.run_id.in_(run_ids),
-            )
-            .order_by(AgentRunDeliverable.created_at.desc(), AgentRunDeliverable.id.desc())
-            .limit(window_end)
+    deliverables = await session.scalars(
+        select(AgentRunDeliverable)
+        .join(AgentRun, AgentRunDeliverable.run_id == AgentRun.id)
+        .where(
+            AgentRunDeliverable.organization_id == organization_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.task_id == task_id,
         )
-        for item in deliverables.all():
-            timeline.append({
-                "id": str(item.id), "type": "deliverable", "event": "deliverable.created",
-                "occurred_at": item.created_at, "actor_type": "agent", "actor_id": "runtime",
-                "task_id": str(task_id), "reference_id": str(item.run_id),
-                "status": item.kind, "title": item.title, "evidence_hash": item.content_hash,
-            })
+        .order_by(AgentRunDeliverable.created_at.desc(), AgentRunDeliverable.id.desc())
+        .limit(window_end)
+    )
+    for item in deliverables.all():
+        timeline.append({
+            "id": str(item.id), "type": "deliverable", "event": "deliverable.created",
+            "occurred_at": item.created_at, "actor_type": "agent", "actor_id": "runtime",
+            "task_id": str(task_id), "reference_id": str(item.run_id),
+            "status": item.kind, "title": item.title, "evidence_hash": item.content_hash,
+        })
 
-        call_ids_result = await session.scalars(
-            select(AgentToolCall.id).where(
-                AgentToolCall.organization_id == organization_id,
-                AgentToolCall.run_id.in_(run_ids),
-            )
+    calls = await session.scalars(
+        select(AgentToolCall)
+        .join(AgentRun, AgentToolCall.run_id == AgentRun.id)
+        .where(
+            AgentToolCall.organization_id == organization_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.task_id == task_id,
         )
-        call_ids = list(call_ids_result.all())
-        calls = await session.scalars(
-            select(AgentToolCall)
-            .where(
-                AgentToolCall.organization_id == organization_id,
-                AgentToolCall.run_id.in_(run_ids),
-            )
-            .order_by(
-                func.coalesce(
-                    AgentToolCall.completed_at, AgentToolCall.started_at, AgentToolCall.created_at
-                ).desc(),
-                AgentToolCall.id.desc(),
-            )
-            .limit(window_end)
+        .order_by(
+            func.coalesce(
+                AgentToolCall.completed_at, AgentToolCall.started_at, AgentToolCall.created_at
+            ).desc(),
+            AgentToolCall.id.desc(),
         )
-        for item in calls.all():
-            timeline.append({
-                "id": str(item.id), "type": "tool_call", "event": "tool." + item.status,
-                "occurred_at": item.completed_at or item.started_at or item.created_at,
-                "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
-                "reference_id": str(item.run_id), "status": item.status,
-                "tool_code": item.tool_code, "error_code": item.error_code,
-                "evidence_hash": item.output_hash or item.input_hash,
-            })
+        .limit(window_end)
+    )
+    for item in calls.all():
+        timeline.append({
+            "id": str(item.id), "type": "tool_call", "event": "tool." + item.status,
+            "occurred_at": item.completed_at or item.started_at or item.created_at,
+            "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
+            "reference_id": str(item.run_id), "status": item.status,
+            "tool_code": item.tool_code, "error_code": item.error_code,
+            "evidence_hash": item.output_hash or item.input_hash,
+        })
 
-        if call_ids:
-            case_ids_result = await session.scalars(
-                select(ToolRecoveryCase.id).where(
-                    ToolRecoveryCase.organization_id == organization_id,
-                    ToolRecoveryCase.tool_call_id.in_(call_ids),
-                )
-            )
-            case_ids = list(case_ids_result.all())
-            cases = await session.scalars(
-                select(ToolRecoveryCase)
-                .where(
-                    ToolRecoveryCase.organization_id == organization_id,
-                    ToolRecoveryCase.tool_call_id.in_(call_ids),
-                )
-                .order_by(
-                    func.coalesce(ToolRecoveryCase.resolved_at, ToolRecoveryCase.opened_at).desc(),
-                    ToolRecoveryCase.id.desc(),
-                )
-                .limit(window_end)
-            )
-            for item in cases.all():
-                timeline.append({
-                    "id": str(item.id), "type": "recovery", "event": "recovery." + item.status,
-                    "occurred_at": item.resolved_at or item.opened_at, "actor_type": "operator",
-                    "actor_id": item.resolved_by or "system", "task_id": str(task_id),
-                    "reference_id": str(item.tool_call_id), "status": item.status,
-                    "episode": item.episode,
-                })
-            if case_ids:
-                recovery_events = await session.scalars(
-                    select(ToolRecoveryEvent)
-                    .where(
-                        ToolRecoveryEvent.organization_id == organization_id,
-                        ToolRecoveryEvent.case_id.in_(case_ids),
-                    )
-                    .order_by(ToolRecoveryEvent.occurred_at.desc(), ToolRecoveryEvent.id.desc())
-                    .limit(window_end)
-                )
-                for item in recovery_events.all():
-                    timeline.append({
-                        "id": str(item.id), "type": "recovery_event",
-                        "event": "recovery." + item.event_type, "occurred_at": item.occurred_at,
-                        "actor_type": "operator", "actor_id": item.actor_id,
-                        "task_id": str(task_id), "reference_id": str(item.case_id),
-                        "evidence_hash": item.event_hash,
-                    })
+    cases = await session.scalars(
+        select(ToolRecoveryCase)
+        .join(AgentToolCall, ToolRecoveryCase.tool_call_id == AgentToolCall.id)
+        .join(AgentRun, AgentToolCall.run_id == AgentRun.id)
+        .where(
+            ToolRecoveryCase.organization_id == organization_id,
+            AgentToolCall.organization_id == organization_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.task_id == task_id,
+        )
+        .order_by(
+            func.coalesce(ToolRecoveryCase.resolved_at, ToolRecoveryCase.opened_at).desc(),
+            ToolRecoveryCase.id.desc(),
+        )
+        .limit(window_end)
+    )
+    for item in cases.all():
+        timeline.append({
+            "id": str(item.id), "type": "recovery", "event": "recovery." + item.status,
+            "occurred_at": item.resolved_at or item.opened_at, "actor_type": "operator",
+            "actor_id": item.resolved_by or "system", "task_id": str(task_id),
+            "reference_id": str(item.tool_call_id), "status": item.status,
+            "episode": item.episode,
+        })
+
+    recovery_events = await session.scalars(
+        select(ToolRecoveryEvent)
+        .join(ToolRecoveryCase, ToolRecoveryEvent.case_id == ToolRecoveryCase.id)
+        .join(AgentToolCall, ToolRecoveryCase.tool_call_id == AgentToolCall.id)
+        .join(AgentRun, AgentToolCall.run_id == AgentRun.id)
+        .where(
+            ToolRecoveryEvent.organization_id == organization_id,
+            ToolRecoveryCase.organization_id == organization_id,
+            AgentToolCall.organization_id == organization_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.task_id == task_id,
+        )
+        .order_by(ToolRecoveryEvent.occurred_at.desc(), ToolRecoveryEvent.id.desc())
+        .limit(window_end)
+    )
+    for item in recovery_events.all():
+        timeline.append({
+            "id": str(item.id), "type": "recovery_event",
+            "event": "recovery." + item.event_type, "occurred_at": item.occurred_at,
+            "actor_type": "operator", "actor_id": item.actor_id,
+            "task_id": str(task_id), "reference_id": str(item.case_id),
+            "evidence_hash": item.event_hash,
+        })
 
     timeline.sort(
         key=lambda item: (item["occurred_at"].timestamp(), item["type"], item["id"]),
