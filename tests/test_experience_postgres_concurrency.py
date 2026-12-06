@@ -2769,7 +2769,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
 
     async def submit():
         async with session_factory() as session:
-            return await create_skill_candidate(session, organization_id, experience_id, data)
+            return await candidate_service.create_skill_candidate(session, organization_id, experience_id, data)
 
     try:
         first, second = await asyncio.gather(submit(), submit())
@@ -2808,7 +2808,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
         )
         async with session_factory() as conflict_session:
             with pytest.raises(HTTPException) as conflict:
-                await create_skill_candidate(
+                await candidate_service.create_skill_candidate(
                     conflict_session, organization_id, experience_id, conflicting
                 )
         assert conflict.value.status_code == 409
