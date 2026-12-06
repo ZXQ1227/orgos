@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.experience_assessment_service import create_or_get_experience_assessment
 from orgos_api.experience_assessment_snapshot import _verify_evidence_reference
+from orgos_api.experience_candidate_service import create_skill_candidate
 from orgos_api.experience_schemas import (
     ExperienceArchive,
     ExperienceAssessmentRead,
@@ -18,7 +19,6 @@ from orgos_api.experience_schemas import (
     SkillCandidateCreate,
     SkillCandidateRead,
 )
-from orgos_api.experience_candidate_service import create_skill_candidate
 from orgos_api.experience_service import (
     archive_experience,
     create_extraction_job,
