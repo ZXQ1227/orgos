@@ -46,6 +46,36 @@ Requirement sets are published as immutable versions. Editing a published set cr
 
 The first version uses deterministic rules. An LLM may help draft rationale or suggest taxonomy mappings in a later phase, but it cannot decide whether a requirement is satisfied.
 
+## Relationship contract: Role requirements vs Agent capability records
+
+These are two sides of a comparison, not two forms of the same record:
+
+- **Role requirement set = expected capability demand.** It is authored and governed by the organization for a specific Role and immutable version.
+- **Agent capability record = observed capability supply.** It belongs to one Agent and records a capability code, declared proficiency, verification state, lifecycle status, and evidence reference.
+- **Role-Agent match = derived assessment.** It compares one Agent's eligible capability records against one published Role requirement-set version and stores an immutable, explainable snapshot.
+
+The relationship is many-to-many at evaluation time: one Role requirement can be compared with many Agents, and one Agent can be assessed against multiple Roles. An Agent's current role_id is its organizational assignment, not proof that it meets that Role's requirements.
+
+| Question | Authoritative source | Must not be inferred from |
+|---|---|---|
+| What should this Role require? | Published Role requirement-set version | Agent self-declaration or Task requirements |
+| What does this Agent claim / demonstrate? | Agent capability record and its evidence reference | Role requirements |
+| Is the capability trusted? | Authorized verification state plus audit event | Proficiency number alone |
+| Does this Agent fit this Role version? | Deterministic Role-Agent match snapshot | Agent's assigned role_id |
+| Can this Agent execute this Task? | Task requirements + dispatch policy + grants/approvals | Role match alone |
+
+Matching is exact by organization and canonical capability code in v1. A taxonomy alias or parent capability does not satisfy another code unless an explicitly governed compatibility mapping is approved and its version is recorded in the snapshot. Parent/child taxonomy relationships do not imply inherited competence.
+
+The evaluation sequence is:
+
+1. Select the Role's published requirement-set version.
+2. Select the Agent's active capability records in the same organization.
+3. Evaluate each requirement independently. A required item is a hard gate; a preferred item contributes only to the advisory fit score.
+4. Persist the requirement version, Agent capability input fingerprint, matcher version, timestamp, and per-requirement explanation.
+5. Mark the result stale when the requirement version, taxonomy mapping, or relevant Agent capability input changes. Never rewrite the historical snapshot.
+
+No match operation changes AgentInstance.role_id, Task.owner_agent_id, task-level requirements, risk ceilings, grants, tool permissions, or approval requirements.
+
 ## Trust and authorization boundaries
 
 - Agent self-declaration is not trusted verification evidence.
