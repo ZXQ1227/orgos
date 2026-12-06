@@ -167,3 +167,39 @@ def test_task_dependency_cycle_is_rejected(client: TestClient) -> None:
     )
     assert cycle.status_code == 422
     assert "cycle" in cycle.text
+
+
+def test_task_transition_rejects_stale_expected_status(client: TestClient) -> None:
+    organization = create_org(client)
+    org_id = organization["id"]
+    task = client.post(f"/api/v1/organizations/{org_id}/tasks", json={
+        "title": "Versioned task", "acceptance_criteria": ["Review evidence"]})
+    assert task.status_code == 201, task.text
+    task_id = task.json()["id"]
+    ready = client.post(f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions", json={
+        "target_status": "ready", "expected_status": "backlog"})
+    assert ready.status_code == 200, ready.text
+    stale = client.post(f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions", json={
+        "target_status": "cancelled", "expected_status": "backlog"})
+    assert stale.status_code == 409
+    assert "Task status changed" in stale.text
+
+
+def test_task_timeline_exposes_audit_and_dispatch_evidence_without_payload_leak(client: TestClient) -> None:
+    organization = create_org(client)
+    org_id = organization["id"]
+    task = client.post(f"/api/v1/organizations/{org_id}/tasks", json={
+        "title": "Timeline task", "acceptance_criteria": ["Evidence is linked"]})
+    assert task.status_code == 201, task.text
+    task_id = task.json()["id"]
+    proposal = client.post(f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id})
+    assert proposal.status_code == 201, proposal.text
+    timeline = client.get(f"/api/v1/organizations/{org_id}/tasks/{task_id}/timeline")
+    assert timeline.status_code == 200, timeline.text
+    kinds = {item["type"] for item in timeline.json()}
+    assert {"audit", "dispatch"}.issubset(kinds)
+    assert all("payload" not in item for item in timeline.json())
+    other = create_org(client, "timeline-other")
+    cross_org = client.get(f"/api/v1/organizations/{other['id']}/tasks/{task_id}/timeline")
+    assert cross_org.status_code == 404
