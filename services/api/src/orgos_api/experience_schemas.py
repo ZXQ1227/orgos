@@ -211,6 +211,12 @@ class SkillCandidateCreate(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=160)
     proposal: SkillCandidateProposal
 
+    @model_validator(mode="after")
+    def validate_idempotency_key(self):
+        if self.idempotency_key.strip() != self.idempotency_key:
+            raise ValueError("idempotency_key must be canonical without surrounding whitespace")
+        return self
+
 
 class SkillCandidateRevisionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
