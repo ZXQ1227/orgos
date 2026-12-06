@@ -102,7 +102,7 @@ async def get_operations_inbox(
             action_label="审阅计划",
         ))
 
-    proposals = await session.scalars(
+    proposals = await session.execute(
         select(AssignmentProposal, Task)
         .join(Task, Task.id == AssignmentProposal.task_id)
         .where(
@@ -186,7 +186,7 @@ async def get_operations_inbox(
                 action_label="查看任务",
             ))
 
-    runs = await session.scalars(
+    runs = await session.execute(
         select(AgentRun, Task)
         .join(Task, Task.id == AgentRun.task_id)
         .where(
@@ -222,7 +222,7 @@ async def get_operations_inbox(
             action_label="处理审批" if awaiting else "检查执行",
         ))
 
-    tool_calls = await session.scalars(
+    tool_calls = await session.execute(
         select(AgentToolCall, AgentRun, Task)
         .join(AgentRun, AgentRun.id == AgentToolCall.run_id)
         .join(Task, Task.id == AgentRun.task_id)
@@ -257,7 +257,7 @@ async def get_operations_inbox(
             action_label="审阅工具调用",
         ))
 
-    recoveries = await session.scalars(
+    recoveries = await session.execute(
         select(ToolRecoveryCase, AgentToolCall, AgentRun, Task)
         .join(AgentToolCall, AgentToolCall.id == ToolRecoveryCase.tool_call_id)
         .join(AgentRun, AgentRun.id == AgentToolCall.run_id)
@@ -289,7 +289,7 @@ async def get_operations_inbox(
             action_label="处理恢复",
         ))
 
-    unpriced = await session.scalars(
+    unpriced = await session.execute(
         select(AgentRun, Task)
         .join(Task, Task.id == AgentRun.task_id)
         .where(

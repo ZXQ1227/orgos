@@ -258,6 +258,7 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "health_router",
         "api_router",
         "planning_router",
+        "operations_router",
         "dispatch_router",
         "execution_router",
         "experience_router",
