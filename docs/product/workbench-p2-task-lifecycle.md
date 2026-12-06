@@ -63,10 +63,11 @@ Route: `/tasks`.
 ### P2.3 delivery status
 
 - [x] Add expected-status optimistic concurrency to task transitions.
-- [x] Add task lifecycle timeline read model with evidence references.
-- [x] Add API tests for stale transition rejection, timeline evidence, and cross-organization isolation.
-- [ ] Extend integration tests through AgentRun failure/retry, ToolCall, Recovery Episode, and deliverable lifecycle.
-- [ ] Browser-level acceptance of timeline and status-conflict behavior.
+- [x] Add exhaustive domain transition-matrix tests and API tests for illegal, terminal, and stale transitions.
+- [x] Add organization-scoped timeline evidence for Audit, Dispatch, AgentRun, run events, ToolCalls, Recovery Episodes/events, and Deliverables.
+- [x] Add bounded page size (1–100), offset pagination, stable descending ordering, and per-source query limits.
+- [x] Add integration coverage for Run, ToolCall, Recovery, Deliverable evidence, pagination, ordering, and sensitive-payload non-disclosure.
+- [ ] Browser-level acceptance of timeline filtering, load-more behavior, and status-conflict feedback.
 
 - Prefer deterministic API/integration tests before introducing browser automation dependencies.
 
@@ -101,3 +102,13 @@ Route: `/tasks`.
 - P2.1 implementation is in PR #38 on `workbench/p2-task-lifecycle`; CI passed, PR remains Draft and unmerged.
 - P2.2 implementation is in progress on `workbench/p2-cross-surface-context`; code-level hand-off behavior is implemented, while browser-level acceptance remains open.
 - P2.3–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
+
+
+### Timeline API contract
+
+- `GET /organizations/{organization_id}/tasks/{task_id}/timeline?limit=50&offset=0`
+- Response shape: `{ items, limit, offset, has_more }`; maximum page size is 100 and offset is bounded.
+- Each source query is ordered by its own event timestamp and stable ID tie-breaker, and bounded to the requested window before the merged page is sorted.
+- The merged timeline is newest-first, ordered by `occurred_at DESC, type DESC, id DESC`; the UI keeps this order and appends older pages.
+- The response exposes controlled metadata only: status, actor reference, tool code, structured error code, retry/recovery counters, deliverable title, and hashes. It never returns raw tool input/result, recovery payload, deliverable body, provider messages, or arbitrary event payloads.
+- The UI supports event-type filtering and explicit load-more; changing task or organization resets the page state.

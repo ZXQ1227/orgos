@@ -84,7 +84,6 @@ def test_agent_run_has_explicit_tool_wait_states() -> None:
     assert RunStatus.AWAITING_TOOL_RESULT.value == "awaiting_tool_result"
 
 
-
 def test_every_task_status_transition_matches_the_canonical_graph() -> None:
     for current in TaskStatus:
         for target in TaskStatus:

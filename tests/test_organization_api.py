@@ -393,7 +393,9 @@ def test_task_timeline_integrates_run_tool_recovery_and_deliverable_evidence(
         offset += len(first_page["items"])
 
     kinds = {item["type"] for item in collected}
-    assert {"run", "run_event", "tool_call", "recovery", "recovery_event", "deliverable"}.issubset(kinds)
+    assert {
+        "run", "run_event", "tool_call", "recovery", "recovery_event", "deliverable"
+    }.issubset(kinds)
     assert len({(item["type"], item["id"]) for item in collected}) == len(collected)
     sort_keys = [
         (item["occurred_at"], item["type"], item["id"])
