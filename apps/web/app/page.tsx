@@ -74,6 +74,7 @@ export default function Home() {
     // Keep the existing per-Agent API contract, but cap concurrent requests to avoid a burst for large directories.
     const capabilityEntries: Array<readonly [string, AgentCapability[], boolean]> = [];
     for (let index = 0; index < agents.length; index += 6) {
+      if (requestSequence !== snapshotRequestSequence.current) return;
       const batch = agents.slice(index, index + 6);
       const entries = await Promise.all(batch.map(async (agent) => {
         try {
