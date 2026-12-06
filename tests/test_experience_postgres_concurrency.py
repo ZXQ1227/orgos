@@ -2479,6 +2479,8 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
                 created_by_issuer="orgos",
                 created_by_subject_id="human:candidate-author",
                 created_by_actor_type="human",
+                idempotency_key=f"legacy:{candidate_id}",
+                idempotency_request_hash="0" * 64,
             ))
             await session.flush()
             candidate_proposal = {"name": "Evidence summary", "steps": []}
