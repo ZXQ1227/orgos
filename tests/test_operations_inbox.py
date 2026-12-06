@@ -90,13 +90,30 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
             )
             backlog = Task(
                 organization_id=org.id,
+                title="Dispatch proposal task",
+                status="backlog",
+                acceptance_criteria=[],
+                risk_level="low",
+                required_capabilities=[],
+            )
+            unassigned = Task(
+                organization_id=org.id,
                 title="Unassigned task",
                 status="backlog",
                 acceptance_criteria=[],
                 risk_level="low",
                 required_capabilities=[],
             )
-            session.add_all([blocked, backlog])
+            review = Task(
+                organization_id=org.id,
+                title="Review task",
+                status="review",
+                owner_agent_id=agent.id,
+                acceptance_criteria=["Accept deliverable"],
+                risk_level="low",
+                required_capabilities=[],
+            )
+            session.add_all([blocked, backlog, unassigned, review])
             await session.flush()
             session.add_all([
                 PlanProposal(
@@ -225,7 +242,9 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
     assert {
         "plan_approval",
         "dispatch_approval",
+        "unassigned_task",
         "blocked_task",
+        "review_task",
         "execution_approval",
         "failed_run",
         "tool_approval",

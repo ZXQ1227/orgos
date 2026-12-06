@@ -142,7 +142,7 @@ Authority boundaries:
 
 - P2.1 PR #38, P2.2 PR #39, and P2.3 PR #40 are merged in sequence into `phase-ce-1/memory-experience-foundation`; their code-level implementation is in the current baseline. Browser-level acceptance for cross-surface hand-offs and timeline behavior remains open.
 - P2.3 full GitHub Actions run #47657798577 passed, including Python, Web, Desktop, and Compose smoke/E2E jobs.
-- P2.4 implementation is in Draft PR #42 on `workbench/p2-operations-inbox`; API/UI and integration tests are in the first implementation slice. CI and browser acceptance remain open.
+- P2.4 implementation is in Draft PR #42 on `workbench/p2-operations-inbox`; the first slice includes API/UI aggregation, source-domain deep links, and integration tests. CI and browser acceptance remain open.
 
 
 ### Timeline API contract
