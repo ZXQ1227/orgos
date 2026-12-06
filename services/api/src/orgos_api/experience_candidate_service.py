@@ -25,7 +25,6 @@ from orgos_api.models import (
     SkillCandidateDecision,
     SkillCandidateRevision,
 )
-from orgos_api.services import require_organization
 
 
 def _actor() -> tuple[str, str, str]:
