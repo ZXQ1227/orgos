@@ -35,7 +35,7 @@ Route: `/tasks`.
 ## P2.2 delivery status
 
 - [x] Task Workspace hand-off carries organization ID, task ID, and a return URL containing the prior status filter, search query, and selected task.
-- [x] Dispatch reads the requested organization/task, opens the task tab, highlights the target task, and provides a return link. Candidate generation and human confirmation remain explicit operator actions.
+- [x] Dispatch reads the requested organization/task, opens the task tab, highlights the target task, restores the latest saved candidate snapshot through an organization-scoped read endpoint, and provides a return link. New recommendation generation and human confirmation remain explicit operator actions.
 - [x] Execution reads the requested organization/task, selects the most recent matching run, and opens the run inspector.
 - [x] When no run exists, Execution displays task context and only exposes Create Execution when the task is `ready` and has an assigned Agent; existing server-side approval and runtime policy remain authoritative.
 - [x] Return links restore the Task Workspace URL state.
