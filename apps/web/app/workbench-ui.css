@@ -230,3 +230,26 @@ td strong { color: var(--orgos-ink); font-weight: 650; }
 .agent-capability-empty { padding: 8px 9px; border: 1px dashed #e2e8e2; border-radius: 7px; color: #9aa49c; background: #fafbfa; font-size: 9px; }
 
 .agent-capability-error { padding: 8px 9px; border: 1px solid #f0dfd9; border-radius: 7px; color: #986a5d; background: #fcf5f2; font-size: 9px; }
+
+
+/* Organization capability inventory. Counts are registry facts, not inferred role-fit scores. */
+.org-capability-panel { margin-bottom: 14px; }
+.org-capability-panel .panel-heading a { flex: 0 0 auto; }
+.org-capability-metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 9px; }
+.org-capability-metrics > div { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--orgos-line); border-radius: 9px; background: var(--orgos-surface-soft); }
+.org-capability-metrics strong { color: var(--orgos-ink); font-size: 19px; font-variant-numeric: tabular-nums; }
+.org-capability-metrics span { color: var(--orgos-muted); font-size: 9px; }
+.org-capability-columns { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; margin-top: 18px; }
+.org-capability-columns h3 { margin: 0 0 10px; color: var(--orgos-ink); font-size: 10px; }
+.org-capability-row { display: grid; grid-template-columns: minmax(70px,1fr) minmax(70px,1.3fr) auto; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px solid #eef1ed; }
+.org-capability-row > span { overflow: hidden; color: #52675a; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.org-capability-row small { color: #87938a; font-size: 8px; white-space: nowrap; }
+.org-capability-bar { height: 6px; overflow: hidden; border-radius: 99px; background: #edf1ed; }
+.org-capability-bar i { display: block; height: 100%; border-radius: inherit; background: #6f9c7d; }
+.org-department-capability { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid #eef1ed; }
+.org-department-capability strong { color: #52675a; font-size: 9px; }
+.org-department-capability span { color: #87938a; font-size: 8px; text-align: right; }
+.org-capability-empty { padding: 12px 0; color: #9aa49c; font-size: 9px; line-height: 1.6; }
+.org-capability-warning { margin: 12px 0 0; padding: 9px 10px; border-radius: 8px; color: #946c36; background: #f8f2e7; font-size: 9px; line-height: 1.5; }
+.org-capability-footnote { margin: 14px 0 0; color: #9aa49c; font-size: 8px; line-height: 1.5; }
+@media (max-width: 760px) { .org-capability-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .org-capability-columns { grid-template-columns: 1fr; gap: 16px; } }
