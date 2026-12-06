@@ -45,7 +45,7 @@ export default function DispatchWorkspace() {
   const [requestedOrgId,setRequestedOrgId] = useState("");
   const [returnTo,setReturnTo] = useState("/tasks");
   const [paramsReady,setParamsReady] = useState(false);
-  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");setReturnTo(params.get("returnTo")||"/tasks");setParamsReady(true)},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");const requestedReturn=params.get("returnTo")||"/tasks";setReturnTo(requestedReturn==="/tasks"||requestedReturn.startsWith("/tasks?")?requestedReturn:"/tasks");setParamsReady(true)},[]);
   const [orgs,setOrgs] = useState<Org[]>([]);
   const [orgId,setOrgId] = useState("");
   const [roles,setRoles] = useState<Role[]>([]);
