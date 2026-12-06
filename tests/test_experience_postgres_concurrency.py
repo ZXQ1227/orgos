@@ -2752,7 +2752,10 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
     monkeypatch.setattr(
         candidate_service,
         "evaluate_experience_quality",
-        lambda **_: _assessment_result(),
+        lambda **_: {
+            **_assessment_result(),
+            "signals_json": {"contradictions": [], "occurrence_count": 2},
+        },
     )
     idempotency_key = f"candidate-{uuid4().hex}"
     data = _candidate_creation_payload(assessment_id, idempotency_key)
