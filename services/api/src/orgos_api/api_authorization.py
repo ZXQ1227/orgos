@@ -40,6 +40,8 @@ def permission_for_request(method: str, path: str) -> str:
         return "tool.grant"
     if "/tool-calls/" in normalized and normalized.endswith("/approval"):
         return "tool.approve"
+    if "/candidate-policies" in normalized and verb in {"POST", "PUT", "PATCH", "DELETE"}:
+        return "experience.policy.manage"
     if (
         "/experience-extractions" in normalized
         and verb == "POST"
