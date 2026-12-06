@@ -1009,6 +1009,15 @@ class SkillCandidate(TimestampMixin, Base):
             "organization_id", "experience_id", "assessment_id", "candidate_policy_version",
             name="uq_skill_candidates_source_policy",
         ),
+        UniqueConstraint(
+            "organization_id", "idempotency_key",
+            name="uq_skill_candidates_org_idempotency_key",
+        ),
+        CheckConstraint(
+            "length(trim(idempotency_key)) BETWEEN 8 AND 160 AND "
+            "length(idempotency_request_hash) = 64",
+            name="ck_skill_candidates_idempotency",
+        ),
         UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
         ForeignKeyConstraint(
             ["id", "organization_id", "current_revision"],
@@ -1050,6 +1059,8 @@ class SkillCandidate(TimestampMixin, Base):
     created_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     created_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     created_by_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    idempotency_request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
