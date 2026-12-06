@@ -2,8 +2,9 @@
 
 import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
+import Link from "next/link";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Org = { id: string; name: string };
 type Agent = { id: string; display_name: string; provider?: string | null; model?: string | null };
@@ -171,7 +172,7 @@ export default function ExecutionConsole() {
       const run=await api<Run>(`/organizations/${orgId}/tasks/${task.id}/execution-runs`,{
         method:"POST",body:JSON.stringify({idempotency_key:crypto.randomUUID()}),
       });
-      setSelected(run.id);setTab("runs");
+      setSelected(run.id);setTaskContextMissing(false);setTab("runs");
     },"执行已创建");
   }
   async function approve(run:Run,approved:boolean) {
