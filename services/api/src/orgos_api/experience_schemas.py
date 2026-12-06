@@ -207,8 +207,15 @@ class SkillCandidateCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assessment_id: UUID
+    candidate_policy_version: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
     idempotency_key: str = Field(min_length=8, max_length=160)
     proposal: SkillCandidateProposal
+
+    @model_validator(mode="after")
+    def validate_idempotency_key(self):
+        if self.idempotency_key.strip() != self.idempotency_key:
+            raise ValueError("idempotency_key must be canonical without surrounding whitespace")
+        return self
 
 
 class SkillCandidateRevisionRead(BaseModel):
