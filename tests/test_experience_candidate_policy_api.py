@@ -1,12 +1,11 @@
 from collections.abc import Iterator
 
 import pytest
+from conftest import reset_test_schema
 from fastapi.testclient import TestClient
 from orgos_api.api_authorization import authorize_api_request
 from orgos_api.main import app
 from sqlalchemy import create_engine
-
-from conftest import reset_test_schema
 
 
 @pytest.fixture(autouse=True)
