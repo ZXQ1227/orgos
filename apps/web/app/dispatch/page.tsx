@@ -101,17 +101,20 @@ export default function DispatchWorkspace() {
 
   useEffect(()=>{if(requestedTaskId && tasks.some(task=>task.id===requestedTaskId)){setTab("tasks");setExpandedTask(requestedTaskId)}},[requestedTaskId,tasks]);
   useEffect(()=>{
-    if(!requestedTaskId || !orgId || proposalLoadedFor===requestedTaskId || !tasks.some(task=>task.id===requestedTaskId)) return;
-    setProposalLoadedFor(requestedTaskId);
+    const proposalKey = `${orgId}:${requestedTaskId}`;
+    if(!requestedTaskId || !orgId || proposalLoadedFor===proposalKey || !tasks.some(task=>task.id===requestedTaskId)) return;
+    let live=true;
+    setProposalLoadedFor(proposalKey);
     api<Proposal | null>(`/organizations/${orgId}/dispatch/tasks/${requestedTaskId}/recommendation`)
       .then(proposal=>{
-        if(!proposal) return;
+        if(!live || !proposal) return;
         setProposalByTask(prev=>({...prev,[requestedTaskId]:proposal}));
         const first=proposal.candidate_snapshot.find(candidate=>candidate.eligible);
         if(first)setSelectedByProposal(prev=>({...prev,[proposal.id]:first.agent_id}));
         setExpandedTask(requestedTaskId);
       })
-      .catch(cause=>setError(cause instanceof Error?cause.message:"读取历史分派建议失败"));
+      .catch(cause=>{if(live)setError(cause instanceof Error?cause.message:"读取历史分派建议失败")});
+    return ()=>{live=false};
   },[requestedTaskId,orgId,tasks,proposalLoadedFor]);
   const requestedTask = tasks.find(task=>task.id===requestedTaskId);
   const roleMap = useMemo(()=>new Map(roles.map(x=>[x.id,x])),[roles]);
