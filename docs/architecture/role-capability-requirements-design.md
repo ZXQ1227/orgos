@@ -23,6 +23,24 @@ Out of scope:
 - Automatically verifying capabilities or promoting Skill candidates.
 - Using LLM judgments as authoritative match decisions.
 
+## 2.0 Relationship at a glance
+
+```mermaid
+flowchart LR
+  R[Role] --> RS[Published Role Requirement Set vN]
+  RS --> REQ[Expected capability requirements]
+  A[Agent] --> AC[Agent Capability Registry]
+  AC --> E[Evidence reference + proficiency + verification + status]
+  REQ --> M[Deterministic Role-Agent Matcher]
+  E --> M
+  M --> S[Immutable match snapshot + explanations]
+  T[Task required capabilities] --> D[Task dispatch hard gates]
+  S -. advisory context only .-> D
+  G[Authorization grants / approvals / risk policy] --> D
+```
+
+**Demand and supply stay separate.** Role requirements describe organizational expectations; Agent records describe observed or declared capability; the matcher creates a third, derived record. The assigned Role is not evidence of qualification. A Role match is not dispatch authorization.
+
 ## 2. Domain model
 
 ### 2.1 Capability taxonomy entry
