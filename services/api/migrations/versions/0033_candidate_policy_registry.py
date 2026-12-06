@@ -164,8 +164,8 @@ def upgrade() -> None:
                OR NEW.version IS DISTINCT FROM OLD.version
                OR NEW.min_occurrences IS DISTINCT FROM OLD.min_occurrences
                OR NEW.min_score IS DISTINCT FROM OLD.min_score
-               OR NEW.allowed_scoring_policy_versions IS DISTINCT FROM
-                  OLD.allowed_scoring_policy_versions
+               OR NEW.allowed_scoring_policy_versions::text IS DISTINCT FROM
+                  OLD.allowed_scoring_policy_versions::text
                OR NEW.created_by_issuer IS DISTINCT FROM OLD.created_by_issuer
                OR NEW.created_by_subject_id IS DISTINCT FROM OLD.created_by_subject_id
                OR NEW.created_by_actor_type IS DISTINCT FROM OLD.created_by_actor_type
