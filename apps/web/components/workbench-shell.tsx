@@ -56,11 +56,11 @@ export function WorkbenchSidebar({ activePath = "/", activeHomeTab = "overview",
   );
 }
 
-export function WorkbenchShell({ activePath, children }: Props) {
+export function WorkbenchShell({ activePath, children, workspaceSwitcher }: Props) {
   const title = operations.find((item) => item.href === activePath)?.label || "工作台";
   return (
     <div className="shell">
-      <WorkbenchSidebar activePath={activePath} />
+      <WorkbenchSidebar activePath={activePath} workspaceSwitcher={workspaceSwitcher} />
       <section className="main-panel">
         <header className="topbar">
           <div><span className="breadcrumb">ORGOS / WORKSPACE /</span> {title}</div>
