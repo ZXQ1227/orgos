@@ -142,7 +142,7 @@ async def test_candidate_creation_commits_candidate_revision_decision_and_audit_
         current_actor_context.reset(token)
 
     assert isinstance(candidate, SkillCandidate)
-    assert candidate.status == "draft"
+    assert candidate.status == "in_review"
     assert candidate.current_revision == 1
     assert candidate.candidate_policy_version == "candidate-v1"
     assert candidate.source_integrity_status == "verified"
