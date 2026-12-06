@@ -219,3 +219,12 @@ td strong { color: var(--orgos-ink); font-weight: 650; }
 .agent-identity-footnote { margin: 10px 0 0; color: #a0aaa2; font-size: 8px; line-height: 1.45; }
 @media (max-width: 900px) { .agent-directory-grid { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .department-card { grid-template-columns: 32px minmax(0,1fr); } .department-count { grid-column: 2; } .agent-identity-top { grid-template-columns: 38px minmax(0,1fr); } .agent-identity-avatar { width: 38px; height: 38px; } .agent-identity-top .agent-work-status { grid-column: 2; justify-self: start; } .agent-identity-meta { align-items: flex-start; flex-direction: column; } }
+
+.agent-identity-capability-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-identity-capability-heading a { color: #63806c; font-size: 9px; text-decoration: none; }
+.agent-identity-capability-heading a:hover { color: var(--orgos-brand); text-decoration: underline; }
+.agent-capability-tag.capability-verified { border-color: #d7e8da; color: #477457; background: #edf6ef; }
+.agent-capability-tag.capability-pending { border-color: #eee5d3; color: #88744b; background: #faf6ed; }
+.agent-capability-tag.capability-inactive { border-color: #e7e9e7; color: #9aa39c; background: #f3f4f3; text-decoration: line-through; }
+.capability-proficiency { margin-left: 3px; color: inherit; opacity: .75; font-variant-numeric: tabular-nums; }
+.agent-capability-empty { padding: 8px 9px; border: 1px dashed #e2e8e2; border-radius: 7px; color: #9aa49c; background: #fafbfa; font-size: 9px; }
