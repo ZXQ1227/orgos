@@ -1,26 +1,27 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_agent_ids, current_actor_context
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
     AgentInstance,
+    AuditEvent,
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
     AgentToolCall,
     AssignmentProposal,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
     Department,
     Goal,
     Organization,
     Role,
     Task,
     TaskDependency,
-    ToolRecoveryCase,
-    ToolRecoveryEvent,
 )
 from orgos_api.schemas import (
     AgentCreate,
@@ -224,206 +225,88 @@ async def list_tasks(
 async def get_task_timeline(
     organization_id: UUID,
     task_id: UUID,
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0, le=10000),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> list[dict]:
     await require_organization(session, organization_id)
-    task = await session.scalar(
-        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
-    )
+    task = await session.scalar(select(Task).where(Task.id == task_id, Task.organization_id == organization_id))
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
-
-    window_end = offset + limit + 1
     timeline: list[dict] = []
-
-    audits = await session.scalars(
-        select(AuditEvent)
-        .where(
-            AuditEvent.organization_id == organization_id,
-            AuditEvent.aggregate_type == "task",
-            AuditEvent.aggregate_id == task_id,
-        )
-        .order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
-        .limit(window_end)
-    )
+    audits = await session.scalars(select(AuditEvent).where(
+        AuditEvent.organization_id == organization_id, AuditEvent.aggregate_type == "task",
+        AuditEvent.aggregate_id == task_id,
+    ))
     for event in audits.all():
         payload = event.payload or {}
-        timeline.append({
-            "id": str(event.id), "type": "audit", "event": event.action,
-            "occurred_at": event.occurred_at, "actor_type": event.actor_type,
-            "actor_id": event.actor_id, "task_id": str(task_id),
-            "from_status": payload.get("from"), "to_status": payload.get("to"),
-            "reference_id": payload.get("run_id") or payload.get("proposal_id"),
-        })
-
-    proposals = await session.scalars(
-        select(AssignmentProposal)
-        .where(
-            AssignmentProposal.organization_id == organization_id,
-            AssignmentProposal.task_id == task_id,
-        )
-        .order_by(AssignmentProposal.updated_at.desc(), AssignmentProposal.id.desc())
-        .limit(window_end)
-    )
+        timeline.append({"id": str(event.id), "type": "audit", "event": event.action,
+            "occurred_at": event.occurred_at, "actor_type": event.actor_type, "actor_id": event.actor_id,
+            "task_id": str(task_id), "from_status": payload.get("from"), "to_status": payload.get("to"),
+            "reference_id": payload.get("run_id") or payload.get("proposal_id")})
+    proposals = await session.scalars(select(AssignmentProposal).where(
+        AssignmentProposal.organization_id == organization_id, AssignmentProposal.task_id == task_id))
     for item in proposals.all():
-        timeline.append({
-            "id": str(item.id), "type": "dispatch", "event": "dispatch." + item.status,
+        timeline.append({"id": str(item.id), "type": "dispatch", "event": "dispatch." + item.status,
             "occurred_at": item.updated_at or item.created_at, "actor_type": "system",
-            "actor_id": "orgos:dispatcher", "task_id": str(task_id),
-            "reference_id": str(item.id), "status": item.status,
-        })
-
-    run_ids_result = await session.scalars(
-        select(AgentRun.id).where(
-            AgentRun.organization_id == organization_id, AgentRun.task_id == task_id
-        )
-    )
-    run_ids = list(run_ids_result.all())
-    runs = await session.scalars(
-        select(AgentRun)
-        .where(AgentRun.organization_id == organization_id, AgentRun.task_id == task_id)
-        .order_by(
-            func.coalesce(AgentRun.completed_at, AgentRun.started_at, AgentRun.created_at).desc(),
-            AgentRun.id.desc(),
-        )
-        .limit(window_end)
-    )
-    for item in runs.all():
-        timeline.append({
-            "id": str(item.id), "type": "run", "event": "run." + item.status,
+            "actor_id": "orgos:dispatcher", "task_id": str(task_id), "reference_id": str(item.id),
+            "status": item.status})
+    runs = await session.scalars(select(AgentRun).where(
+        AgentRun.organization_id == organization_id, AgentRun.task_id == task_id))
+    run_rows = list(runs.all())
+    run_ids = [item.id for item in run_rows]
+    for item in run_rows:
+        timeline.append({"id": str(item.id), "type": "run", "event": "run." + item.status,
             "occurred_at": item.completed_at or item.started_at or item.created_at,
             "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
-            "reference_id": str(item.id), "status": item.status, "attempt": item.attempt_count,
-            "error_code": item.error_code,
-        })
-
+            "reference_id": str(item.id), "status": item.status, "attempt": item.attempt_count})
     if run_ids:
-        events = await session.scalars(
-            select(AgentRunEvent)
-            .where(
-                AgentRunEvent.organization_id == organization_id,
-                AgentRunEvent.run_id.in_(run_ids),
-            )
-            .order_by(AgentRunEvent.occurred_at.desc(), AgentRunEvent.id.desc())
-            .limit(window_end)
-        )
+        events = await session.scalars(select(AgentRunEvent).where(
+            AgentRunEvent.organization_id == organization_id, AgentRunEvent.run_id.in_(run_ids)))
         for item in events.all():
             payload = item.payload or {}
-            timeline.append({
-                "id": str(item.id), "type": "run_event", "event": item.event_type,
+            timeline.append({"id": str(item.id), "type": "run_event", "event": item.event_type,
                 "occurred_at": item.occurred_at, "actor_type": "agent", "actor_id": "runtime",
                 "task_id": str(task_id), "reference_id": str(item.run_id),
-                "evidence_hash": payload.get("deliverable_hash") or payload.get("output_hash"),
-            })
-
-        deliverables = await session.scalars(
-            select(AgentRunDeliverable)
-            .where(
-                AgentRunDeliverable.organization_id == organization_id,
-                AgentRunDeliverable.run_id.in_(run_ids),
-            )
-            .order_by(AgentRunDeliverable.created_at.desc(), AgentRunDeliverable.id.desc())
-            .limit(window_end)
-        )
+                "evidence_hash": payload.get("deliverable_hash") or payload.get("output_hash")})
+        deliverables = await session.scalars(select(AgentRunDeliverable).where(
+            AgentRunDeliverable.organization_id == organization_id, AgentRunDeliverable.run_id.in_(run_ids)))
         for item in deliverables.all():
-            timeline.append({
-                "id": str(item.id), "type": "deliverable", "event": "deliverable.created",
+            timeline.append({"id": str(item.id), "type": "deliverable", "event": "deliverable.created",
                 "occurred_at": item.created_at, "actor_type": "agent", "actor_id": "runtime",
-                "task_id": str(task_id), "reference_id": str(item.run_id),
-                "status": item.kind, "title": item.title, "evidence_hash": item.content_hash,
-            })
-
-        call_ids_result = await session.scalars(
-            select(AgentToolCall.id).where(
-                AgentToolCall.organization_id == organization_id,
-                AgentToolCall.run_id.in_(run_ids),
-            )
-        )
-        call_ids = list(call_ids_result.all())
-        calls = await session.scalars(
-            select(AgentToolCall)
-            .where(
-                AgentToolCall.organization_id == organization_id,
-                AgentToolCall.run_id.in_(run_ids),
-            )
-            .order_by(
-                func.coalesce(
-                    AgentToolCall.completed_at, AgentToolCall.started_at, AgentToolCall.created_at
-                ).desc(),
-                AgentToolCall.id.desc(),
-            )
-            .limit(window_end)
-        )
-        for item in calls.all():
-            timeline.append({
-                "id": str(item.id), "type": "tool_call", "event": "tool." + item.status,
+                "task_id": str(task_id), "reference_id": str(item.run_id), "status": item.kind,
+                "evidence_hash": item.content_hash})
+        calls = await session.scalars(select(AgentToolCall).where(
+            AgentToolCall.organization_id == organization_id, AgentToolCall.run_id.in_(run_ids)))
+        call_rows = list(calls.all())
+        for item in call_rows:
+            timeline.append({"id": str(item.id), "type": "tool_call", "event": "tool." + item.status,
                 "occurred_at": item.completed_at or item.started_at or item.created_at,
                 "actor_type": "agent", "actor_id": str(item.agent_id), "task_id": str(task_id),
-                "reference_id": str(item.run_id), "status": item.status,
-                "tool_code": item.tool_code, "error_code": item.error_code,
-                "evidence_hash": item.output_hash or item.input_hash,
-            })
-
+                "reference_id": str(item.run_id), "status": item.status, "tool_code": item.tool_code,
+                "evidence_hash": item.output_hash or item.input_hash})
+        call_ids = [item.id for item in call_rows]
         if call_ids:
-            case_ids_result = await session.scalars(
-                select(ToolRecoveryCase.id).where(
-                    ToolRecoveryCase.organization_id == organization_id,
-                    ToolRecoveryCase.tool_call_id.in_(call_ids),
-                )
-            )
-            case_ids = list(case_ids_result.all())
-            cases = await session.scalars(
-                select(ToolRecoveryCase)
-                .where(
-                    ToolRecoveryCase.organization_id == organization_id,
-                    ToolRecoveryCase.tool_call_id.in_(call_ids),
-                )
-                .order_by(
-                    func.coalesce(ToolRecoveryCase.resolved_at, ToolRecoveryCase.opened_at).desc(),
-                    ToolRecoveryCase.id.desc(),
-                )
-                .limit(window_end)
-            )
-            for item in cases.all():
-                timeline.append({
-                    "id": str(item.id), "type": "recovery", "event": "recovery." + item.status,
+            cases = await session.scalars(select(ToolRecoveryCase).where(
+                ToolRecoveryCase.organization_id == organization_id,
+                ToolRecoveryCase.tool_call_id.in_(call_ids)))
+            case_rows = list(cases.all())
+            for item in case_rows:
+                timeline.append({"id": str(item.id), "type": "recovery", "event": "recovery." + item.status,
                     "occurred_at": item.resolved_at or item.opened_at, "actor_type": "operator",
                     "actor_id": item.resolved_by or "system", "task_id": str(task_id),
-                    "reference_id": str(item.tool_call_id), "status": item.status,
-                    "episode": item.episode,
-                })
+                    "reference_id": str(item.tool_call_id), "status": item.status, "episode": item.episode})
+            case_ids = [item.id for item in case_rows]
             if case_ids:
-                recovery_events = await session.scalars(
-                    select(ToolRecoveryEvent)
-                    .where(
-                        ToolRecoveryEvent.organization_id == organization_id,
-                        ToolRecoveryEvent.case_id.in_(case_ids),
-                    )
-                    .order_by(ToolRecoveryEvent.occurred_at.desc(), ToolRecoveryEvent.id.desc())
-                    .limit(window_end)
-                )
+                recovery_events = await session.scalars(select(ToolRecoveryEvent).where(
+                    ToolRecoveryEvent.organization_id == organization_id,
+                    ToolRecoveryEvent.case_id.in_(case_ids)))
                 for item in recovery_events.all():
-                    timeline.append({
-                        "id": str(item.id), "type": "recovery_event",
+                    timeline.append({"id": str(item.id), "type": "recovery_event",
                         "event": "recovery." + item.event_type, "occurred_at": item.occurred_at,
-                        "actor_type": "operator", "actor_id": item.actor_id,
-                        "task_id": str(task_id), "reference_id": str(item.case_id),
-                        "evidence_hash": item.event_hash,
-                    })
+                        "actor_type": "operator", "actor_id": item.actor_id, "task_id": str(task_id),
+                        "reference_id": str(item.case_id), "evidence_hash": item.event_hash})
+    timeline.sort(key=lambda item: (item["occurred_at"], item["id"]))
+    return timeline[-500:]
 
-    timeline.sort(
-        key=lambda item: (item["occurred_at"].timestamp(), item["type"], item["id"]),
-        reverse=True,
-    )
-    page = timeline[offset : offset + limit]
-    return {
-        "items": page,
-        "limit": limit,
-        "offset": offset,
-        "has_more": len(timeline) > offset + limit,
-    }
 
 @router.post(
     "/organizations/{organization_id}/tasks/{task_id}/transitions",

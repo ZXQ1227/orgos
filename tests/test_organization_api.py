@@ -1,9 +1,25 @@
+import asyncio
 from collections.abc import Iterator
+from uuid import uuid4
 
 import pytest
 from conftest import reset_test_schema
 from fastapi.testclient import TestClient
+from orgos_api.database import get_session_factory
 from orgos_api.main import app
+from orgos_api.models import (
+    AgentInstance,
+    AgentRun,
+    AgentRunDeliverable,
+    AgentRunEvent,
+    AgentToolCall,
+    Organization,
+    Role,
+    Task,
+    ToolDefinition,
+    ToolRecoveryCase,
+    ToolRecoveryEvent,
+)
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
@@ -197,9 +213,194 @@ def test_task_timeline_exposes_audit_and_dispatch_evidence_without_payload_leak(
     assert proposal.status_code == 201, proposal.text
     timeline = client.get(f"/api/v1/organizations/{org_id}/tasks/{task_id}/timeline")
     assert timeline.status_code == 200, timeline.text
-    kinds = {item["type"] for item in timeline.json()}
+    page = timeline.json()
+    kinds = {item["type"] for item in page["items"]}
     assert {"audit", "dispatch"}.issubset(kinds)
-    assert all("payload" not in item for item in timeline.json())
+    assert all("payload" not in item for item in page["items"])
+    assert page["limit"] == 50 and page["offset"] == 0
     other = create_org(client, "timeline-other")
     cross_org = client.get(f"/api/v1/organizations/{other['id']}/tasks/{task_id}/timeline")
     assert cross_org.status_code == 404
+
+
+
+def test_task_transition_rejects_illegal_and_terminal_changes(client: TestClient) -> None:
+    organization = create_org(client)
+    org_id = organization["id"]
+    task = client.post(
+        f"/api/v1/organizations/{org_id}/tasks",
+        json={"title": "Illegal transition", "acceptance_criteria": ["Reviewed"]},
+    )
+    task_id = task.json()["id"]
+    invalid = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
+        json={"target_status": "done"},
+    )
+    assert invalid.status_code == 422
+
+    cancelled = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
+        json={"target_status": "cancelled", "expected_status": "backlog"},
+    )
+    assert cancelled.status_code == 200
+    terminal = client.post(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
+        json={"target_status": "ready", "expected_status": "cancelled"},
+    )
+    assert terminal.status_code == 422
+
+
+def test_task_timeline_integrates_run_tool_recovery_and_deliverable_evidence(
+    client: TestClient,
+) -> None:
+    organization = create_org(client)
+    org_id = organization["id"]
+    task_response = client.post(
+        f"/api/v1/organizations/{org_id}/tasks",
+        json={"title": "Evidence integration", "acceptance_criteria": ["Evidence linked"]},
+    )
+    assert task_response.status_code == 201, task_response.text
+    task_id = task_response.json()["id"]
+
+    async def seed_evidence() -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            org = await session.get(Organization, org_id)
+            task = await session.get(Task, task_id)
+            assert org is not None and task is not None
+            role = Role(
+                organization_id=org.id,
+                name="Evidence Operator",
+                code=f"evidence_{uuid4().hex[:8]}",
+                responsibility="Validate evidence",
+            )
+            session.add(role)
+            await session.flush()
+            agent = AgentInstance(
+                organization_id=org.id,
+                role_id=role.id,
+                display_name="Evidence Agent",
+            )
+            tool = ToolDefinition(
+                code=f"evidence_tool_{uuid4().hex[:8]}",
+                name="Evidence Tool",
+                description="Integration test tool",
+                version="1.0.0",
+                risk_level="low",
+                requires_approval=False,
+                execution_mode="local",
+                side_effect_mode="idempotent",
+                input_schema={"type": "object"},
+                output_schema={"type": "object"},
+                replay_policy="safe",
+                timeout_seconds=5,
+                enabled=True,
+            )
+            session.add_all([agent, tool])
+            await session.flush()
+            run = AgentRun(
+                organization_id=org.id,
+                task_id=task.id,
+                agent_id=agent.id,
+                status="failed",
+                risk_level="low",
+                action_hash="a" * 64,
+                idempotency_key=f"timeline-run-{uuid4()}",
+                attempt_count=2,
+                error_code="provider_timeout",
+            )
+            session.add(run)
+            await session.flush()
+            call = AgentToolCall(
+                organization_id=org.id,
+                run_id=run.id,
+                agent_id=agent.id,
+                tool_code=tool.code,
+                tool_version=tool.version,
+                side_effect_mode="idempotent",
+                idempotency_key=f"timeline-call-{uuid4()}",
+                input_json={"secret": "must-not-appear"},
+                input_hash="b" * 64,
+                output_schema_snapshot={"type": "object"},
+                replay_policy_snapshot="safe",
+                status="failed",
+                risk_level="low",
+                requires_approval=False,
+                result_json={"secret_result": "must-not-appear"},
+                output_hash="c" * 64,
+                error_code="tool_timeout",
+            )
+            session.add(call)
+            await session.flush()
+            recovery = ToolRecoveryCase(
+                organization_id=org.id,
+                tool_call_id=call.id,
+                status="resolved",
+                episode=2,
+                opened_reason="tool_timeout",
+                resolved_by="user:test-operator",
+            )
+            deliverable = AgentRunDeliverable(
+                organization_id=org.id,
+                run_id=run.id,
+                kind="report",
+                title="Evidence report",
+                content="Private deliverable body",
+                content_hash="d" * 64,
+                metadata_json={"private": "must-not-appear"},
+            )
+            session.add_all([
+                recovery,
+                deliverable,
+                AgentRunEvent(
+                    organization_id=org.id,
+                    run_id=run.id,
+                    event_type="run.failed",
+                    payload={"private": "must-not-appear", "output_hash": "e" * 64},
+                ),
+            ])
+            await session.flush()
+            session.add(
+                ToolRecoveryEvent(
+                    organization_id=org.id,
+                    case_id=recovery.id,
+                    event_type="recovery.resolved",
+                    actor_id="user:test-operator",
+                    payload={"private": "must-not-appear"},
+                    event_hash="f" * 64,
+                )
+            )
+            await session.commit()
+
+    asyncio.run(seed_evidence())
+    first = client.get(
+        f"/api/v1/organizations/{org_id}/tasks/{task_id}/timeline?limit=2&offset=0"
+    )
+    assert first.status_code == 200, first.text
+    first_page = first.json()
+    assert len(first_page["items"]) == 2
+    assert first_page["has_more"] is True
+
+    collected = list(first_page["items"])
+    offset = len(collected)
+    while first_page["has_more"]:
+        response = client.get(
+            f"/api/v1/organizations/{org_id}/tasks/{task_id}/timeline?limit=2&offset={offset}"
+        )
+        assert response.status_code == 200, response.text
+        first_page = response.json()
+        collected.extend(first_page["items"])
+        offset += len(first_page["items"])
+
+    kinds = {item["type"] for item in collected}
+    assert {"run", "run_event", "tool_call", "recovery", "recovery_event", "deliverable"}.issubset(kinds)
+    assert len({(item["type"], item["id"]) for item in collected}) == len(collected)
+    sort_keys = [
+        (item["occurred_at"], item["type"], item["id"])
+        for item in collected
+    ]
+    assert sort_keys == sorted(sort_keys, reverse=True)
+    serialized = str(collected)
+    assert "must-not-appear" not in serialized
+    assert "Private deliverable body" not in serialized
+    assert "Evidence report" in serialized
