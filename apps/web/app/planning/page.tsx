@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -129,6 +130,7 @@ export default function PlanningPage() {
   if (loading) return <main className="loading">正在加载计划工作台…</main>;
 
   return (
+    <WorkbenchShell activePath="/planning">
     <main className="content" style={{ maxWidth: 1120, minHeight: "100vh" }}>
       <div className="section-title">
         <div><div className="eyebrow">GOAL → PLAN → APPROVAL → TASKS</div><h1>AI 计划与审批</h1><p>AI 负责提出方案，人负责判断与授权，系统负责可靠落地。</p></div>
@@ -205,5 +207,6 @@ export default function PlanningPage() {
         @media(max-width:850px){.planning-layout{grid-template-columns:1fr}.plan-inbox{position:static}}
       `}</style>
     </main>
+    </WorkbenchShell>
   );
 }
