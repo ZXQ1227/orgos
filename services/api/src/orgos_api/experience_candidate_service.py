@@ -213,7 +213,7 @@ async def create_skill_candidate(
             source_scoring_policy_version=assessment.scoring_policy_version,
             source_integrity_status=assessment.integrity_status,
             candidate_policy_version=policy.version,
-            status="draft",
+            status="in_review",
             current_revision=1,
             created_by_issuer=actor_issuer,
             created_by_subject_id=actor_subject_id,
