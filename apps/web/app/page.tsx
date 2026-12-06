@@ -75,7 +75,7 @@ export default function Home() {
         return [agent.id, records, false] as const;
       } catch {
         // Capability data is supplemental; one failed Agent endpoint must not block the core snapshot.
-        return [agent.id, [], true] as const;
+        return [agent.id, [] as AgentCapability[], true] as const;
       }
     }));
     const capabilities = Object.fromEntries(capabilityEntries.map(([agentId, records]) => [agentId, records]));
