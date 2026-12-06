@@ -58,10 +58,15 @@ def _snapshot_result():
     }
 
 
-def _setup(monkeypatch, data, *, existing=None, assessment_hash="c" * 64):
+def _setup(
+    monkeypatch, data, *, existing=None, assessment_hash="c" * 64,
+    organization_id=None, experience_id=None,
+):
     from orgos_api import experience_candidate_service as service
 
-    organization_id, experience_id, agent_id = uuid4(), uuid4(), uuid4()
+    organization_id = organization_id or uuid4()
+    experience_id = experience_id or uuid4()
+    agent_id = uuid4()
     experience = SimpleNamespace(
         id=experience_id,
         organization_id=organization_id,
@@ -183,7 +188,8 @@ async def test_candidate_creation_replays_same_idempotency_request_without_dupli
         created_by_subject_id="user:alice",
     )
     session, _, _, token = _setup(
-        monkeypatch, data, existing=existing
+        monkeypatch, data, existing=existing,
+        organization_id=organization_id, experience_id=experience_id,
     )
     try:
         candidate = await create_skill_candidate(session, organization_id, experience_id, data)
