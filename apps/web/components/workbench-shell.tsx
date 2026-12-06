@@ -64,7 +64,7 @@ export function WorkbenchShell({ activePath, children, workspaceSwitcher }: Prop
       <section className="main-panel">
         <header className="topbar">
           <div><span className="breadcrumb">ORGOS / WORKSPACE /</span> {title}</div>
-          <div className="topbar-right"><span className="connection"><i />工作区</span><Link className="text-button" href="/">返回公司指挥中心</Link></div>
+          <div className="topbar-right"><span className="workbench-topbar-label">ORGOS WORKBENCH</span><Link className="text-button" href="/">返回公司指挥中心</Link></div>
         </header>
         {children}
       </section>
