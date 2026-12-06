@@ -74,6 +74,9 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/candidate-policies/id/decisions"
     ) == "org.read"
     assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/experiences/id/candidates"
+    ) == "experience.candidate.create"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/assessments"
     ) == "org.write"
     assert permission_for_request(
