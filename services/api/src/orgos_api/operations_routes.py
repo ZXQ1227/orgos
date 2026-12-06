@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.models import (
-    AgentInstance,
     AgentRun,
     AgentToolCall,
     AssignmentProposal,
@@ -245,7 +244,7 @@ async def get_operations_inbox(
             occurred_at=case.opened_at, organization_id=organization_id,
             task_id=task.id, run_id=run.id, reference_id=case.id,
             status=case.status,
-            href=f"/execution?orgId={organization_id}&taskId={task.id}&runId={run.id}",
+            href=f"/tools?orgId={organization_id}&recoveryCaseId={case.id}",
             action_label="处理恢复",
         ))
 

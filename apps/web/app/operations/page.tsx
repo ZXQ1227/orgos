@@ -91,6 +91,7 @@ export default function OperationsInboxPage() {
   const [category, setCategory] = useState<(typeof categories)[number]["id"]>("all");
   const [priority, setPriority] = useState<(typeof priorities)[number]["id"]>("all");
   const [hasMore, setHasMore] = useState(false);
+  const [filteredTotal, setFilteredTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
@@ -115,6 +116,8 @@ export default function OperationsInboxPage() {
     setLoading(true);
     setError("");
     setItems([]);
+    setHasMore(false);
+    setFilteredTotal(0);
     try {
       const params = new URLSearchParams({ limit: "50", offset: "0" });
       if (nextCategory !== "all") params.set("category", nextCategory);
@@ -122,6 +125,7 @@ export default function OperationsInboxPage() {
       const page = await api<InboxPage>(`/organizations/${organizationId}/operations/inbox?${params}`);
       if (requestId !== sequence.current) return;
       setItems(page.items);
+      setFilteredTotal(page.total);
       setSummary(page.summary);
       setHasMore(page.has_more);
     } catch (cause) {
@@ -188,7 +192,7 @@ export default function OperationsInboxPage() {
 
         <section className="operations-panel">
           <div className="operations-panel-heading">
-            <div><h2>待处理事项</h2><p>{items.length} / {summary ? summary.total : 0} 条已加载</p></div>
+            <div><h2>待处理事项</h2><p>{items.length} / {filteredTotal} 条已加载</p></div>
             <span className="queue-status">{loading ? "正在同步" : "实时读取业务状态"}</span>
           </div>
           <div className="filter-row" aria-label="事项类型">

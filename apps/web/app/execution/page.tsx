@@ -67,10 +67,11 @@ function dollars(value:number | null) {
 export default function ExecutionConsole() {
   const [requestedTaskId,setRequestedTaskId] = useState("");
   const [requestedOrgId,setRequestedOrgId] = useState("");
+  const [requestedRunId,setRequestedRunId] = useState("");
   const [returnTo,setReturnTo] = useState("/tasks");
   const [paramsReady,setParamsReady] = useState(false);
   const initializedTaskView = useRef(false);
-  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");const requestedReturn=params.get("returnTo")||"/tasks";setReturnTo(requestedReturn==="/tasks"||requestedReturn.startsWith("/tasks?")?requestedReturn:"/tasks");setParamsReady(true)},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");setRequestedRunId(params.get("runId")||"");const requestedReturn=params.get("returnTo")||"/tasks";setReturnTo(requestedReturn==="/tasks"||requestedReturn.startsWith("/tasks?")?requestedReturn:"/tasks");setParamsReady(true)},[]);
   const [orgs,setOrgs] = useState<Org[]>([]);
   const [orgId,setOrgId] = useState("");
   const [agents,setAgents] = useState<Agent[]>([]);
@@ -149,8 +150,8 @@ export default function ExecutionConsole() {
     if(!requestedTaskId || !tasks.some(task=>task.id===requestedTaskId)) return;
     if(!initializedTaskView.current){setTab("runs");initializedTaskView.current=true}
     const matching=runs.filter(run=>run.task_id===requestedTaskId).sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
-    if(matching.length){setSelected(current=>current && runs.some(run=>run.id===current && run.task_id===requestedTaskId) ? current : matching[0].id);setTaskContextMissing(false)}else{setSelected("");setTaskContextMissing(true)}
-  },[requestedTaskId,tasks,runs]);
+    if(matching.length){const requested=matching.find(run=>run.id===requestedRunId);setSelected(current=>requested?.id || (current && runs.some(run=>run.id===current && run.task_id===requestedTaskId) ? current : matching[0].id));setTaskContextMissing(false)}else{setSelected("");setTaskContextMissing(true)}
+  },[requestedTaskId,requestedRunId,tasks,runs]);
   const requestedTask=tasks.find(task=>task.id===requestedTaskId)||null;
   const agentMap=useMemo(()=>new Map(agents.map(a=>[a.id,a.display_name])),[agents]);
   const taskMap=useMemo(()=>new Map(tasks.map(t=>[t.id,t.title])),[tasks]);
