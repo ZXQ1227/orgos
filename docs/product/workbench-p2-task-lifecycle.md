@@ -1,0 +1,70 @@
+# OrgOS Workbench P2 — Task Lifecycle Workspace
+
+## Objective
+
+Turn the existing task, dispatch, and execution surfaces into one coherent operator workflow. The Task Workspace is the lifecycle entry point; the existing Dispatch Workspace remains authoritative for candidate evaluation and assignment, and the Execution Console remains authoritative for run approvals, runtime controls, tool activity, recovery, and deliverables.
+
+## Existing capabilities retained
+
+- `/`: company command center and basic task management.
+- `/dispatch`: Agent capability registry, deterministic candidate generation, human dispatch confirmation, and dispatch overview.
+- `/execution`: durable Agent Runs, approvals, cancellation/retry, run events, tool-call audit, deliverables, runtime policy, and usage.
+- `/planning`: goal-to-plan generation, content-hash-bound human approval, and task creation.
+
+P2 must not fork or duplicate those domain operations in a second frontend or weaken their server-side authorization.
+
+## P2.1 — Unified Task Workspace (this delivery slice)
+
+Route: `/tasks`.
+
+- Organization-scoped task list with status filters and search.
+- Lifecycle summary counts for total, unassigned, running, and awaiting-review tasks.
+- Task detail with owner Agent, owner Role, risk level, task-level capability requirements, acceptance criteria, and latest known execution reference.
+- Contextual hand-off to Dispatch for backlog tasks and Execution Console for ready/running/failed tasks.
+- Human acceptance actions for review tasks and re-queue action for blocked tasks, using the existing task transition API.
+- Organization switching clears stale task data; request sequencing prevents late responses from a previous organization overwriting the current view.
+- Add a first-class Workbench navigation entry without removing the existing home-page task tab.
+
+## P2.2 — Cross-surface hand-off
+
+- Preserve selected organization and task identity when navigating between Task Workspace, Dispatch, and Execution.
+- Dispatch should open the requested task and its candidate proposal context when available.
+- Execution should open the latest run for the requested task, or clearly guide the operator to create one when no run exists.
+- Return navigation should preserve the operator's previous filter and selected task.
+
+## P2.3 — Lifecycle consistency and evidence
+
+- Define a single status/action matrix across planning, task transitions, dispatch, execution, review, retry, and recovery.
+- Ensure UI action visibility mirrors server-side transition eligibility; server remains authoritative.
+- Add integration coverage for organization switching, stale request races, dispatch-to-execution hand-off, review approval/rejection, and failed-run retry.
+- Prefer deterministic API/integration tests before introducing browser automation dependencies.
+
+## P2.4 — Operational governance
+
+- Bring pending approvals, blocked tasks, failed runs, recovery-required episodes, and unpriced usage into a consistent attention queue.
+- Add traceable links between Task, Dispatch Proposal, AgentRun, ToolCall, Recovery Episode, and Deliverable.
+- Keep all authorization, risk, approval, capacity, budget, and recovery decisions on the server.
+
+## Explicit boundaries
+
+- Role capability requirements remain distinct from Agent capability records and Task-level required capabilities.
+- A Role-Agent fit assessment is advisory; it does not grant tool permissions or authorize execution.
+- Dispatch confirmation assigns a task but does not start execution.
+- Task Workspace acceptance does not bypass run approval, recovery authorization, or evidence checks.
+- No new identity, permission, or runtime authority is created by a frontend navigation action.
+
+## P2.1 acceptance
+
+- [ ] `/tasks` is available from the global Workbench navigation.
+- [ ] Task list, filters, search, summary counts, and detail load from organization-scoped APIs.
+- [ ] Task detail shows assignment, risk, task capability requirements, acceptance criteria, and latest run reference.
+- [ ] Backlog tasks link to Dispatch; ready/running/failed tasks link to Execution.
+- [ ] Review tasks can be accepted or returned through the existing transition endpoint.
+- [ ] Blocked tasks can be re-queued through the existing transition endpoint.
+- [ ] Organization switching does not show stale data from the previous organization.
+- [ ] Web build and full repository CI pass.
+- [ ] Manual browser acceptance covers desktop and narrow viewport layouts.
+
+## Delivery status
+
+P2.1 implementation is in progress on `workbench/p2-task-lifecycle`. P2.2–P2.4 remain planned and must not be described as implemented until their acceptance gates pass.
