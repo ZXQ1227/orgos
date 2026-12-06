@@ -2,6 +2,7 @@
 
 import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
+import Link from "next/link";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
