@@ -535,6 +535,18 @@ async def process_extraction_job(
         # Identity revocation is likewise checked at the commit boundary, so
         # its shared subject lock is held only for the short persistence phase.
         await assert_identity_active(provenance, session, job.organization_id)
+        binding = await session.scalar(select(ExperienceOwnerBinding).where(
+            ExperienceOwnerBinding.organization_id == job.organization_id,
+            ExperienceOwnerBinding.owner_issuer == job.owner_issuer,
+            ExperienceOwnerBinding.owner_subject_id == job.owner_subject_id,
+        ).with_for_update())
+        if (
+            binding is None
+            or binding.status != "active"
+            or binding.user_agent_id != job.owner_agent_id
+            or job.owner_model != "user_agent"
+        ):
+            raise WorkerDelegationRevoked("The user_agent ownership binding was revoked or changed.")
         if not await _owns_live_lease(session, job_id, worker_id, lease_generation):
             raise RuntimeError("Experience extraction lease expired before commit.")
     except Exception as exc:
@@ -666,6 +678,8 @@ async def process_extraction_job(
         experience = await session.scalar(
             select(Experience).where(
                 Experience.organization_id == job.organization_id,
+                Experience.owner_model == job.owner_model,
+                Experience.owner_agent_id == job.owner_agent_id,
                 Experience.owner_issuer == job.owner_issuer,
                 Experience.owner_subject_id == job.owner_subject_id,
                 Experience.owner_actor_type == job.owner_actor_type,
