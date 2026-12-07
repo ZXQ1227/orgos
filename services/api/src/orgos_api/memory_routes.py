@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.memory_schemas import (
-    ExperienceOwnerBindingCreate, ExperienceOwnerBindingRead,
+    ExperienceOwnerBindingCreate, ExperienceOwnerBindingRead, ExperienceOwnerBindingRevoke,
     MemoryCreate, MemoryEvidenceRead, MemoryGrantCreate, MemoryGrantRevoke,
     MemoryLifecycleMutation, MemoryRead, MemorySearchResponse,
 )
@@ -114,10 +114,13 @@ async def post_experience_owner_binding(
     response_model=ExperienceOwnerBindingRead,
 )
 async def post_experience_owner_binding_revoke(
-    organization_id: UUID, session: AsyncSession = Depends(get_session),
+    organization_id: UUID, data: ExperienceOwnerBindingRevoke,
+    session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await revoke_experience_owner_binding(session, organization_id)
+    return await revoke_experience_owner_binding(
+        session, organization_id, data.expected_version, data.reason
+    )
 
 
 @router.post(
