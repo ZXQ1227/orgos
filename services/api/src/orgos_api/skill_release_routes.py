@@ -13,6 +13,7 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseChannelRead,
     SkillReleaseGrantCreate,
     SkillReleaseGrantRead,
+    SkillReleaseLifecycleEventRead,
     SkillReleasePublish,
     SkillReleasePublishResult,
     SkillReleasePrepare,
@@ -27,6 +28,7 @@ from orgos_api.skill_release_governance_service import (
     approve_release_publication,
     create_release_grant,
     list_release_grants,
+    list_release_lifecycle_events,
     publish_skill_release,
     revoke_release_grant,
 )
@@ -185,3 +187,15 @@ async def get_skill_release_channel(
 async def get_release_for_channel(session: AsyncSession, organization_id: UUID, release_id: UUID):
     from orgos_api.skill_release_governance_service import _require_release
     return await _require_release(session, organization_id, release_id)
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/lifecycle",
+    response_model=list[SkillReleaseLifecycleEventRead],
+)
+async def get_skill_release_lifecycle(
+    organization_id: UUID, release_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await list_release_lifecycle_events(session, organization_id, release_id)
