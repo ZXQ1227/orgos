@@ -1141,7 +1141,8 @@ class SkillCandidate(TimestampMixin, Base):
     __tablename__ = "skill_candidates"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'in_review', 'approved_for_evaluation', 'rejected', 'superseded', 'withdrawn')",
+            "status IN ('draft', 'in_review', 'approved_for_evaluation', "
+            "'rejected', 'superseded', 'withdrawn')",
             name="ck_skill_candidates_status",
         ),
         CheckConstraint(
