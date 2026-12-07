@@ -74,6 +74,9 @@ export default function CapabilityEvolutionPage() {
     if (!organizationId) return;
     setLoading(true);
     setError("");
+    setExperiences([]);
+    setCandidates([]);
+    setCandidateTotal(0);
     setSelectedExperience(null);
     setSelectedAssessment(null);
     try {
