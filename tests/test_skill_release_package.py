@@ -22,7 +22,11 @@ def sample_proposal():
             "required": True,
             "description": "Verified source references",
         }],
-        "steps": [{"kind": "instruction", "description": "Review source references"}],
+        "steps": [{
+            "kind": "instruction",
+            "description": "Review source references",
+            "tool_code": None,
+        }],
         "allowed_tool_codes": ["case.search"],
         "expected_output": {
             "format": "json",
