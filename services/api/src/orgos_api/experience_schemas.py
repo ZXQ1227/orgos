@@ -272,6 +272,17 @@ class SkillCandidateReviewGrantCreate(BaseModel):
         return self
 
 
+class SkillCandidateReviewGrantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reviewer_issuer: str
+    reviewer_subject_id: str
+    status: Literal["active", "revoked"]
+    created_at: datetime
+    revoked_at: datetime | None
+
+
 class SkillCandidateSupersede(SkillCandidateCommand):
     successor_candidate_id: UUID
 
