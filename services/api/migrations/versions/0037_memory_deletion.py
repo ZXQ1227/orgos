@@ -13,23 +13,21 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("""
-    DO $
-    DECLARE status_constraint text;
-    BEGIN
-        SELECT conname INTO status_constraint
+    bind = op.get_bind()
+    legacy_status_constraint = bind.execute(sa.text("""
+        SELECT conname
         FROM pg_constraint
         WHERE conrelid = 'memory_records'::regclass
           AND contype = 'c'
           AND pg_get_constraintdef(oid) LIKE '%active%'
           AND pg_get_constraintdef(oid) LIKE '%revoked%'
           AND pg_get_constraintdef(oid) LIKE '%archived%'
-          AND pg_get_constraintdef(oid) LIKE '%expired%';
-        IF status_constraint IS NOT NULL THEN
-            EXECUTE format('ALTER TABLE memory_records DROP CONSTRAINT %I', status_constraint);
-        END IF;
-    END $memory$;
-    """)
+          AND pg_get_constraintdef(oid) LIKE '%expired%'
+        LIMIT 1
+    """)).scalar_one_or_none()
+    if legacy_status_constraint:
+        op.drop_constraint(legacy_status_constraint, "memory_records", type_="check")
+
     op.create_check_constraint(
         "ck_memory_records_status",
         "memory_records",
