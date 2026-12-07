@@ -8,7 +8,6 @@ from sqlalchemy.exc import IntegrityError
 from orgos_api.api_authorization import authorize_api_request
 from orgos_api.candidate_evaluation_routes import router as candidate_evaluation_router
 from orgos_api.candidate_review_routes import router as candidate_review_router
-from orgos_api.skill_release_routes import router as skill_release_router
 from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
@@ -25,6 +24,7 @@ from orgos_api.planning_routes import router as planning_router
 from orgos_api.recovery_routes import router as recovery_router
 from orgos_api.routes import router as api_router
 from orgos_api.runtime_routes import router as runtime_router
+from orgos_api.skill_release_routes import router as skill_release_router
 from orgos_api.tool_routes import router as tool_router
 
 
