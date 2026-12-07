@@ -56,7 +56,9 @@ async def _active_user_binding(
     )
     if agent_id is not None:
         query = query.where(ExperienceOwnerBinding.user_agent_id == agent_id)
-    return await session.scalar(query)
+    # Serialize Memory creation/grant with ownership revocation. Under PostgreSQL READ COMMITTED,
+    # a waiter re-checks the active predicate after the competing transaction commits.
+    return await session.scalar(query.with_for_update())
 
 
 async def create_memory(
