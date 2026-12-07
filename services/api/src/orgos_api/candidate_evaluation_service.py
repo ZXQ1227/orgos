@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import and_, exists, or_, select
@@ -126,6 +126,7 @@ async def create_candidate_evaluation(
         raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
 
     evaluation = SkillCandidateEvaluation(
+        id=uuid4(),
         organization_id=organization_id,
         candidate_id=candidate.id,
         revision_id=revision.id,
@@ -167,7 +168,7 @@ async def create_candidate_evaluation(
         existing = await session.scalar(
             select(SkillCandidateEvaluation).where(
                 SkillCandidateEvaluation.organization_id == organization_id,
-                SkillCandidateEvaluation.candidate_id == candidate.id,
+                SkillCandidateEvaluation.candidate_id == candidate_id,
                 SkillCandidateEvaluation.idempotency_key == data.idempotency_key,
             )
         )
