@@ -211,12 +211,8 @@ def upgrade() -> None:
             ) THEN
                 RAISE EXCEPTION 'Skill Release package and provenance are immutable';
             END IF;
-            IF NEW.status <> OLD.status AND NOT (
-                (OLD.status = 'prepared' AND NEW.status IN ('published', 'revoked'))
-                OR (OLD.status = 'published' AND NEW.status IN ('deprecated', 'revoked'))
-                OR (OLD.status = 'deprecated' AND NEW.status = 'revoked')
-            ) THEN
-                RAISE EXCEPTION 'Invalid Skill Release lifecycle transition';
+            IF NEW.status <> OLD.status THEN
+                RAISE EXCEPTION 'Skill Release state transitions require the P3.5.2 governed command path';
             END IF;
             RETURN NEW;
         END;
