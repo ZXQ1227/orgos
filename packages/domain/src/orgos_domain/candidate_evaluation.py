@@ -59,6 +59,85 @@ def _synthetic_value(data_type: str) -> Any:
     }[data_type]
 
 
+
+def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
+    """Strip all Candidate-authored free text before the payload enters Sandbox."""
+    if not isinstance(proposal, dict):
+        raise ValueError("Candidate proposal must be a JSON object")
+    tool_codes = proposal.get("allowed_tool_codes", [])
+    if not isinstance(tool_codes, list) or not all(isinstance(code, str) for code in tool_codes):
+        tool_codes = []
+    tool_aliases = {code: f"tool_ref_{index}" for index, code in enumerate(tool_codes)}
+    required_inputs = proposal.get("required_inputs", [])
+    if not isinstance(required_inputs, list):
+        required_inputs = []
+    output = proposal.get("expected_output", {})
+    if not isinstance(output, dict):
+        output = {}
+    output_fields = output.get("fields", [])
+    if not isinstance(output_fields, list):
+        output_fields = []
+    steps = proposal.get("steps", [])
+    if not isinstance(steps, list):
+        steps = []
+
+    def safe_fields(items: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]]:
+        safe = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            data_type = item.get("data_type")
+            if not isinstance(name, str) or not isinstance(data_type, str):
+                continue
+            safe.append({
+                "name": name,
+                "data_type": data_type,
+                "required": item.get("required") is True,
+                "description": f"synthetic-{prefix}-description",
+                "enum_values": [],
+            })
+        return safe
+
+    safe_steps = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        kind = step.get("kind")
+        if not isinstance(kind, str):
+            kind = "invalid"
+        item = {"kind": kind, "description": "synthetic-step-description"}
+        if kind == "tool_reference":
+            code = step.get("tool_code")
+            item["tool_code"] = tool_aliases.get(code, "undeclared_tool_ref")
+        safe_steps.append(item)
+
+    def synthetic_list(name: str) -> list[str]:
+        values = proposal.get(name, [])
+        return [
+            f"synthetic-{name}-{index}"
+            for index, _ in enumerate(values if isinstance(values, list) else [])
+        ]
+
+    return {
+        "display_name": "Synthetic Candidate",
+        "purpose": "Synthetic evaluation projection",
+        "trigger_conditions": synthetic_list("trigger_conditions"),
+        "required_inputs": safe_fields(required_inputs, "input"),
+        "steps": safe_steps,
+        "allowed_tool_codes": list(tool_aliases.values()),
+        "expected_output": {
+            "format": output.get("format", "invalid"),
+            "fields": safe_fields(output_fields, "output"),
+        },
+        "failure_modes": synthetic_list("failure_modes"),
+        "stop_conditions": synthetic_list("stop_conditions"),
+        "escalation_conditions": synthetic_list("escalation_conditions"),
+        "limitations": synthetic_list("limitations"),
+        "excluded_scenarios": synthetic_list("excluded_scenarios"),
+    }
+
+
 def build_synthetic_fixtures(proposal: dict[str, Any]) -> list[dict[str, Any]]:
     """Build deterministic type-shaped fixture values; never use source/customer data."""
     inputs = {
