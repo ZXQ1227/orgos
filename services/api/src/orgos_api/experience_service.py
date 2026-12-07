@@ -73,7 +73,11 @@ def _experience_owner_filter(model, organization_id: UUID, actor: dict):
 
 def _current_human() -> dict:
     actor = current_actor_context.get()
-    if actor is None or actor.get("actor_type", "human") != "human":
+    if (
+        actor is None
+        or actor.get("actor_type", "human") != "human"
+        or actor.get("delegation") is not None
+    ):
         raise HTTPException(403, "Personal experiences require a human principal.")
     return actor
 
