@@ -90,6 +90,13 @@ async def get_or_create_evaluation_report(
         )
     )
     if existing is not None:
+        if (
+            existing.evaluation_result_hash != evaluation.result_hash
+            or existing.revision_id != evaluation.revision_id
+            or existing.candidate_content_hash != evaluation.candidate_content_hash
+            or digest(existing.report_json) != existing.report_hash
+        ):
+            raise HTTPException(503, "Persisted Evaluation Report integrity verification failed.")
         return existing
 
     revision = await session.scalar(
