@@ -229,7 +229,7 @@ export default function CapabilityEvolutionPage() {
                     <option value="superseded">已被替代</option>
                   </select>
                 </label>
-                <span>Candidate 是不可执行提案，不是已发布 Skill</span>
+                <span>Candidate 是不可执行提案，不是已发布 Skill；当前展示最近 100 条</span>
               </div>
               {loading ? <div className="empty">正在读取候选技能…</div> : visibleCandidates.length ? (
                 <div className="record-list">
@@ -239,7 +239,7 @@ export default function CapabilityEvolutionPage() {
                       <h3>{item.revision.proposal_json.display_name}</h3>
                       <p>{item.revision.proposal_json.purpose}</p>
                       <div className="record-meta"><span>来源经验 {item.experience_id.slice(0, 8)}</span><span>策略 {item.candidate_policy_version}</span><span>Agent {item.source_agent_id.slice(0, 8)}</span></div>
-                      <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>
+                      <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>\n                      <Link className="source-link" href={`/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`}>查看来源经验 →</Link>
                     </article>
                   ))}
                 </div>
@@ -296,7 +296,7 @@ export default function CapabilityEvolutionPage() {
         .status.pending_review,.status.in_review{background:#fff7e9;color:#9c6a27}
         .status.accepted,.status.approved_for_evaluation{background:#eff7f0;color:#477151}
         .status.rejected{background:#fff1ef;color:#b34f43}
-        .hash{display:block;margin-top:9px;color:#9aa59d;font-size:9px}
+        .hash{display:block;margin-top:9px;color:#9aa59d;font-size:9px}\n        .source-link{display:inline-block;margin-top:10px;font-size:10px;color:#426b4c;text-decoration:none}
         .empty{padding:42px 10px;text-align:center;color:#8b978e;font-size:12px}
         .error{background:#fff4f1;color:#a34c3f;padding:10px 12px;border-radius:8px;font-size:11px;margin:12px 0}
         .detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
