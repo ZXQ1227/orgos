@@ -26,7 +26,10 @@ from orgos_api.experience_service import (
 from orgos_api.identity_revocation import assert_identity_active, revoke_identity
 from orgos_api.memory_service import (
     _active_user_binding,
+    _canonical_content,
     revoke_experience_owner_binding,
+    revoke_memory_grant,
+    search_memories,
 )
 from orgos_api.models import (
     AgentInstance,
@@ -41,6 +44,8 @@ from orgos_api.models import (
     ExperienceOwnerBinding,
     IdentityRevocation,
     IdentitySubjectLock,
+    MemoryAccessGrant,
+    MemoryRecord,
     Organization,
     Role,
     SkillCandidate,
@@ -2983,3 +2988,152 @@ async def test_postgres_memory_owner_binding_revocation_waits_for_active_writer(
             )
             await cleanup.commit()
         await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_postgres_memory_grant_revocation_removes_record_from_subsequent_reads(
+    test_database_url: str,
+) -> None:
+    """A committed grant revocation is reflected by the next authorized SQL read."""
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, _ = await _seed_jobs(session_factory, count=1)
+    memory_id, grant_id = uuid4(), uuid4()
+    owner_subject = f"human:memory-owner-{uuid4().hex}"
+    grantee_subject = f"human:memory-grantee-{uuid4().hex}"
+    async with session_factory() as setup:
+        agent = await setup.scalar(
+            select(AgentInstance).where(
+                AgentInstance.organization_id == organization_id
+            )
+        )
+        assert agent is not None
+        content = {
+            "facts": ["authorized memory retrieval"],
+            "preferences": [],
+            "constraints": [],
+            "tags": ["grant-test"],
+        }
+        _, content_hash = _canonical_content(
+            content, title="Grant visibility", summary="Visible only while granted"
+        )
+        setup.add(MemoryRecord(
+            id=memory_id,
+            organization_id=organization_id,
+            scope="org_shared",
+            owner_agent_id=agent.id,
+            owner_issuer="orgos",
+            owner_subject_id=owner_subject,
+            memory_type="workflow",
+            title="Grant visibility",
+            summary="Visible only while granted",
+            content_json=content,
+            content_hash=content_hash,
+            status="active",
+            version=1,
+            created_by_type="human",
+            created_by_id=owner_subject,
+        ))
+        await setup.flush()
+        setup.add(MemoryAccessGrant(
+            id=grant_id,
+            organization_id=organization_id,
+            memory_id=memory_id,
+            grantee_issuer="orgos",
+            grantee_subject_id=grantee_subject,
+            granted_by_issuer="orgos",
+            granted_by_subject_id=owner_subject,
+        ))
+        await setup.commit()
+
+    grantee = {
+        "iss": "orgos",
+        "sub": grantee_subject,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [],
+        "permissions": ["org.read"],
+    }
+    owner = {
+        "iss": "orgos",
+        "sub": owner_subject,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [str(agent.id)],
+        "permissions": ["org.read", "org.write"],
+    }
+    try:
+        grantee_token = current_actor_context.set(grantee)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="authorized memory", limit=10
+                )
+                assert [item.id for item, _ in visible] == [memory_id]
+        finally:
+            current_actor_context.reset(grantee_token)
+
+        owner_token = current_actor_context.set(owner)
+        try:
+            async with session_factory() as revoker:
+                await revoke_memory_grant(
+                    revoker, organization_id, memory_id, grant_id,
+                    "PostgreSQL read consistency test",
+                )
+                await revoker.commit()
+        finally:
+            current_actor_context.reset(owner_token)
+
+        grantee_token = current_actor_context.set(grantee)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="authorized memory", limit=10
+                )
+                assert visible == []
+        finally:
+            current_actor_context.reset(grantee_token)
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryAccessGrant).where(
+                    MemoryAccessGrant.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryRecord).where(
+                    MemoryRecord.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
