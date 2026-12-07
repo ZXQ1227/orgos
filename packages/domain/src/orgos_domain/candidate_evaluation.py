@@ -109,7 +109,11 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
         item = {"kind": kind, "description": "synthetic-step-description"}
         if kind == "tool_reference":
             code = step.get("tool_code")
-            item["tool_code"] = tool_aliases.get(code, "undeclared_tool_ref")
+            item["tool_code"] = (
+                tool_aliases.get(code, "undeclared_tool_ref")
+                if isinstance(code, str)
+                else "undeclared_tool_ref"
+            )
         safe_steps.append(item)
 
     def synthetic_list(name: str) -> list[str]:
@@ -197,10 +201,14 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(field, dict) and isinstance(field.get("name"), str)
     ] if isinstance(output_fields, list) else []
     input_types_valid = inputs_valid and all(
-        isinstance(field.get("data_type"), str) and field.get("data_type") in _ALLOWED_DATA_TYPES for field in inputs
+        isinstance(field.get("data_type"), str)
+        and field.get("data_type") in _ALLOWED_DATA_TYPES
+        for field in inputs
     )
     output_types_valid = output_fields_valid and all(
-        isinstance(field.get("data_type"), str) and field.get("data_type") in _ALLOWED_DATA_TYPES for field in output_fields
+        isinstance(field.get("data_type"), str)
+        and field.get("data_type") in _ALLOWED_DATA_TYPES
+        for field in output_fields
     )
     output_format = output.get("format") if isinstance(output, dict) else None
     output_contract_valid = (
