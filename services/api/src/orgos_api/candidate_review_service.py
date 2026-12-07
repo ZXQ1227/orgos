@@ -16,6 +16,7 @@ from orgos_api.candidate_review_models import (
     SkillCandidateEvaluationReview,
 )
 from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
+from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_service import _verify_candidate_source
 from orgos_api.models import (
     AuditEvent,
@@ -106,7 +107,12 @@ async def get_or_create_evaluation_report(
             SkillCandidateRevision.candidate_id == candidate_id,
         )
     )
-    if revision is None or revision.content_hash != evaluation.candidate_content_hash:
+    if (
+        revision is None
+        or revision.content_hash != evaluation.candidate_content_hash
+        or canonical_candidate_proposal_hash(revision.proposal_json)
+        != evaluation.candidate_content_hash
+    ):
         raise HTTPException(409, "Evaluated Candidate revision integrity verification failed.")
     previous = None
     if evaluation.candidate_revision > 1:
@@ -117,8 +123,11 @@ async def get_or_create_evaluation_report(
                 SkillCandidateRevision.revision == evaluation.candidate_revision - 1,
             )
         )
-        if previous is None:
-            raise HTTPException(409, "Previous Candidate revision is unavailable.")
+        if (
+            previous is None
+            or canonical_candidate_proposal_hash(previous.proposal_json) != previous.content_hash
+        ):
+            raise HTTPException(409, "Previous Candidate revision integrity verification failed.")
 
     checks_result = await session.scalars(
         select(SkillCandidateEvaluationCheck).where(
@@ -299,6 +308,8 @@ async def create_evaluation_review(
     if (
         reviewed_revision is None
         or reviewed_revision.content_hash != evaluation.candidate_content_hash
+        or canonical_candidate_proposal_hash(reviewed_revision.proposal_json)
+        != evaluation.candidate_content_hash
         or (issuer, subject) == (
             reviewed_revision.created_by_issuer,
             reviewed_revision.created_by_subject_id,
