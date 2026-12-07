@@ -297,3 +297,81 @@ async def test_grant_revocation_locks_memory_then_grant_and_is_idempotent():
     finally:
         current_actor_context.reset(token)
 
+@pytest.mark.asyncio
+async def test_grantee_must_validate_evidence_without_receiving_reference_metadata():
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import verify_memory_evidence
+
+    owner_agent_id, grantee_agent_id = uuid4(), uuid4()
+    evidence = SimpleNamespace(
+        source_id=str(uuid4()), source_type="agent_run", source_hash="a" * 64,
+        created_at=datetime.now(UTC), source_agent_id=owner_agent_id,
+    )
+    item = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), owner_agent_id=owner_agent_id,
+        owner_issuer=None, owner_subject_id=None,
+    )
+
+    class Result:
+        def all(self):
+            return [evidence]
+
+    class Session:
+        async def scalars(self, statement):
+            return Result()
+        async def scalar(self, statement):
+            return SimpleNamespace(action_hash="b" * 64)
+
+    actor = {
+        "iss": "orgos", "sub": "agent:grantee", "actor_type": "agent",
+        "agent_ids": [str(grantee_agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    token = current_actor_context.set(actor)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await verify_memory_evidence(Session(), item)
+        assert exc.value.status_code == 409
+    finally:
+        current_actor_context.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_valid_grantee_evidence_is_verified_but_reference_metadata_is_hidden():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import verify_memory_evidence
+
+    owner_agent_id, grantee_agent_id = uuid4(), uuid4()
+    evidence = SimpleNamespace(
+        source_id=str(uuid4()), source_type="agent_run", source_hash="a" * 64,
+        created_at=datetime.now(UTC), source_agent_id=owner_agent_id,
+    )
+    item = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), owner_agent_id=owner_agent_id,
+        owner_issuer=None, owner_subject_id=None,
+    )
+
+    class Result:
+        def all(self):
+            return [evidence]
+
+    class Session:
+        async def scalars(self, statement):
+            return Result()
+        async def scalar(self, statement):
+            return SimpleNamespace(action_hash="a" * 64)
+
+    actor = {
+        "iss": "orgos", "sub": "agent:grantee", "actor_type": "agent",
+        "agent_ids": [str(grantee_agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    token = current_actor_context.set(actor)
+    try:
+        assert await verify_memory_evidence(Session(), item) == []
+    finally:
+        current_actor_context.reset(token)
+
