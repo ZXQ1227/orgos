@@ -23,6 +23,12 @@ type Report = {
       changes: Array<Record<string, unknown>>;
     };
     checks: Array<{ key: string; status: string; diagnostic_code: string }>;
+    source_provenance: {
+      experience_version: number;
+      experience_content_hash: string;
+      assessment_hash: string;
+      candidate_policy_version: string;
+    };
     limitations: string[];
   };
 };
@@ -58,6 +64,7 @@ export function CandidateEvaluationPanel({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [snapshotRefresh, setSnapshotRefresh] = useState(0);
 
   const base = `/organizations/${organizationId}/skill-candidates/${candidateId}`;
   const load = useCallback(async () => {
@@ -65,6 +72,7 @@ export function CandidateEvaluationPanel({
       const rows = await request<Evaluation[]>(`${base}/evaluations?limit=20`, "GET");
       setEvaluations(rows);
       setSelectedId(rows[0]?.id || "");
+      setSnapshotRefresh((value) => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "评估记录读取失败");
     }
@@ -98,7 +106,7 @@ export function CandidateEvaluationPanel({
     };
     void loadSnapshot();
     return () => { active = false; };
-  }, [base, selectedId]);
+  }, [base, selectedId, snapshotRefresh]);
 
   const startEvaluation = async () => {
     setBusy(true);
@@ -173,6 +181,11 @@ export function CandidateEvaluationPanel({
             <span>失败项：{report.report_json.summary.failed}</span>
             <span>Suite：{report.report_json.evaluation.suite_version}</span>
             <small className="hash">Report hash · {report.report_hash}</small>
+            <small>
+              来源 Experience v{report.report_json.source_provenance.experience_version}
+              · Assessment {report.report_json.source_provenance.assessment_hash.slice(0, 12)}…
+              · Policy {report.report_json.source_provenance.candidate_policy_version}
+            </small>
           </div>
           <div>
             <strong>检查明细</strong>
