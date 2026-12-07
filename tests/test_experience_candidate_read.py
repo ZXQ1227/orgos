@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import HTTPException
 import pytest
+from fastapi import HTTPException
 
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_read_routes import _list_item
