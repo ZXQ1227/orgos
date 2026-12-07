@@ -29,6 +29,7 @@ export default function PlanningPage() {
   const [goalId, setGoalId] = useState("");
   const [context, setContext] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [requestedPlanId, setRequestedPlanId] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,15 +48,19 @@ export default function PlanningPage() {
     ]);
     setGoals(g); setRoles(r); setPlans(p);
     setGoalId((current) => current || g[0]?.id || "");
-    setSelectedId((current) => current && p.some((item) => item.id === current) ? current : (p[0]?.id || ""));
-  }, []);
+    setSelectedId((current) => requestedPlanId && p.some((item) => item.id === requestedPlanId) ? requestedPlanId : (current && p.some((item) => item.id === current) ? current : (p[0]?.id || "")));
+    if (requestedPlanId && p.some((item) => item.id === requestedPlanId)) setRequestedPlanId("");
+  }, [requestedPlanId]);
 
   useEffect(() => {
     let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const requestedOrgId = params.get("orgId") || "";
+    setRequestedPlanId(params.get("proposalId") || "");
     api<Organization[]>("/organizations").then((items) => {
       if (!active) return;
       setOrganizations(items);
-      setOrgId(items[0]?.id || "");
+      setOrgId(items.find((item) => item.id === requestedOrgId)?.id || items[0]?.id || "");
     }).catch((e: Error) => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);

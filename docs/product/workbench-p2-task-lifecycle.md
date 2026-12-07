@@ -73,9 +73,50 @@ Route: `/tasks`.
 
 ## P2.4 — Operational governance
 
-- Bring pending approvals, blocked tasks, failed runs, recovery-required episodes, and unpriced usage into a consistent attention queue.
-- Add traceable links between Task, Dispatch Proposal, AgentRun, ToolCall, Recovery Episode, and Deliverable.
-- Keep all authorization, risk, approval, capacity, budget, and recovery decisions on the server.
+### Operations Inbox
+
+The Workbench adds one organization-scoped Operations Inbox as an attention and navigation surface. It aggregates actionable records from existing business domains; it is not a second task system and does not own source state.
+
+Initial item types:
+
+- **Approval:** pending PlanProposal approval, execution approval, and ToolCall approval.
+- **Dispatch:** pending AssignmentProposal confirmation and unassigned backlog tasks without a pending proposal.
+- **Task:** blocked and failed tasks, plus tasks in review awaiting deliverable acceptance.
+- **Execution:** failed AgentRuns.
+- **Recovery:** open ToolRecoveryCases requiring evidence or operator resolution.
+- **Cost:** terminal AgentRuns with attempts whose usage remains unpriced.
+
+Priority policy:
+
+- Critical: open recovery cases and high/critical-risk ToolCall approvals.
+- High: plan/dispatch/execution approvals, blocked or failed tasks, and failed runs.
+- Normal: unassigned backlog tasks.
+- Low: unpriced usage reconciliation.
+
+The API returns only controlled metadata and source references. It does not expose tool input/result JSON, recovery payloads, deliverable bodies, provider messages, or secrets. The global API guard requires organization-scoped `org.read`; category visibility is further permission-gated: `planning.approve`, `dispatch.approve` / `dispatch.recommend`, `execution.approve`, `tool.approve` (plus `tool.approve.high` for high/critical calls), and `tool.recovery.read`. `org.admin` and wildcard permissions satisfy these checks. Each source query is organization-scoped and bounded to 250 records. Task states (`backlog`, `blocked`, `failed`, `review`) are capped independently so backlog volume cannot hide higher-priority exceptions; pending dispatch proposals are excluded from unassigned-task candidates in SQL. The response declares `summary.is_complete=false` and lists capped sources if a source reaches that bound. The UI must not present a capped summary as a complete count.
+
+API contract:
+
+- `GET /organizations/{organization_id}/operations/inbox?limit=50&offset=0&category=approval&priority=high`
+- Response: `{ items, summary, total, limit, offset, has_more }`.
+- Pagination is bounded (1–100 per page; offset 0–10000); filters are category and priority.
+- Every item carries a stable source type/reference, organization-local destination URL, timestamp, priority, and action label.
+- Actions remain in their authoritative Workbench domains: Planning, Dispatch, Tasks, Execution, and Recovery. The inbox itself is read-only.
+
+Acceptance:
+
+- [x] Add organization-scoped inbox aggregation for plan approvals, dispatch proposals, unassigned tasks, blocked/failed tasks, execution approvals, failed runs, tool approvals, open recovery cases, and unpriced terminal runs.
+- [x] Add deterministic priority ordering, category/priority filters, bounded pagination, and truncation metadata.
+- [x] Add Operations Inbox navigation and responsive list/summary UI.
+- [x] Add integration tests for aggregation, filtering, pagination, sensitive-data exclusion, and organization isolation.
+- [ ] Browser-level acceptance of organization switching, filters, source hand-offs, empty/error states, and narrow viewport layout.
+- [ ] Validate that every source link opens the correct selected record in its owning Workbench domain.
+
+Authority boundaries:
+
+- The inbox is a read model. It does not approve plans, confirm dispatch, approve runs/tools, retry execution, resolve recovery, or modify budgets.
+- Existing domain APIs remain authoritative for permissions, risk, approvals, capacity, budgets, retry policy, and recovery authorization.
+- Role capability fit and priority scores do not grant execution or tool permissions.
 
 ## Explicit boundaries
 
@@ -99,10 +140,9 @@ Route: `/tasks`.
 
 ## Delivery status
 
-- P2.1 implementation is in PR #38 on `workbench/p2-task-lifecycle`; CI passed, PR remains Draft and unmerged.
-- P2.2 implementation is in progress on `workbench/p2-cross-surface-context`; code-level hand-off behavior is implemented, while browser-level acceptance remains open.
-- P2.3 implementation is in PR #40 on `workbench/p2-lifecycle-consistency-evidence`; status transition guards, evidence aggregation, pagination, and integration tests are implemented in the current draft. CI and browser acceptance remain open.
-- P2.4 remains planned and must not be described as implemented until its acceptance gates pass.
+- P2.1 PR #38, P2.2 PR #39, and P2.3 PR #40 are merged in sequence into `phase-ce-1/memory-experience-foundation`; their code-level implementation is in the current baseline. Browser-level acceptance for cross-surface hand-offs and timeline behavior remains open.
+- P2.3 full GitHub Actions run #47657798577 passed, including Python, Web, Desktop, and Compose smoke/E2E jobs.
+- P2.4 implementation is in Draft PR #42 on `workbench/p2-operations-inbox`; the first slice includes API/UI aggregation, source-domain deep links, and integration tests. CI and browser acceptance remain open.
 
 
 ### Timeline API contract

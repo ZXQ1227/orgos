@@ -43,6 +43,7 @@ async function api<T>(path:string, init?:RequestInit):Promise<T> {
 export default function ToolConsole() {
   const [orgs,setOrgs]=useState<Org[]>([]);
   const [orgId,setOrgId]=useState("");
+  const [requestedRecoveryId,setRequestedRecoveryId]=useState("");
   const [agents,setAgents]=useState<Agent[]>([]);
   const [runs,setRuns]=useState<Run[]>([]);
   const [tools,setTools]=useState<Tool[]>([]);
@@ -82,8 +83,11 @@ export default function ToolConsole() {
 
   useEffect(()=>{
     let live=true;
+    const params=new URLSearchParams(window.location.search);
+    const requestedOrgId=params.get("orgId")||"";
+    setRequestedRecoveryId(params.get("recoveryCaseId")||"");
     api<Org[]>("/organizations").then(rows=>{
-      if(!live)return;setOrgs(rows);setOrgId(rows[0]?.id||"");
+      if(!live)return;setOrgs(rows);setOrgId(rows.find(row=>row.id===requestedOrgId)?.id||rows[0]?.id||"");
     }).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});
     return()=>{live=false};
   },[]);
@@ -115,11 +119,11 @@ export default function ToolConsole() {
     let live=true;
     const load=()=>api<RecoveryCase[]>(`/organizations/${orgId}/tool-recovery/cases?status=open`,{
       headers:{"Authorization":"Bearer " + approvalToken},
-    }).then(rows=>{if(live){setRecoveryCases(rows);if(!selectedRecoveryId&&rows[0])setSelectedRecoveryId(rows[0].id)}})
+    }).then(rows=>{if(live){setRecoveryCases(rows);if(requestedRecoveryId&&rows.some(item=>item.id===requestedRecoveryId)){setSelectedRecoveryId(requestedRecoveryId);setRequestedRecoveryId("")}else if(!selectedRecoveryId&&rows[0])setSelectedRecoveryId(rows[0].id)}})
       .catch(e=>{if(live)setError(e.message)});
     void load();const timer=window.setInterval(load,10000);
     return()=>{live=false;window.clearInterval(timer)};
-  },[orgId,approvalToken,selectedRecoveryId]);
+  },[orgId,approvalToken,selectedRecoveryId,requestedRecoveryId]);
 
   const grantMap=useMemo(()=>new Map(grants.map(g=>[g.tool_code,g])),[grants]);
   async function act(fn:()=>Promise<void>,message:string){
