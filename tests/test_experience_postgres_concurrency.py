@@ -3902,6 +3902,45 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         finally:
             current_actor_context.reset(reviewer_token)
 
+        from orgos_api.skill_release_models import SkillRelease
+        from orgos_api.skill_release_schemas import SkillReleaseCreate
+        from orgos_api.skill_release_service import create_skill_release
+
+        release_request = SkillReleaseCreate(
+            evaluation_id=evaluation_id,
+            expected_report_hash=report.report_hash,
+            idempotency_key=f"candidate-release-{uuid4().hex}",
+            release_notes="PostgreSQL integration release",
+        )
+        async with session_factory() as release_session:
+            release = await create_skill_release(
+                release_session, organization_id, candidate_id, release_request
+            )
+        async with session_factory() as release_replay_session:
+            release_replay = await create_skill_release(
+                release_replay_session, organization_id, candidate_id, release_request
+            )
+        assert release_replay.id == release.id
+        assert release.release_hash
+        assert release.release_payload["provenance"]["candidate_content_hash"] == (
+            release.candidate_content_hash
+        )
+        assert release.release_payload["tool_requirements"]["granted_tool_codes"] == []
+        assert release.release_payload["tool_requirements"]["execution_enabled"] is False
+        async with session_factory() as verify:
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillRelease)
+                    .where(SkillRelease.id == release.id)
+                    .values(release_payload={"tampered": True})
+                )
+            await verify.rollback()
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    delete(SkillRelease).where(SkillRelease.id == release.id)
+                )
+            await verify.rollback()
+
         async with session_factory() as owner_session:
             with pytest.raises(HTTPException) as blocked:
                 await create_candidate_evaluation(
