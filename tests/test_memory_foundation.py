@@ -375,3 +375,44 @@ async def test_valid_grantee_evidence_is_verified_but_reference_metadata_is_hidd
     finally:
         current_actor_context.reset(token)
 
+@pytest.mark.asyncio
+async def test_runtime_context_fails_closed_when_evidence_integrity_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from orgos_api import memory_context
+
+    memory = SimpleNamespace(
+        id=uuid4(), scope="org_shared", memory_type="decision",
+        title="Verified decision", summary="Must not enter context",
+        content_json={"facts": ["must not be injected"], "preferences": [], "constraints": [], "tags": []},
+        content_hash="a" * 64, version=1,
+    )
+
+    async def fake_search(*args, **kwargs):
+        return [(memory, 0.9)], 1
+
+    async def invalid_evidence(*args, **kwargs):
+        raise HTTPException(409, "Memory evidence is unavailable or has changed.")
+
+    monkeypatch.setattr(memory_context, "search_memories", fake_search)
+    monkeypatch.setattr(memory_context, "verify_memory_evidence", invalid_evidence)
+
+    class Session:
+        def __init__(self):
+            self.events = []
+        def add(self, item):
+            self.events.append(item)
+
+    session = Session()
+    run = SimpleNamespace(
+        organization_id=uuid4(), id=uuid4(), agent_id=uuid4(), task_id=uuid4()
+    )
+    with pytest.raises(HTTPException) as exc:
+        await memory_context.build_memory_context(
+            session, run,
+            {"title": "Verified decision", "description": "test", "acceptance_criteria": []},
+        )
+    assert exc.value.status_code == 409
+    assert session.events == []
+
