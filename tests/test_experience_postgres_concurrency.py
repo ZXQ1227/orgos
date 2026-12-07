@@ -24,6 +24,10 @@ from orgos_api.experience_service import (
     process_extraction_job,
 )
 from orgos_api.identity_revocation import assert_identity_active, revoke_identity
+from orgos_api.memory_service import (
+    _active_user_binding,
+    revoke_experience_owner_binding,
+)
 from orgos_api.models import (
     AgentInstance,
     AgentRun,
@@ -2847,3 +2851,135 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
             await cleanup.commit()
         await engine.dispose()
 
+
+
+@pytest.mark.asyncio
+async def test_postgres_memory_owner_binding_revocation_waits_for_active_writer(
+    test_database_url: str,
+) -> None:
+    """Binding revocation serializes behind a Memory write authorization lock."""
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, _ = await _seed_jobs(session_factory, count=1)
+    async with session_factory() as seed:
+        agent = await seed.scalar(
+            select(AgentInstance).where(
+                AgentInstance.organization_id == organization_id
+            )
+        )
+        assert agent is not None
+        subject = f"human:memory-lock-{uuid4().hex}"
+        seed.add(ExperienceOwnerBinding(
+            organization_id=organization_id,
+            owner_issuer="orgos",
+            owner_subject_id=subject,
+            user_agent_id=agent.id,
+            status="active",
+            adopt_legacy_experiences=False,
+            version=1,
+            created_by=subject,
+        ))
+        await seed.commit()
+
+    actor = {
+        "iss": "orgos",
+        "sub": subject,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [str(agent.id)],
+        "permissions": ["org.read", "org.write"],
+    }
+    actor_token = current_actor_context.set(actor)
+    writer_has_lock = asyncio.Event()
+    release_writer = asyncio.Event()
+    revocation_started = asyncio.Event()
+
+    async def hold_writer_lock() -> None:
+        async with session_factory() as writer:
+            async with writer.begin():
+                binding = await _active_user_binding(
+                    writer, organization_id, actor, agent.id
+                )
+                assert binding is not None
+                writer_has_lock.set()
+                await release_writer.wait()
+
+    async def revoke_binding() -> None:
+        await writer_has_lock.wait()
+        async with session_factory() as revoker:
+            async with revoker.begin():
+                revocation_started.set()
+                await revoke_experience_owner_binding(
+                    revoker, organization_id, expected_version=1,
+                    reason="PostgreSQL concurrency test",
+                )
+
+    writer_task = asyncio.create_task(hold_writer_lock())
+    revoke_task = asyncio.create_task(revoke_binding())
+    try:
+        await asyncio.wait_for(writer_has_lock.wait(), timeout=5)
+        await asyncio.wait_for(revocation_started.wait(), timeout=5)
+        await asyncio.sleep(0.1)
+        assert not revoke_task.done(), (
+            "Binding revocation must wait while a Memory writer holds the row lock"
+        )
+        release_writer.set()
+        await asyncio.wait_for(writer_task, timeout=5)
+        await asyncio.wait_for(revoke_task, timeout=5)
+
+        async with session_factory() as verify:
+            binding = await verify.scalar(
+                select(ExperienceOwnerBinding).where(
+                    ExperienceOwnerBinding.organization_id == organization_id,
+                    ExperienceOwnerBinding.owner_issuer == "orgos",
+                    ExperienceOwnerBinding.owner_subject_id == subject,
+                )
+            )
+            assert binding is not None
+            assert binding.status == "revoked"
+            assert binding.version == 2
+    finally:
+        release_writer.set()
+        for task in (writer_task, revoke_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(writer_task, revoke_task, return_exceptions=True)
+        current_actor_context.reset(actor_token)
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(ExperienceOwnerBinding).where(
+                    ExperienceOwnerBinding.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
