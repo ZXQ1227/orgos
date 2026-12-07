@@ -4,13 +4,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from pydantic import ValidationError
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
-
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.skill_release_models import SkillRelease
 from orgos_api.skill_release_schemas import SkillReleaseCreate
 from orgos_api.skill_release_service import _skill_code, create_skill_release
+from pydantic import ValidationError
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 
 def test_skill_release_request_requires_exact_report_hash_and_canonical_key():
