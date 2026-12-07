@@ -1408,6 +1408,56 @@ class SkillCandidateDecision(Base):
     )
 
 
+class SkillCandidateReviewGrant(Base):
+    """Owner-issued, revocable delegation allowing one named human to review a Candidate."""
+
+    __tablename__ = "skill_candidate_review_grants"
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0 "
+            "AND length(trim(reviewer_issuer)) > 0 AND length(trim(reviewer_subject_id)) > 0 "
+            "AND (owner_issuer <> reviewer_issuer OR owner_subject_id <> reviewer_subject_id)",
+            name="ck_skill_candidate_review_grants_distinct_humans",
+        ),
+        CheckConstraint(
+            "(status = 'active' AND revoked_at IS NULL AND revoked_by_issuer IS NULL "
+            "AND revoked_by_subject_id IS NULL) OR "
+            "(status = 'revoked' AND revoked_at IS NOT NULL "
+            "AND revoked_by_issuer IS NOT NULL AND revoked_by_subject_id IS NOT NULL)",
+            name="ck_skill_candidate_review_grants_revocation",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_review_grants_candidate",
+        ),
+        UniqueConstraint(
+            "organization_id", "candidate_id", "reviewer_issuer", "reviewer_subject_id",
+            name="uq_skill_candidate_review_grants_reviewer",
+        ),
+        Index(
+            "ix_skill_candidate_review_grants_active",
+            "organization_id", "candidate_id", "status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    reviewer_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    reviewer_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_issuer: Mapped[str | None] = mapped_column(String(120))
+    revoked_by_subject_id: Mapped[str | None] = mapped_column(String(200))
+
+
 class SkillCandidatePolicy(TimestampMixin, Base):
     """Immutable organization-scoped eligibility thresholds with governed status."""
 
