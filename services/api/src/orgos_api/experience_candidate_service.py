@@ -30,8 +30,8 @@ from orgos_api.models import (
     ExperienceAssessment,
     SkillCandidate,
     SkillCandidateDecision,
-    SkillCandidateRevision,
     SkillCandidateReviewGrant,
+    SkillCandidateRevision,
 )
 
 
@@ -624,7 +624,10 @@ async def submit_skill_candidate(
                 SkillCandidateRevision.revision == candidate.current_revision,
             )
         )
-        if revision is None or canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
+        if (
+            revision is None
+            or canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash
+        ):
             raise HTTPException(409, "Candidate revision integrity verification failed.")
         SkillCandidateProposal.model_validate(revision.proposal_json)
         await _verify_candidate_source(session, candidate)
@@ -769,7 +772,10 @@ async def supersede_skill_candidate(
         await session.rollback()
         if isinstance(exc, HTTPException):
             raise
-        raise HTTPException(409, "Candidate supersede conflicted with an invalid source or concurrent command.") from exc
+        raise HTTPException(
+            409,
+            "Candidate supersede conflicted with an invalid source or concurrent command.",
+        ) from exc
 
 
 async def grant_candidate_reviewer(
