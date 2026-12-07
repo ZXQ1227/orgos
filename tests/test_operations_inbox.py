@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -126,7 +126,7 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
                     acceptance_criteria=[],
                     risk_level="low",
                     required_capabilities=[],
-                    updated_at=datetime.now(timezone.utc) + timedelta(seconds=index),
+                    updated_at=datetime.now(UTC) + timedelta(seconds=index),
                 )
                 for index in range(251)
             ])
@@ -265,8 +265,14 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
         "failed_run",
         "tool_approval",
         "recovery_required",
-        "unpriced_usage",
     }.issubset(kinds)
+    # Low-priority cost items can be pushed past the first page by a large
+    # backlog; verify them through the dedicated cost filter instead.
+    cost_response = client.get(
+        f"/api/v1/organizations/{org_id}/operations/inbox?category=cost"
+    )
+    assert cost_response.status_code == 200, cost_response.text
+    assert "unpriced_usage" in {item["kind"] for item in cost_response.json()["items"]}
     assert payload["summary"]["critical"] >= 2
     assert payload["summary"]["total"] >= len(kinds)
     assert "never return" not in response.text
