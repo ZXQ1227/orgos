@@ -80,3 +80,39 @@ def test_delegated_agent_query_is_scoped_to_its_agent_and_active_lifecycle():
     assert "memory_records.owner_agent_id" in sql
     assert "memory_records.status" in sql
     assert "memory_records.expires_at" in sql
+
+
+@pytest.mark.asyncio
+async def test_runtime_memory_context_is_bounded_and_audited(monkeypatch):
+    from types import SimpleNamespace
+    from orgos_api import memory_context
+
+    memory = SimpleNamespace(
+        id=uuid4(), scope="agent_private", memory_type="workflow",
+        title="Research workflow", summary="S" * 1200,
+        content_json={"facts": ["F" * 240], "preferences": [], "constraints": [], "tags": []},
+        content_hash="a" * 64, version=3,
+    )
+    async def fake_search(*args, **kwargs):
+        return [(memory, 0.75)], 1
+    async def fake_evidence(*args, **kwargs):
+        return []
+    monkeypatch.setattr(memory_context, "search_memories", fake_search)
+    monkeypatch.setattr(memory_context, "verify_memory_evidence", fake_evidence)
+
+    class Session:
+        def __init__(self):
+            self.events = []
+        def add(self, item):
+            self.events.append(item)
+
+    session = Session()
+    run = SimpleNamespace(organization_id=uuid4(), id=uuid4(), agent_id=uuid4(), task_id=uuid4())
+    result = await memory_context.build_memory_context(
+        session, run, {"title": "Research workflow", "description": "workflow", "acceptance_criteria": []}
+    )
+    assert len(result) == 1
+    assert len(result[0]["summary"]) == 800
+    assert result[0]["memory_id"] == str(memory.id)
+    assert session.events[0].action == "memory.context_retrieved"
+    assert "tool_input" not in result[0]
