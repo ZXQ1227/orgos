@@ -20,10 +20,21 @@ type Candidate = {
     content_hash: string; created_at: string };
 };
 type CandidatePage = { items: Candidate[]; total: number; limit: number; offset: number; has_more: boolean };
-type Assessment = { id: string; score: number; integrity_status: string; assessed_at: string };
+type Assessment = { id: string; score: number; integrity_status: string; assessed_at: string; dimension_scores_json: Record<string, number>; signals_json: Record<string, unknown> };
 
 async function api<T>(path: string): Promise<T> {
   const response = await apiFetch(`/api/orgos/api/v1${path}`, { cache: "no-store" });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
+  return body as T;
+}
+
+async function mutate<T>(path: string, method: "POST", payload?: unknown): Promise<T> {
+  const response = await apiFetch(`/api/orgos/api/v1${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
   return body as T;
@@ -55,7 +66,7 @@ export default function CapabilityEvolutionPage() {
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);\n  const [decisionReason, setDecisionReason] = useState("");\n  const [archiveReason, setArchiveReason] = useState("");\n  const [mutationBusy, setMutationBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -128,6 +139,67 @@ export default function CapabilityEvolutionPage() {
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "经验详情读取失败"); });
     return () => { active = false; };
   }, [orgId, selectedExperienceId, refreshKey]);
+
+  const decideExperience = async (decision: "accept" | "reject") => {
+    if (!selectedExperience || mutationBusy) return;
+    if (decision === "reject" && !decisionReason.trim()) {
+      setError("拒绝经验前请填写原因。");
+      return;
+    }
+    setMutationBusy(true);
+    setError("");
+    try {
+      const updated = await mutate<Experience>(
+        `/organizations/${orgId}/experiences/${selectedExperience.id}/decision`,
+        "POST",
+        { decision, reason: decisionReason.trim() || undefined, expected_version: selectedExperience.version },
+      );
+      setSelectedExperience(updated);
+      setDecisionReason("");
+      setRefreshKey((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "经验审核失败");
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
+  const runAssessment = async () => {
+    if (!selectedExperience || mutationBusy || selectedExperience.status !== "accepted") return;
+    setMutationBusy(true);
+    setError("");
+    try {
+      const result = await mutate<Assessment>(
+        `/organizations/${orgId}/experiences/${selectedExperience.id}/assessments`,
+        "POST",
+      );
+      setSelectedAssessment(result);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "质量评估失败");
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
+  const archiveExperience = async () => {
+    if (!selectedExperience || mutationBusy || !archiveReason.trim()) return;
+    setMutationBusy(true);
+    setError("");
+    try {
+      const updated = await mutate<Experience>(
+        `/organizations/${orgId}/experiences/${selectedExperience.id}/archive`,
+        "POST",
+        { reason: archiveReason.trim(), expected_version: selectedExperience.version },
+      );
+      setSelectedExperience(updated);
+      setArchiveReason("");
+      setRefreshKey((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "归档经验失败");
+    } finally {
+      setMutationBusy(false);
+    }
+  };
 
   const currentOrg = organizations.find((item) => item.id === orgId);
   const visibleExperiences = useMemo(() => experiences.filter((item) =>
@@ -264,7 +336,43 @@ export default function CapabilityEvolutionPage() {
               <span>源 Run：{selectedExperience.source_run_id}</span>
               <span>内容哈希：{selectedExperience.content_hash.slice(0, 20)}…</span>
             </div>
-            {selectedAssessment && <div className="assessment">最近一次质量评估：{selectedAssessment.score}/100 · 完整性 {selectedAssessment.integrity_status}</div>}
+            {selectedAssessment ? (
+              <div className="assessment">
+                <strong>质量评估：{selectedAssessment.score}/100</strong>
+                <span>完整性：{selectedAssessment.integrity_status}</span>
+                <span>评估时间：{new Date(selectedAssessment.assessed_at).toLocaleString()}</span>
+                <div className="assessment-dimensions">
+                  {Object.entries(selectedAssessment.dimension_scores_json || {}).map(([name, score]) => (
+                    <span key={name}>{name}：{score}</span>
+                  ))}
+                </div>
+              </div>
+            ) : selectedExperience.status === "accepted" ? (
+              <div className="action-panel">
+                <p>该经验已接受，可以生成不可变的确定性质量评估快照。</p>
+                <button disabled={mutationBusy} onClick={() => void runAssessment()}>{mutationBusy ? "处理中…" : "运行质量评估"}</button>
+              </div>
+            ) : null}
+            {selectedExperience.status === "pending_review" && (
+              <div className="action-panel">
+                <label>审核意见（拒绝时必填）
+                  <textarea value={decisionReason} maxLength={2000} onChange={(event) => setDecisionReason(event.target.value)} placeholder="记录接受或拒绝的依据，最多 2000 字" />
+                </label>
+                <div className="action-buttons">
+                  <button disabled={mutationBusy} onClick={() => void decideExperience("accept")}>接受经验</button>
+                  <button className="danger" disabled={mutationBusy || !decisionReason.trim()} onClick={() => void decideExperience("reject")}>拒绝经验</button>
+                </div>
+                <small>审核基于当前版本 v{selectedExperience.version}；若期间发生并发修改，服务端会拒绝过期操作。</small>
+              </div>
+            )}
+            {selectedExperience.status === "accepted" && (
+              <div className="action-panel archive-panel">
+                <label>归档原因
+                  <textarea value={archiveReason} maxLength={2000} onChange={(event) => setArchiveReason(event.target.value)} placeholder="说明为什么不再将该经验作为当前有效参考" />
+                </label>
+                <button className="danger" disabled={mutationBusy || !archiveReason.trim()} onClick={() => void archiveExperience()}>归档经验</button>
+              </div>
+            )}
             <h3>Evidence References</h3>
             {selectedExperience.evidence.map((item) => <div className="evidence" key={item.id}><span>{item.source_type}</span><code>{item.source_id}</code><code>{item.source_hash.slice(0, 20)}…</code></div>)}
           </section>
