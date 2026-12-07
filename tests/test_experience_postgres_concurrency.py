@@ -3902,6 +3902,53 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         finally:
             current_actor_context.reset(reviewer_token)
 
+        from orgos_api.skill_release_models import SkillRelease
+        from orgos_api.skill_release_schemas import SkillReleasePrepare
+        from orgos_api.skill_release_service import (
+            prepare_skill_release,
+            verify_skill_release_integrity,
+        )
+
+        release_request = SkillReleasePrepare(
+            expected_revision=1,
+            expected_report_hash=report.report_hash,
+            idempotency_key=f"skill-release-prepare-{uuid4().hex}",
+        )
+        async with session_factory() as release_session:
+            prepared_release = await prepare_skill_release(
+                release_session,
+                organization_id,
+                candidate_id,
+                evaluation_id,
+                release_request,
+            )
+        async with session_factory() as release_replay_session:
+            release_replay = await prepare_skill_release(
+                release_replay_session,
+                organization_id,
+                candidate_id,
+                evaluation_id,
+                release_request,
+            )
+        assert release_replay.id == prepared_release.id
+        assert prepared_release.status == "prepared"
+        assert prepared_release.release_version == "1.0.0"
+        assert prepared_release.package_hash
+        assert prepared_release.manifest_json["approval"]["decision"] == "approved_for_release"
+        assert prepared_release.manifest_json["execution_policy"]["tool_grants"] == "none"
+        verify_skill_release_integrity(prepared_release)
+        async with session_factory() as verify:
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillRelease)
+                    .where(SkillRelease.id == prepared_release.id)
+                    .values(package_bytes=b"tampered")
+                )
+            await verify.rollback()
+            persisted_candidate = await verify.get(SkillCandidate, candidate_id)
+            assert persisted_candidate is not None
+            assert persisted_candidate.status == "approved_for_evaluation"
+
         async with session_factory() as owner_session:
             with pytest.raises(HTTPException) as blocked:
                 await create_candidate_evaluation(
