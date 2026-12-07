@@ -164,6 +164,7 @@ class SkillReleasePublicationApproval(Base):
     invalidated_by_subject_id: Mapped[str | None] = mapped_column(String(200))
     invalidation_reason: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class SkillReleaseChannel(Base):
