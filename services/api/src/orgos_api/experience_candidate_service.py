@@ -750,9 +750,10 @@ async def supersede_skill_candidate(
         raise HTTPException(409, "Successor Candidate must belong to the same owner and source Agent.")
     if not (data.reason or "").strip():
         raise HTTPException(422, "A supersede reason is required.")
-    candidate.status = "superseded"
-    candidate.superseded_by_candidate_id = successor.id
     try:
+        await _verify_candidate_source(session, successor)
+        candidate.status = "superseded"
+        candidate.superseded_by_candidate_id = successor.id
         await _record_command(
             session, candidate, (issuer, subject, actor_type), "superseded",
             data.idempotency_key, request_hash, data.reason,
