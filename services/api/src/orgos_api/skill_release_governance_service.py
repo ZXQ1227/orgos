@@ -482,6 +482,13 @@ async def _invalidate_pending_publication_approvals(
         approval.invalidated_by_issuer = issuer
         approval.invalidated_by_subject_id = subject
         approval.invalidation_reason = reason
+        session.add(AuditEvent(
+            organization_id=organization_id, actor_type="human",
+            actor_id=_actor_hash(issuer, subject),
+            action="skill_release.publication_approval_invalidated",
+            aggregate_type="skill_release_publication_approval", aggregate_id=approval.id,
+            payload={"release_id": str(release_id), "reason": reason},
+        ))
 
 
 async def _revoke_active_release_grants(
@@ -501,6 +508,13 @@ async def _revoke_active_release_grants(
         grant.revoked_at = now
         grant.revoked_by_issuer = issuer
         grant.revoked_by_subject_id = subject
+        session.add(AuditEvent(
+            organization_id=organization_id, actor_type="human",
+            actor_id=_actor_hash(issuer, subject),
+            action="skill_release.governance_grant_revoked",
+            aggregate_type="skill_release_governance_grant", aggregate_id=grant.id,
+            payload={"release_id": str(release_id), "permission": grant.permission},
+        ))
 
 
 async def deprecate_skill_release(
