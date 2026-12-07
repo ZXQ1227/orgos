@@ -6,6 +6,7 @@ import pytest
 from orgos_domain.candidate_evaluation import (
     SUITE_DEFINITION,
     SUITE_VERSION,
+    build_evaluation_projection,
     build_synthetic_fixtures,
     digest,
     evaluate_candidate_payload,
@@ -63,6 +64,28 @@ def test_candidate_evaluation_suite_is_versioned_and_hash_stable():
         "provider_calls_enabled": False,
         "side_effects_enabled": False,
     }
+
+
+
+def test_sandbox_projection_contains_no_candidate_authored_free_text():
+    proposal = _proposal()
+    proposal["display_name"] = "PRIVATE-CUSTOMER-NAME"
+    proposal["purpose"] = "PRIVATE-CASE-DESCRIPTION"
+    proposal["trigger_conditions"] = ["PRIVATE-TRIGGER-TEXT"]
+    proposal["steps"][0]["description"] = "PRIVATE-STEP-TEXT"
+    proposal["failure_modes"] = ["PRIVATE-FAILURE-TEXT"]
+    projection = build_evaluation_projection(proposal)
+    serialized = json.dumps(projection)
+    for private_text in (
+        "PRIVATE-CUSTOMER-NAME",
+        "PRIVATE-CASE-DESCRIPTION",
+        "PRIVATE-TRIGGER-TEXT",
+        "PRIVATE-STEP-TEXT",
+        "PRIVATE-FAILURE-TEXT",
+    ):
+        assert private_text not in serialized
+    result = evaluate_candidate_payload({"proposal": projection, "suite": SUITE_DEFINITION})
+    assert result["status"] == "passed"
 
 
 def test_synthetic_fixtures_are_generated_from_contract_types_only():
@@ -223,6 +246,7 @@ def test_evaluation_identity_signature_and_nonce_are_one_shot(monkeypatch, tmp_p
         "payload": claims,
         "signature": base64.urlsafe_b64encode(signature).decode().rstrip("="),
     }
-    assert identity.verify_and_consume_evaluation(envelope, payload)["evaluation_id"] == claims["evaluation_id"]
+    verified = identity.verify_and_consume_evaluation(envelope, payload)
+    assert verified["evaluation_id"] == claims["evaluation_id"]
     with pytest.raises(identity.SandboxIdentityError):
         identity.verify_and_consume_evaluation(envelope, payload)
