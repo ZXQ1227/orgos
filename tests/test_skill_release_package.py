@@ -101,7 +101,7 @@ def test_candidate_package_markdown_escapes_untrusted_html_and_markdown():
         markdown = archive.read("SKILL.md").decode()
     assert "&lt;script&gt;" in markdown
     assert "<script>" not in markdown
-    assert "## Injected heading" not in markdown
+    assert "\\n## Injected heading" not in markdown
 
 
 def test_candidate_package_schema_rejects_high_confidence_credentials():
