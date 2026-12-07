@@ -106,3 +106,30 @@ class MemorySearchResponse(BaseModel):
     items: list[MemoryRead]
     total: int
     authorization_filter_applied_before_ranking: Literal[True] = True
+
+class ExperienceOwnerBindingCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_agent_id: UUID
+    confirm_ownership: Literal[True]
+
+
+class ExperienceOwnerBindingRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    owner_issuer: str
+    owner_subject_id: str
+    user_agent_id: UUID
+    status: str
+    adopt_legacy_experiences: bool
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryGrantRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
