@@ -24,6 +24,21 @@ class SkillCandidateEvaluationReport(Base):
             ondelete="CASCADE",
             name="fk_candidate_evaluation_reports_evaluation",
         ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_candidate_evaluation_reports_candidate",
+        ),
+        ForeignKeyConstraint(
+            ["revision_id", "organization_id", "candidate_id", "candidate_revision"],
+            [
+                "skill_candidate_revisions.id", "skill_candidate_revisions.organization_id",
+                "skill_candidate_revisions.candidate_id", "skill_candidate_revisions.revision",
+            ],
+            ondelete="CASCADE",
+            name="fk_candidate_evaluation_reports_revision",
+        ),
         UniqueConstraint("evaluation_id", name="uq_candidate_evaluation_reports_evaluation"),
         UniqueConstraint(
             "id", "organization_id", "evaluation_id",
@@ -80,6 +95,21 @@ class SkillCandidateEvaluationReview(Base):
             ["skill_candidate_evaluations.id", "skill_candidate_evaluations.organization_id"],
             ondelete="CASCADE",
             name="fk_candidate_evaluation_reviews_evaluation",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_candidate_evaluation_reviews_candidate",
+        ),
+        ForeignKeyConstraint(
+            ["revision_id", "organization_id", "candidate_id", "candidate_revision"],
+            [
+                "skill_candidate_revisions.id", "skill_candidate_revisions.organization_id",
+                "skill_candidate_revisions.candidate_id", "skill_candidate_revisions.revision",
+            ],
+            ondelete="CASCADE",
+            name="fk_candidate_evaluation_reviews_revision",
         ),
         ForeignKeyConstraint(
             ["report_id", "organization_id", "evaluation_id"],
