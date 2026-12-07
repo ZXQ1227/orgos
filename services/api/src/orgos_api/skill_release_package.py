@@ -139,16 +139,18 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             if enums and item["data_type"] not in {"string", "integer", "number", "boolean"}:
                 raise ValueError(f"{field_name} enum_values are unsupported for this data type.")
             for enum in enums:
-                matches = (
-                    isinstance(enum, str) if item["data_type"] == "string"
-                    else isinstance(enum, int) and not isinstance(enum, bool)
-                    if item["data_type"] == "integer"
-                    else isinstance(enum, (int, float)) and not isinstance(enum, bool)
-                    if item["data_type"] == "number"
-                    else isinstance(enum, bool)
-                )
+                if item["data_type"] == "string":
+                    matches = isinstance(enum, str)
+                elif item["data_type"] == "integer":
+                    matches = isinstance(enum, int) and not isinstance(enum, bool)
+                elif item["data_type"] == "number":
+                    matches = isinstance(enum, (int, float)) and not isinstance(enum, bool)
+                else:
+                    matches = isinstance(enum, bool)
                 if not matches:
                     raise ValueError(f"{field_name} contains an enum value with the wrong type.")
+            if len({canonical_json(value) for value in enums}) != len(enums):
+                raise ValueError(f"{field_name} contains duplicate enum values.")
             names.append(item["name"])
         if len(names) != len(set(names)):
             raise ValueError(f"{field_name} contains duplicate field names.")
