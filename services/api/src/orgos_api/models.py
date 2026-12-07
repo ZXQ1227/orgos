@@ -629,6 +629,7 @@ class ExperienceOwnerBinding(TimestampMixin, Base):
     __tablename__ = "experience_owner_bindings"
     __table_args__ = (
         UniqueConstraint("organization_id", "owner_issuer", "owner_subject_id"),
+        Index("ix_experience_owner_bindings_agent_status", "organization_id", "user_agent_id", "status"),
         ForeignKeyConstraint(
             ["user_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],
@@ -749,7 +750,6 @@ class MemoryAccessGrant(Base):
             "(grantee_agent_id IS NOT NULL AND grantee_issuer IS NULL AND grantee_subject_id IS NULL) OR "
             "(grantee_agent_id IS NULL AND grantee_issuer IS NOT NULL AND grantee_subject_id IS NOT NULL)"
         ),
-        UniqueConstraint("id", "organization_id", name="uq_memory_access_grants_id_org"),
         Index("ix_memory_grants_target", "organization_id", "grantee_agent_id", "revoked_at"),
     )
 
@@ -879,6 +879,13 @@ class Experience(TimestampMixin, Base):
             "organization_id",
             "owner_issuer",
             "owner_subject_id",
+            "created_at",
+        ),
+        Index(
+            "ix_experiences_owner_agent_created",
+            "organization_id",
+            "owner_model",
+            "owner_agent_id",
             "created_at",
         ),
         Index("ix_experiences_agent_status", "organization_id", "source_agent_id", "status"),
