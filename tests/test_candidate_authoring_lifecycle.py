@@ -298,7 +298,7 @@ async def test_candidate_submit_promotes_only_current_draft_after_source_verific
 
 
 @pytest.mark.asyncio
-async def test_review_idempotent_replay_survives_later_grant_revocation(monkeypatch):
+async def test_review_grant_revocation_blocks_even_idempotent_replay(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -319,19 +319,21 @@ async def test_review_idempotent_replay_survives_later_grant_revocation(monkeypa
         "orgos_api.experience_candidate_service._locked_candidate_for_review",
         AsyncMock(return_value=(candidate, "orgos", "reviewer", "human")),
     )
-    monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._command_replay",
-        AsyncMock(return_value=candidate),
-    )
-    grant_check = AsyncMock()
+    grant_check = AsyncMock(side_effect=HTTPException(403, "Review grant revoked."))
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._require_active_review_grant",
         grant_check,
     )
-
-    result = await review_skill_candidate(
-        session, candidate.organization_id, candidate.id, data, data.decision
+    replay = AsyncMock(return_value=candidate)
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._command_replay",
+        replay,
     )
 
-    assert result is candidate
-    grant_check.assert_not_awaited()
+    with pytest.raises(HTTPException) as error:
+        await review_skill_candidate(
+            session, candidate.organization_id, candidate.id, data, data.decision
+        )
+
+    assert error.value.status_code == 403
+    replay.assert_not_awaited()
