@@ -777,15 +777,17 @@ class ExperienceExtractionJob(TimestampMixin, Base):
         UniqueConstraint("organization_id", "source_run_id", "extractor_version"),
         CheckConstraint("status IN ('queued', 'running', 'completed', 'failed', 'cancelled')"),
         CheckConstraint("attempt_count >= 0 AND max_attempts > 0"),
-        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')"),
+        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')", name="ck_experience_extraction_jobs_owner_model"),
         CheckConstraint(
             "(owner_model = 'legacy_human' AND owner_agent_id IS NULL) OR "
-            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)"
+            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)",
+            name="ck_experience_extraction_jobs_owner_model_agent",
         ),
         ForeignKeyConstraint(
             ["owner_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],
             ondelete="RESTRICT",
+            name="fk_experience_extraction_jobs_owner_agent_org",
         ),
         Index("ix_experience_jobs_claim", "status", "next_attempt_at", "created_at"),
         Index("ix_experience_jobs_lease", "status", "lease_expires_at"),
@@ -838,15 +840,17 @@ class Experience(TimestampMixin, Base):
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1"),
         CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
-        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')"),
+        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')", name="ck_experiences_owner_model"),
         CheckConstraint(
             "(owner_model = 'legacy_human' AND owner_agent_id IS NULL) OR "
-            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)"
+            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)",
+            name="ck_experiences_owner_model_agent",
         ),
         ForeignKeyConstraint(
             ["owner_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],
             ondelete="RESTRICT",
+            name="fk_experiences_owner_agent_org",
         ),
         UniqueConstraint("extraction_job_id", "fingerprint"),
         UniqueConstraint("id", "organization_id", name="uq_experiences_id_organization"),
