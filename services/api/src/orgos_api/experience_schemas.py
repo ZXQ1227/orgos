@@ -334,9 +334,6 @@ class SkillCandidateRead(BaseModel):
     experience_id: UUID
     assessment_id: UUID
     source_agent_id: UUID
-    owner_issuer: str
-    owner_subject_id: str
-    owner_actor_type: str
     source_experience_version: int = Field(ge=1)
     source_content_hash: str = Field(pattern="^[0-9a-f]{64}$")
     source_occurrence_set_hash: str = Field(pattern="^[0-9a-f]{64}$")
@@ -349,8 +346,5 @@ class SkillCandidateRead(BaseModel):
         pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded|withdrawn)$"
     )
     current_revision: int = Field(ge=1)
-    created_by_issuer: str
-    created_by_subject_id: str
-    created_by_actor_type: str = Field(pattern="^human$")
     created_at: datetime
     updated_at: datetime
