@@ -687,13 +687,13 @@ async def review_skill_candidate(
     candidate, issuer, subject, actor_type = await _locked_candidate_for_review(
         session, organization_id, candidate_id
     )
+    await _require_active_review_grant(session, candidate, issuer, subject)
     request_hash = _command_hash(decision, data)
     replay = await _command_replay(
         session, candidate, data.idempotency_key, request_hash, issuer, subject
     )
     if replay is not None:
         return replay
-    await _require_active_review_grant(session, candidate, issuer, subject)
     if candidate.current_revision != data.expected_revision:
         raise HTTPException(409, "Candidate revision is stale.")
     if decision == "reject" and not (data.reason or "").strip():
