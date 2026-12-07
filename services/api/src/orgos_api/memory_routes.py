@@ -6,12 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.memory_schemas import (
     ExperienceOwnerBindingCreate, ExperienceOwnerBindingRead,
-    MemoryCreate, MemoryGrantCreate, MemoryGrantRevoke, MemoryLifecycleMutation,
-    MemoryRead, MemorySearchResponse,
+    MemoryCreate, MemoryEvidenceRead, MemoryGrantCreate, MemoryGrantRevoke,
+    MemoryLifecycleMutation, MemoryRead, MemorySearchResponse,
 )
 from orgos_api.memory_service import (
     create_experience_owner_binding, create_memory, create_memory_grant,
-    mutate_memory, revoke_experience_owner_binding, revoke_memory_grant, search_memories,
+    mutate_memory, revoke_experience_owner_binding, revoke_memory_grant,
+    search_memories, verify_memory_evidence,
 )
 from orgos_api.services import require_organization
 
@@ -41,6 +42,10 @@ async def get_memories(
     for item, score in rows:
         payload = MemoryRead.model_validate(item).model_dump()
         payload["relevance_score"] = score
+        payload["evidence"] = [
+            MemoryEvidenceRead.model_validate(ref).model_dump()
+            for ref in await verify_memory_evidence(session, item)
+        ]
         items.append(MemoryRead.model_validate(payload))
     return {"items": items, "total": total}
 
