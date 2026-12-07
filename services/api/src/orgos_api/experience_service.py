@@ -250,6 +250,9 @@ async def decide_experience(
         raise HTTPException(409, "Experience version conflict.")
     if item.status != "pending_review":
         raise HTTPException(409, "Only pending experiences can be reviewed.")
+    normalized_reason = (reason or "").strip()
+    if decision == "reject" and not normalized_reason:
+        raise HTTPException(422, "A rejection reason is required.")
     item.status = "accepted" if decision == "accept" else "rejected"
     item.version += 1
     item.updated_at = datetime.now(UTC)
@@ -260,7 +263,7 @@ async def decide_experience(
         action=f"experience.{item.status}",
         aggregate_type="experience",
         aggregate_id=item.id,
-        payload={"reason": reason, "version": item.version},
+        payload={"reason": normalized_reason or None, "version": item.version},
     ))
     await session.commit()
     await session.refresh(item)
