@@ -36,6 +36,8 @@ class SkillReleaseRead(BaseModel):
     manifest_json: dict
     manifest_hash: str
     package_hash: str
+    attestation_json: dict
+    attestation_hash: str
     package_size: int
     candidate_content_hash: str
     evaluation_result_hash: str
