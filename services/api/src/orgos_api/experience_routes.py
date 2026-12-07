@@ -32,6 +32,7 @@ from orgos_api.experience_schemas import (
     SkillCandidateRevise,
     SkillCandidateSupersede,
     SkillCandidateReviewGrantCreate,
+    SkillCandidateReviewGrantRead,
 )
 from orgos_api.experience_service import (
     archive_experience,
@@ -297,6 +298,7 @@ async def post_skill_candidate_supersede(
 
 @router.post(
     "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants",
+    response_model=SkillCandidateReviewGrantRead,
     status_code=201,
 )
 async def post_skill_candidate_review_grant(
@@ -314,6 +316,7 @@ async def post_skill_candidate_review_grant(
 
 @router.post(
     "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants/{grant_id}/revoke",
+    response_model=SkillCandidateReviewGrantRead,
 )
 async def post_skill_candidate_review_grant_revoke(
     organization_id: UUID,
