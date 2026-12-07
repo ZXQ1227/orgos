@@ -655,6 +655,8 @@ async def review_skill_candidate(
             SkillCandidateReviewGrant.reviewer_subject_id == subject,
             SkillCandidateReviewGrant.status == "active",
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if grant is None:
         raise HTTPException(403, "This human reviewer has no active owner-issued review delegation.")
