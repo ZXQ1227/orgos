@@ -37,7 +37,7 @@ A passing Evaluation is evidence only. It is not approval to execute, install, p
 6. Failure Handling: failure modes exist and are non-empty.
 7. Escalation: escalation conditions, limitations, and excluded scenarios are present.
 
-No numeric score threshold is introduced. V1 is an explicit mandatory-check policy.
+No numeric score threshold is introduced. V1 is an explicit mandatory-check policy. Because a Candidate is still inert declarative data, V1 correctness means input/output contract consistency, trigger/step structure, schema conformance and declared safety controls. It does not claim to prove the semantic quality of free-text instructions or real-world task success. Those judgments belong in P3.4.4 human review; no LLM judge or live execution is introduced in this phase.
 
 ## Aggregate and worker lifecycle
 
