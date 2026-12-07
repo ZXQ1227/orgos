@@ -209,6 +209,30 @@ async def approve_release_publication(
 ) -> SkillReleasePublicationApproval:
     issuer, subject = _human()
     release = await _require_release(session, organization_id, release_id)
+    request_hash = digest({
+        "release_id": str(release_id), "release_hash": release.package_hash,
+        "action": data.action, "channel": data.channel,
+        "expected_channel_version": data.expected_channel_version,
+        "reason": data.reason, "expires_in_seconds": data.expires_in_seconds,
+        "approver_issuer": issuer, "approver_subject_id": subject,
+    })
+    existing = await session.scalar(
+        select(SkillReleasePublicationApproval).where(
+            SkillReleasePublicationApproval.organization_id == organization_id,
+            SkillReleasePublicationApproval.idempotency_key == data.idempotency_key,
+        )
+    )
+    if existing is not None:
+        if (
+            existing.release_id != release_id or existing.release_hash != release.package_hash
+            or existing.action != data.action or existing.channel != data.channel
+            or existing.expected_channel_version != data.expected_channel_version
+            or existing.approver_issuer != issuer or existing.approver_subject_id != subject
+            or existing.reason != data.reason or existing.request_hash != request_hash
+        ):
+            raise HTTPException(409, "Approval idempotency key was reused with a different request.")
+        return existing
+
     if release.status != "prepared":
         raise HTTPException(409, "Only a prepared Release can be approved for publication.")
     review = await session.scalar(
@@ -239,29 +263,6 @@ async def approve_release_publication(
     channel = await _ensure_channel(session, organization_id, release.skill_id, data.channel)
     if channel.version != data.expected_channel_version:
         raise HTTPException(409, "Release Channel version changed; refresh before approving.")
-    request_hash = digest({
-        "release_id": str(release_id), "release_hash": release.package_hash,
-        "action": data.action, "channel": data.channel,
-        "expected_channel_version": data.expected_channel_version,
-        "reason": data.reason, "expires_in_seconds": data.expires_in_seconds,
-        "approver_issuer": issuer, "approver_subject_id": subject,
-    })
-    existing = await session.scalar(
-        select(SkillReleasePublicationApproval).where(
-            SkillReleasePublicationApproval.organization_id == organization_id,
-            SkillReleasePublicationApproval.idempotency_key == data.idempotency_key,
-        )
-    )
-    if existing is not None:
-        if (
-            existing.release_id != release_id or existing.release_hash != release.package_hash
-            or existing.action != data.action or existing.channel != data.channel
-            or existing.expected_channel_version != data.expected_channel_version
-            or existing.approver_issuer != issuer or existing.approver_subject_id != subject
-            or existing.reason != data.reason or existing.request_hash != request_hash
-        ):
-            raise HTTPException(409, "Approval idempotency key was reused with a different request.")
-        return existing
     approval = SkillReleasePublicationApproval(
         id=uuid4(), organization_id=organization_id, release_id=release_id,
         release_hash=release.package_hash, action="publish", channel=data.channel,
