@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -42,6 +43,7 @@ async function api<T>(path:string, init?:RequestInit):Promise<T> {
 export default function ToolConsole() {
   const [orgs,setOrgs]=useState<Org[]>([]);
   const [orgId,setOrgId]=useState("");
+  const [requestedRecoveryId,setRequestedRecoveryId]=useState("");
   const [agents,setAgents]=useState<Agent[]>([]);
   const [runs,setRuns]=useState<Run[]>([]);
   const [tools,setTools]=useState<Tool[]>([]);
@@ -81,8 +83,11 @@ export default function ToolConsole() {
 
   useEffect(()=>{
     let live=true;
+    const params=new URLSearchParams(window.location.search);
+    const requestedOrgId=params.get("orgId")||"";
+    setRequestedRecoveryId(params.get("recoveryCaseId")||"");
     api<Org[]>("/organizations").then(rows=>{
-      if(!live)return;setOrgs(rows);setOrgId(rows[0]?.id||"");
+      if(!live)return;setOrgs(rows);setOrgId(rows.find(row=>row.id===requestedOrgId)?.id||rows[0]?.id||"");
     }).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});
     return()=>{live=false};
   },[]);
@@ -114,11 +119,11 @@ export default function ToolConsole() {
     let live=true;
     const load=()=>api<RecoveryCase[]>(`/organizations/${orgId}/tool-recovery/cases?status=open`,{
       headers:{"Authorization":"Bearer " + approvalToken},
-    }).then(rows=>{if(live){setRecoveryCases(rows);if(!selectedRecoveryId&&rows[0])setSelectedRecoveryId(rows[0].id)}})
+    }).then(rows=>{if(live){setRecoveryCases(rows);if(requestedRecoveryId&&rows.some(item=>item.id===requestedRecoveryId)){setSelectedRecoveryId(requestedRecoveryId);setRequestedRecoveryId("")}else if(!selectedRecoveryId&&rows[0])setSelectedRecoveryId(rows[0].id)}})
       .catch(e=>{if(live)setError(e.message)});
     void load();const timer=window.setInterval(load,10000);
     return()=>{live=false;window.clearInterval(timer)};
-  },[orgId,approvalToken,selectedRecoveryId]);
+  },[orgId,approvalToken,selectedRecoveryId,requestedRecoveryId]);
 
   const grantMap=useMemo(()=>new Map(grants.map(g=>[g.tool_code,g])),[grants]);
   async function act(fn:()=>Promise<void>,message:string){
@@ -220,16 +225,7 @@ export default function ToolConsole() {
   if(loading)return <main className="loading">正在加载工具控制台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
   const selectedRun=runs.find(r=>r.id===runId);
-  return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">TOOLS</span></div>
-      <div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setAgentId("");setRunId("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
-      <div className="nav-label">RUNTIME CONTROL</div>
-      <nav><a className="nav-item" href="/execution"><span>▶</span>执行控制台</a><a className="nav-item active" href="/tools"><span>⌘</span>工具与沙箱</a><a className="nav-item" href="/dispatch"><span>☷</span>调度工作台</a></nav>
-      <div className="sidebar-bottom"><span className="status-dot"/>Tool Runtime<small>Phase 2.4</small></div>
-    </aside>
-    <section className="main-panel">
-      <header className="topbar"><div><span className="breadcrumb">ORGOS / RUNTIME /</span>工具与沙箱</div><div className="topbar-right"><a className="text-button" href="/">← 公司工作台</a><a className="text-button" href="/execution">执行控制台</a></div></header>
+  return <WorkbenchShell activePath="/tools" workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setAgentId("");setRunId("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
       <div className="content">
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
@@ -317,6 +313,5 @@ export default function ToolConsole() {
           </article>)}
         </section>
       </div>
-    </section>
-  </main>;
+    </WorkbenchShell>;
 }

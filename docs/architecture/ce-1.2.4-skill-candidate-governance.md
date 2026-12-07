@@ -2,13 +2,13 @@
 
 ## Status
 
-CE-1.2.4.1 persistence foundation and bounded inert Proposal contract are implemented. The current branch also contains a pure, versioned Candidate Eligibility Policy contract and evaluator.
+CE-1.2.4.1 Candidate/Revision/Decision persistence, bounded inert Proposal contract, canonical proposal hashing, and the pure Eligibility Policy evaluator are present on the CE-1 base branch. The CE-2.1 policy-registry implementation branch adds organization-scoped policy persistence and governance commands in migration 0033.
 
 The policy evaluator is separate from Experience Assessment scoring. It requires an explicitly approved organization-scoped policy, a different human approver from the policy author, a supported scoring-policy version, a verified deterministic Assessment, an accepted and current Experience snapshot, matching content/occurrence hashes, owner identity match, and explicit recurrence/quality thresholds supplied by the approved policy. It returns stable rejection reason codes and has no persistence or capability-grant side effects.
 
-No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. The evaluator is not yet wired to a persistent policy registry or Candidate write API. Candidate creation therefore remains unavailable and fail-closed. Policy CRUD/approval persistence, transactional Candidate creation, idempotency, and review separation remain pending.
+No Candidate Policy is seeded or implicitly approved. A missing policy returns `candidate_policy_unconfigured`; draft/disabled policies are rejected. Migration 0033 adds immutable organization/version-scoped policy definitions, approval/disable decisions, database transition guards, and append-only decision updates. The service layer creates draft versions, requires a different human to approve, permits explicit disable with a reason, and resolves only an explicitly named approved version. There is no implicit default policy.
 
-CI run 1128 on commit `9e2ce16` passed Python, Web, Compose Smoke, and Desktop Package. The current policy-evaluator commit requires its own CI run.
+The CE-2.1 branch exposes organization-scoped Policy administration routes for draft creation, policy listing/detail, distinct-human approval, reasoned disable, and immutable decision-history reads. Mutating Policy routes require `experience.policy.manage` in addition to central token, revocation, and organization-scope checks. The CE-2.2 slice now adds an explicit human Candidate creation endpoint, a dedicated `experience.candidate.create` permission, durable organization-scoped idempotency keys, and a single transaction that locks the accepted Experience, explicitly named approved Policy, and exact Assessment before re-verifying the bounded occurrence/evidence snapshot. Candidate, immutable proposal revision, submitted decision, and audit event are committed together. Existing source/assessment hashes and policy version are captured; a disabled or missing policy, stale assessment, owner mismatch, or unverified evidence fails closed. Candidate creation does not grant capabilities or publish Skills. Review, evaluation, and release governance remain pending. The newest Candidate-creation CI run is queued/in progress; no full workflow pass is claimed yet.
 
 ## 1. Purpose and non-goals
 
@@ -133,7 +133,7 @@ Use composite organization foreign keys wherever parent/child tenant consistency
 
 Proposed routes, subject to API review:
 
-- `POST /organizations/{org}/experiences/{experience}/skill-candidates`: owner-only creation from a specific assessment; human confirmation and purpose required.
+- `POST /organizations/{org}/experiences/{experience}/candidates`: implemented owner-only creation from a specific assessment and explicitly approved Candidate Policy; requires a human proposal and idempotency key.
 - `GET /organizations/{org}/skill-candidates`: owner/source-Agent scoped list.
 - `GET /organizations/{org}/skill-candidates/{candidate}`: owner/source-Agent scoped detail and decision history.
 - `POST /organizations/{org}/skill-candidates/{candidate}/submit`: author submits an immutable revision for review.

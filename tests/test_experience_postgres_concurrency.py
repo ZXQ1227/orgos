@@ -16,6 +16,7 @@ from orgos_api.experience_fingerprint import (
     fingerprint_v2,
     normalize_pattern_v2,
 )
+from orgos_api.experience_schemas import SkillCandidateCreate
 from orgos_api.experience_service import (
     _finalize_job_with_fencing,
     claim_extraction_job,
@@ -39,6 +40,8 @@ from orgos_api.models import (
     Role,
     SkillCandidate,
     SkillCandidateDecision,
+    SkillCandidatePolicy,
+    SkillCandidatePolicyDecision,
     SkillCandidateRevision,
     Task,
 )
@@ -2479,6 +2482,8 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
                 created_by_issuer="orgos",
                 created_by_subject_id="human:candidate-author",
                 created_by_actor_type="human",
+                idempotency_key=f"legacy:{candidate_id}",
+                idempotency_request_hash="0" * 64,
             ))
             await session.flush()
             candidate_proposal = {"name": "Evidence summary", "steps": []}
@@ -2604,3 +2609,223 @@ async def test_postgres_skill_candidate_provenance_and_immutable_history(
             )
             await cleanup.commit()
         await engine.dispose()
+
+async def _seed_candidate_creation_context(session_factory, organization_id, job_id):
+    """Seed an accepted Experience, exact Assessment, and explicitly approved policy."""
+    async with session_factory() as session:
+        job = await session.get(ExperienceExtractionJob, job_id)
+        assert job is not None
+        experience = Experience(
+            organization_id=organization_id,
+            extraction_job_id=job.id,
+            source_run_id=job.source_run_id,
+            source_agent_id=job.source_agent_id,
+            owner_issuer=job.owner_issuer,
+            owner_subject_id=job.owner_subject_id,
+            owner_actor_type="human",
+            experience_type="execution_pattern",
+            title="Candidate concurrency target",
+            summary="Accepted source for Candidate creation concurrency",
+            details_json={"outcome": "completed"},
+            confidence=0.9,
+            status="accepted",
+            version=1,
+            fingerprint="d" * 64,
+            fingerprint_version=2,
+            content_hash="f" * 64,
+            extractor_version=job.extractor_version,
+        )
+        session.add(experience)
+        await session.flush()
+
+        assessment = ExperienceAssessment(
+            organization_id=organization_id,
+            experience_id=experience.id,
+            experience_version=1,
+            content_hash="f" * 64,
+            occurrence_set_hash="a" * 64,
+            assessment_schema_version=1,
+            scoring_policy_version="ce1-quality-v1",
+            assessment_type="deterministic",
+            assessment_hash="b" * 64,
+            score=77,
+            dimension_scores_json={},
+            signals_json={"occurrence_count": 2},
+            evidence_snapshot_json={},
+            integrity_status="verified",
+            assessed_by_type="system",
+            assessed_by_id="ce1-quality-engine",
+        )
+        policy = SkillCandidatePolicy(
+            id=uuid4(),
+            organization_id=organization_id,
+            version="candidate-concurrency-v1",
+            status="approved",
+            revision=2,
+            min_occurrences=1,
+            min_score=50,
+            allowed_scoring_policy_versions=["ce1-quality-v1"],
+            created_by_issuer="orgos",
+            created_by_subject_id="human:policy-author",
+            created_by_actor_type="human",
+            approved_by_issuer="orgos",
+            approved_by_subject_id="human:policy-reviewer",
+            approved_by_actor_type="human",
+        )
+        session.add_all([
+            assessment,
+            policy,
+            SkillCandidatePolicyDecision(
+                organization_id=organization_id,
+                policy_id=policy.id,
+                policy_version=policy.version,
+                policy_revision=2,
+                decision_type="approved",
+                reason=None,
+                actor_issuer="orgos",
+                actor_subject_id="human:policy-reviewer",
+                actor_type="human",
+            ),
+        ])
+        await session.commit()
+        return experience.id, assessment.id, job.source_agent_id, job.owner_subject_id
+
+
+def _candidate_creation_payload(assessment_id, idempotency_key, display_name="Evidence summary"):
+    return SkillCandidateCreate.model_validate({
+        "assessment_id": str(assessment_id),
+        "candidate_policy_version": "candidate-concurrency-v1",
+        "idempotency_key": idempotency_key,
+        "proposal": {
+            "display_name": display_name,
+            "purpose": "Summarize verified evidence for human review",
+            "trigger_conditions": ["A case has verified evidence"],
+            "required_inputs": [],
+            "steps": [
+                {"kind": "instruction", "description": "Review verified evidence"},
+                {"kind": "human_review", "description": "Require human confirmation"},
+            ],
+            "allowed_tool_codes": [],
+            "expected_output": {
+                "format": "json",
+                "fields": [{
+                    "name": "summary",
+                    "data_type": "string",
+                    "required": True,
+                    "description": "Evidence summary",
+                }],
+            },
+            "failure_modes": ["Evidence is unavailable"],
+            "stop_conditions": ["Evidence integrity cannot be verified"],
+            "escalation_conditions": ["Conflicting evidence is found"],
+            "limitations": ["Does not make enforcement decisions"],
+            "excluded_scenarios": ["Unverified evidence"],
+        },
+    })
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_candidate_creation_is_idempotent(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent same-key requests create exactly one Candidate aggregate."""
+    from orgos_api import experience_candidate_service as candidate_service
+
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id, assessment_id, agent_id, owner_subject_id = (
+        await _seed_candidate_creation_context(session_factory, organization_id, job_ids[0])
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "load_assessment_snapshot",
+        AsyncMock(return_value={
+            "experience_version": 1,
+            "content_hash": "f" * 64,
+            "expected_outcome": "completed",
+            "occurrences": [{"id": "occurrence-1"}, {"id": "occurrence-2"}],
+            "evidence": [{"id": "evidence-1", "verification_status": "verified"}],
+        }),
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "evaluate_experience_quality",
+        lambda **_: {
+            **_assessment_result(),
+            "signals_json": {"contradictions": [], "occurrence_count": 2},
+        },
+    )
+    idempotency_key = f"candidate-{uuid4().hex}"
+    data = _candidate_creation_payload(assessment_id, idempotency_key)
+    actor_token = current_actor_context.set({
+        "iss": "orgos",
+        "sub": owner_subject_id,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [str(agent_id)],
+        "permissions": ["experience.candidate.create"],
+    })
+
+    async def submit():
+        async with session_factory() as session:
+            return await candidate_service.create_skill_candidate(
+                session, organization_id, experience_id, data
+            )
+
+    try:
+        results = await asyncio.gather(
+            submit(), submit(), return_exceptions=True
+        )
+        errors = [result for result in results if isinstance(result, BaseException)]
+        assert not errors, f"Concurrent Candidate submissions failed: {errors!r}"
+        first, second = results
+        assert first.id == second.id
+        assert first.idempotency_key == idempotency_key
+        assert first.status == "in_review"
+
+        async with session_factory() as verify:
+            assert await verify.scalar(
+                select(func.count()).select_from(SkillCandidate).where(
+                    SkillCandidate.organization_id == organization_id,
+                    SkillCandidate.idempotency_key == idempotency_key,
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(SkillCandidateRevision).where(
+                    SkillCandidateRevision.candidate_id == first.id
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(SkillCandidateDecision).where(
+                    SkillCandidateDecision.candidate_id == first.id
+                )
+            ) == 1
+            assert await verify.scalar(
+                select(func.count()).select_from(AuditEvent).where(
+                    AuditEvent.organization_id == organization_id,
+                    AuditEvent.action == "skill_candidate.created",
+                    AuditEvent.aggregate_id == first.id,
+                )
+            ) == 1
+
+        # A reused key with a different proposal is a conflict, not a replay.
+        conflicting = _candidate_creation_payload(
+            assessment_id, idempotency_key, display_name="Changed proposal"
+        )
+        async with session_factory() as conflict_session:
+            with pytest.raises(HTTPException) as conflict:
+                await candidate_service.create_skill_candidate(
+                    conflict_session, organization_id, experience_id, conflicting
+                )
+        assert conflict.value.status_code == 409
+    finally:
+        current_actor_context.reset(actor_token)
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+

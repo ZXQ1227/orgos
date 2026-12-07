@@ -594,3 +594,31 @@ def test_high_risk_tool_call_waits_for_human_approval(
     )
     assert approval.status_code == 200, approval.text
     assert approval.json()["status"] == "queued"
+
+
+def test_latest_task_recommendation_returns_saved_proposal_and_is_org_scoped(
+    client: TestClient,
+) -> None:
+    org_id, _, _, task_id = setup_dispatch(client)
+    path = f"/api/v1/organizations/{org_id}/dispatch/tasks/{task_id}/recommendation"
+    missing = client.get(path)
+    assert missing.status_code == 200
+    assert missing.json() is None
+
+    created = client.post(
+        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
+        json={"task_id": task_id},
+    )
+    assert created.status_code == 201, created.text
+    fetched = client.get(path)
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == created.json()["id"]
+    assert fetched.json()["task_id"] == task_id
+
+    other_org = client.post(
+        "/api/v1/organizations", json={"name": "Other Dispatch Co", "slug": "other-dispatch-co"}
+    ).json()
+    cross_org = client.get(
+        f"/api/v1/organizations/{other_org['id']}/dispatch/tasks/{task_id}/recommendation"
+    )
+    assert cross_org.status_code == 404

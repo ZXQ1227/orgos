@@ -62,6 +62,21 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/execution-runs/run/tool-calls/call/audit-events"
     ) == "tool.audit.read"
     assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/candidate-policies"
+    ) == "experience.policy.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/candidate-policies/id/approval"
+    ) == "experience.policy.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/candidate-policies/id/disable"
+    ) == "experience.policy.manage"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/candidate-policies/id/decisions"
+    ) == "org.read"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/experiences/id/candidates"
+    ) == "experience.candidate.create"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/assessments"
     ) == "org.write"
     assert permission_for_request(
@@ -160,6 +175,23 @@ def test_tenant_scope_and_route_permission_are_enforced(
                 json={"reason": "Not authorized to revoke"},
             )
             assert response.status_code == 403
+
+            missing_policy_governance = _token(secret, {
+                "iss": "orgos", "aud": "orgos-api", "sub": "user:alice",
+                "exp": int(time.time()) + 300, "org_ids": [organization_id],
+                "agent_ids": ["*"], "permissions": ["org.write"],
+            })
+            response = client.post(
+                f"/api/v1/organizations/{organization_id}/candidate-policies",
+                headers={"Authorization": f"Bearer {missing_policy_governance}"},
+                json={
+                    "version": "candidate-v1",
+                    "min_occurrences": 3,
+                    "min_score": 80,
+                    "allowed_scoring_policy_versions": ["ce1-quality-v1"],
+                },
+            )
+            assert response.status_code == 403
     finally:
         if previous is not None:
             app.dependency_overrides[authorize_api_request] = previous
@@ -226,9 +258,11 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "health_router",
         "api_router",
         "planning_router",
+        "operations_router",
         "dispatch_router",
         "execution_router",
         "experience_router",
+        "experience_candidate_policy_router",
         "runtime_router",
         "tool_router",
         "recovery_router",

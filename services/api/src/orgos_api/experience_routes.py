@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.experience_assessment_service import create_or_get_experience_assessment
 from orgos_api.experience_assessment_snapshot import _verify_evidence_reference
+from orgos_api.experience_candidate_service import create_skill_candidate
 from orgos_api.experience_schemas import (
     ExperienceArchive,
     ExperienceAssessmentRead,
@@ -15,6 +16,8 @@ from orgos_api.experience_schemas import (
     ExperienceExtractionCreate,
     ExperienceExtractionJobRead,
     ExperienceRead,
+    SkillCandidateCreate,
+    SkillCandidateRead,
 )
 from orgos_api.experience_service import (
     archive_experience,
@@ -186,3 +189,21 @@ async def get_experience_assessments(
         ).limit(limit)
     )
     return list(rows.all())
+
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experiences/{experience_id}/candidates",
+    response_model=SkillCandidateRead,
+    status_code=201,
+)
+async def post_skill_candidate(
+    organization_id: UUID,
+    experience_id: UUID,
+    data: SkillCandidateCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await create_skill_candidate(
+        session, organization_id, experience_id, data
+    )

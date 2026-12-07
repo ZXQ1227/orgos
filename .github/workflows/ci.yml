@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase-ce-1/**", "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
+    branches: [main, "phase-ce-1/**", "phase-ce-2/**", "phase-0/**", "phase-1/**", "phase-2/**", "phase-2-3-1/**", "phase-2-4/**", "phase-2-4-1/**", "phase-2-4-3-1/**", "phase-3/**"]
   pull_request:
   workflow_dispatch:
 

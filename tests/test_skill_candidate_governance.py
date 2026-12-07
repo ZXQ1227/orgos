@@ -25,8 +25,18 @@ def test_skill_candidate_binds_exact_experience_and_assessment_provenance() -> N
         "source_assessment_schema_version", "source_scoring_policy_version",
         "source_integrity_status", "candidate_policy_version", "status",
         "current_revision", "created_by_issuer", "created_by_subject_id",
-        "created_by_actor_type",
+        "created_by_actor_type", "idempotency_key", "idempotency_request_hash",
     } <= set(table.columns.keys())
+    assert any(
+        isinstance(constraint, UniqueConstraint)
+        and constraint.name == "uq_skill_candidates_org_idempotency_key"
+        for constraint in table.constraints
+    )
+    assert any(
+        isinstance(constraint, CheckConstraint)
+        and "idempotency_request_hash" in str(constraint.sqltext)
+        for constraint in table.constraints
+    )
 
     experience_fk = next(
         c for c in table.constraints

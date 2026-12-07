@@ -38,6 +38,7 @@ Canonical records live in `phase-0/adr/`. All seven are **Accepted** with explic
 | 0005 | Data Ownership and Runtime Portability | Accepted | No implicit cross-runtime sync; explicit manifests and redaction |
 | 0006 | Security and Execution Trust Boundaries | Accepted | Security gates block Team exposure; revocation rechecked at sensitive boundaries |
 | 0007 | Independent Versioning and Compatibility | Accepted | Independent component versions; unsupported contract versions fail closed |
+| 0008 | Versioned Role Capability Requirements | Proposed | Role expectations are versioned and separate from Agent evidence, Task requirements, and authorization |
 
 Constraint backbone: **0001 (identity/tenancy)** grounds **0002 (topology)** and **0006 (trust boundaries)**; **0006** constrains **0003 (VM backend)**, **0004 (desktop boundary)** and **0005 (data portability)**; **0007 (versioning)** cross-cuts contract, VM image and asset-format evolution.
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "./workbench-ui.css";
 import { AuthTokenBar } from "./auth-token-bar";
 
 export const metadata: Metadata = {

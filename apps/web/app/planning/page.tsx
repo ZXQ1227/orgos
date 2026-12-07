@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -28,6 +29,7 @@ export default function PlanningPage() {
   const [goalId, setGoalId] = useState("");
   const [context, setContext] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [requestedPlanId, setRequestedPlanId] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,15 +48,19 @@ export default function PlanningPage() {
     ]);
     setGoals(g); setRoles(r); setPlans(p);
     setGoalId((current) => current || g[0]?.id || "");
-    setSelectedId((current) => current && p.some((item) => item.id === current) ? current : (p[0]?.id || ""));
-  }, []);
+    setSelectedId((current) => requestedPlanId && p.some((item) => item.id === requestedPlanId) ? requestedPlanId : (current && p.some((item) => item.id === current) ? current : (p[0]?.id || "")));
+    if (requestedPlanId && p.some((item) => item.id === requestedPlanId)) setRequestedPlanId("");
+  }, [requestedPlanId]);
 
   useEffect(() => {
     let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const requestedOrgId = params.get("orgId") || "";
+    setRequestedPlanId(params.get("proposalId") || "");
     api<Organization[]>("/organizations").then((items) => {
       if (!active) return;
       setOrganizations(items);
-      setOrgId(items[0]?.id || "");
+      setOrgId(items.find((item) => item.id === requestedOrgId)?.id || items[0]?.id || "");
     }).catch((e: Error) => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -129,6 +135,7 @@ export default function PlanningPage() {
   if (loading) return <main className="loading">正在加载计划工作台…</main>;
 
   return (
+    <WorkbenchShell activePath="/planning">
     <main className="content" style={{ maxWidth: 1120, minHeight: "100vh" }}>
       <div className="section-title">
         <div><div className="eyebrow">GOAL → PLAN → APPROVAL → TASKS</div><h1>AI 计划与审批</h1><p>AI 负责提出方案，人负责判断与授权，系统负责可靠落地。</p></div>
@@ -205,5 +212,6 @@ export default function PlanningPage() {
         @media(max-width:850px){.planning-layout{grid-template-columns:1fr}.plan-inbox{position:static}}
       `}</style>
     </main>
+    </WorkbenchShell>
   );
 }

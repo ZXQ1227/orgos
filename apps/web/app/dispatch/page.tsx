@@ -1,6 +1,8 @@
 "use client";
 
 import { apiFetch } from "../../lib/api";
+import { WorkbenchShell } from "../../components/workbench-shell";
+import Link from "next/link";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -39,6 +41,11 @@ function reasonLabel(reason:string) {
 }
 
 export default function DispatchWorkspace() {
+  const [requestedTaskId,setRequestedTaskId] = useState("");
+  const [requestedOrgId,setRequestedOrgId] = useState("");
+  const [returnTo,setReturnTo] = useState("/tasks");
+  const [paramsReady,setParamsReady] = useState(false);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);setRequestedTaskId(params.get("taskId")||"");setRequestedOrgId(params.get("orgId")||"");const requestedReturn=params.get("returnTo")||"/tasks";setReturnTo(requestedReturn==="/tasks"||requestedReturn.startsWith("/tasks?")?requestedReturn:"/tasks");setParamsReady(true)},[]);
   const [orgs,setOrgs] = useState<Org[]>([]);
   const [orgId,setOrgId] = useState("");
   const [roles,setRoles] = useState<Role[]>([]);
@@ -51,6 +58,7 @@ export default function DispatchWorkspace() {
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
   const [proposalByTask,setProposalByTask] = useState<Record<string,Proposal>>({});
+  const [proposalLoadedFor,setProposalLoadedFor] = useState("");
   const [selectedByProposal,setSelectedByProposal] = useState<Record<string,string>>({});
   const [reasonByProposal,setReasonByProposal] = useState<Record<string,string>>({});
   const [expandedTask,setExpandedTask] = useState("");
@@ -78,18 +86,37 @@ export default function DispatchWorkspace() {
     setRoles(r); setAgents(a); setTasks(t); setCaps(Object.fromEntries(capabilityPairs));
   },[]);
   useEffect(()=>{
+    if(!paramsReady)return;
     let live=true;
     api<Org[]>("/organizations").then(rows=>{
-      if(!live)return; setOrgs(rows); setOrgId(rows[0]?.id||"");
+      if(!live)return; setOrgs(rows); setOrgId(rows.find(row=>row.id===requestedOrgId)?.id || rows[0]?.id || "");
     }).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});
     return ()=>{live=false};
-  },[]);
+  },[paramsReady,requestedOrgId]);
   useEffect(()=>{
     if(!orgId)return; let live=true;
     refresh(orgId).catch(e=>{if(live)setError(e.message)});
     return ()=>{live=false};
   },[orgId,refresh]);
 
+  useEffect(()=>{if(requestedTaskId && tasks.some(task=>task.id===requestedTaskId)){setTab("tasks");setExpandedTask(requestedTaskId)}},[requestedTaskId,tasks]);
+  useEffect(()=>{
+    const proposalKey = `${orgId}:${requestedTaskId}`;
+    if(!requestedTaskId || !orgId || proposalLoadedFor===proposalKey || !tasks.some(task=>task.id===requestedTaskId)) return;
+    let live=true;
+    setProposalLoadedFor(proposalKey);
+    api<Proposal | null>(`/organizations/${orgId}/dispatch/tasks/${requestedTaskId}/recommendation`)
+      .then(proposal=>{
+        if(!live || !proposal) return;
+        setProposalByTask(prev=>({...prev,[requestedTaskId]:proposal}));
+        const first=proposal.candidate_snapshot.find(candidate=>candidate.eligible);
+        if(first)setSelectedByProposal(prev=>({...prev,[proposal.id]:first.agent_id}));
+        setExpandedTask(requestedTaskId);
+      })
+      .catch(cause=>{if(live)setError(cause instanceof Error?cause.message:"读取历史分派建议失败")});
+    return ()=>{live=false};
+  },[requestedTaskId,orgId,tasks,proposalLoadedFor]);
+  const requestedTask = tasks.find(task=>task.id===requestedTaskId);
   const roleMap = useMemo(()=>new Map(roles.map(x=>[x.id,x])),[roles]);
   const agentMap = useMemo(()=>new Map(agents.map(x=>[x.id,x])),[agents]);
   const loadByAgent = useMemo(()=>{
@@ -165,17 +192,8 @@ export default function DispatchWorkspace() {
   ];
   if(loading)return <main className="loading">正在加载调度工作台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
-  return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span><span className="brand-tag">DISPATCH</span></div>
-      <div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
-      <div className="nav-label">DISPATCH WORKSPACE</div>
-      <nav>{nav.map(item=><button key={item.id} className={tab===item.id?"nav-item active":"nav-item"} onClick={()=>setTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-      <div className="sidebar-bottom"><span className="status-dot"/>策略 capability-fit-v1 <small>Phase 2.2</small></div>
-    </aside>
-    <section className="main-panel">
-      <header className="topbar"><div><span className="breadcrumb">ORGOS / DISPATCH /</span>{orgs.find(o=>o.id===orgId)?.name}</div><div className="topbar-right"><a className="text-button" href="/">← 返回公司工作台</a><button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button></div></header>
-      <div className="content">
+  return <WorkbenchShell activePath="/dispatch" headerActions={<button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button>} workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setProposalByTask({})}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
+      <div className="content"><div className="workbench-subnav">{nav.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}{requestedTaskId&&<Link className="text-button" href={returnTo}>← 返回任务工作台</Link>}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
         {tab==="overview"&&<>
@@ -222,6 +240,7 @@ export default function DispatchWorkspace() {
           </article>)}</div>
         </>}
         {tab==="tasks"&&<>
+          {requestedTaskId&&<div className="runtime-banner"><strong>当前任务上下文</strong><span>{requestedTask ? `${requestedTask.title} · ${taskLabel[requestedTask.status]||requestedTask.status}` : "任务未在当前组织中找到，请确认组织和任务是否仍可访问。"}</span></div>}
           <div className="section-title"><div><div className="eyebrow">TASK DISPATCH</div><h1>任务中心与人工分派</h1><p>先定义任务的风险与能力要求，再查看候选 Agent 的资格、评分、淘汰原因和剩余容量。</p></div></div>
           <section className="panel-card form-card"><h2>创建待分派任务</h2><form className="goal-form" onSubmit={createTask}>
             <Field label="任务名称"><input required value={taskTitle} onChange={e=>setTaskTitle(e.target.value)} placeholder="例如：分析目标市场并形成研究报告"/></Field>
@@ -233,7 +252,7 @@ export default function DispatchWorkspace() {
             <button className="primary-button" disabled={busy}>＋ 创建任务</button>
           </form></section>
           <section className="panel-card"><div className="panel-heading"><div><h2>待分派任务</h2><p>{unassigned.length} 项可生成分派建议</p></div></div>
-            {unassigned.length?unassigned.map(task=><article className="dispatch-task" key={task.id}>
+            {unassigned.length?unassigned.map(task=><article className="dispatch-task" style={requestedTaskId===task.id?{border:"2px solid #8eae96",background:"#f5faf5"}:undefined} key={task.id}>
               <div className="dispatch-task-head"><div><strong>{task.title}</strong><p>{task.description||"暂无任务说明"}</p></div><span className={`pill risk-${task.risk_level}`}>{riskLabel[task.risk_level]||task.risk_level}</span></div>
               <div className="requirement-chips">{(task.required_capabilities||[]).length?(task.required_capabilities||[]).map(req=><span key={req.code}>{req.code} · ≥{req.min_proficiency}/5</span>):<span>未指定能力要求</span>}</div>
               {task.owner_role_id&&<small className="muted">限定岗位：{roleMap.get(task.owner_role_id)?.name||"岗位"}</small>}
@@ -261,6 +280,5 @@ export default function DispatchWorkspace() {
         </>}
         <footer className="footer-note">OrgOS · 调度决策可解释、人工确认、服务端复核 · 当前不启动 Agent 执行</footer>
       </div>
-    </section>
-  </main>;
+    </WorkbenchShell>;
 }

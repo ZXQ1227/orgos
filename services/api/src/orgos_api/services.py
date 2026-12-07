@@ -159,13 +159,19 @@ async def create_task(session: AsyncSession, organization_id: UUID, data: dict) 
 
 
 async def transition_task(
-    session: AsyncSession, organization_id: UUID, task_id: UUID, target: str
+    session: AsyncSession, organization_id: UUID, task_id: UUID, target: str,
+    expected_status: str | None = None,
 ) -> Task:
     item = await session.scalar(
-        select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
+        select(Task).where(Task.id == task_id, Task.organization_id == organization_id).with_for_update()
     )
     if item is None:
         raise HTTPException(status_code=404, detail="Task not found")
+    if expected_status is not None and item.status != expected_status:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task status changed: expected {expected_status}, found {item.status}",
+        )
     if item.owner_agent_id is not None:
         require_current_agent_scope(str(item.owner_agent_id))
     try:
