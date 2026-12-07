@@ -133,7 +133,11 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
         idempotency_key="revision-request-1",
         proposal=proposal,
     )
-    session = SimpleNamespace(add=MagicMock(), flush=AsyncMock())
+    session = SimpleNamespace(
+        add=MagicMock(),
+        flush=AsyncMock(),
+        scalar=AsyncMock(return_value=None),
+    )
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._locked_candidate",
         AsyncMock(return_value=(candidate, "orgos", "author", "human")),
