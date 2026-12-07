@@ -34,6 +34,12 @@ class SkillRelease(Base):
             name="ck_skill_releases_version_hashes",
         ),
         CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160 "
+            "AND idempotency_key = btrim(idempotency_key) "
+            "AND length(request_hash) = 64",
+            name="ck_skill_releases_idempotency",
+        ),
+        CheckConstraint(
             "length(trim(skill_code)) BETWEEN 1 AND 100 "
             "AND length(trim(created_by_issuer)) > 0 "
             "AND length(trim(created_by_subject_id)) > 0",
@@ -93,6 +99,10 @@ class SkillRelease(Base):
             name="uq_skill_releases_candidate_version",
         ),
         UniqueConstraint("evaluation_id", name="uq_skill_releases_evaluation"),
+        UniqueConstraint(
+            "organization_id", "idempotency_key",
+            name="uq_skill_releases_org_idempotency",
+        ),
         UniqueConstraint("id", "organization_id", name="uq_skill_releases_id_org"),
         Index(
             "ix_skill_releases_candidate_history",
@@ -122,6 +132,8 @@ class SkillRelease(Base):
     release_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     release_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     release_notes: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     created_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
