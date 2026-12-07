@@ -179,7 +179,7 @@ def _authorized_memory_statement(
             MemoryAccessGrant.revoked_at.is_(None),
             or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
         )))
-    if agent_ids:
+    if actor.get("actor_type") == "agent" and agent_ids:
         predicates.append(and_(
             MemoryRecord.scope == "agent_private",
             MemoryRecord.owner_agent_id.in_(agent_ids),
@@ -327,5 +327,118 @@ async def create_memory_grant(
         payload={"grantee_agent_id": str(data.grantee_agent_id) if data.grantee_agent_id else None,
                  "grantee_issuer": data.grantee_issuer, "expires_at": data.expires_at.isoformat() if data.expires_at else None},
     ))
+    await session.flush()
+    return grant
+
+
+async def create_experience_owner_binding(session: AsyncSession, organization_id: UUID, user_agent_id: UUID):
+    actor = _actor()
+    if actor.get("actor_type", "human") != "human":
+        raise HTTPException(403, "Only the human principal can bind a user_agent.")
+    require_current_agent_scope(str(user_agent_id))
+    agent = await session.scalar(select(AgentInstance).where(
+        AgentInstance.id == user_agent_id,
+        AgentInstance.organization_id == organization_id,
+    ))
+    if agent is None:
+        raise HTTPException(404, "Agent not found.")
+    issuer, subject = actor.get("iss", "orgos"), actor["sub"]
+    binding = await session.scalar(select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.owner_issuer == issuer,
+        ExperienceOwnerBinding.owner_subject_id == subject,
+    ).with_for_update())
+    if binding is not None:
+        if binding.user_agent_id != user_agent_id:
+            raise HTTPException(409, "This principal is already bound to another user_agent.")
+        if binding.status == "active":
+            return binding
+        binding.status = "active"
+        binding.version += 1
+        binding.updated_at = datetime.now(UTC)
+    else:
+        binding = ExperienceOwnerBinding(
+            organization_id=organization_id,
+            owner_issuer=issuer,
+            owner_subject_id=subject,
+            user_agent_id=user_agent_id,
+            status="active",
+            adopt_legacy_experiences=False,
+            version=1,
+            created_by=subject,
+        )
+        session.add(binding)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=subject,
+        action="experience.owner_binding.activated",
+        aggregate_type="experience_owner_binding",
+        aggregate_id=binding.id if binding.id else uuid4(),
+        payload={"user_agent_id": str(user_agent_id), "version": binding.version},
+    ))
+    await session.flush()
+    return binding
+
+
+async def revoke_experience_owner_binding(session: AsyncSession, organization_id: UUID):
+    actor = _actor()
+    if actor.get("actor_type", "human") != "human":
+        raise HTTPException(403, "Only the human principal can revoke a user_agent binding.")
+    binding = await session.scalar(select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.owner_issuer == actor.get("iss", "orgos"),
+        ExperienceOwnerBinding.owner_subject_id == actor["sub"],
+    ).with_for_update())
+    if binding is None:
+        raise HTTPException(404, "Ownership binding not found.")
+    if binding.status != "revoked":
+        binding.status = "revoked"
+        binding.version += 1
+        binding.updated_at = datetime.now(UTC)
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type="human",
+            actor_id=actor["sub"],
+            action="experience.owner_binding.revoked",
+            aggregate_type="experience_owner_binding",
+            aggregate_id=binding.id,
+            payload={"user_agent_id": str(binding.user_agent_id), "version": binding.version},
+        ))
+    await session.flush()
+    return binding
+
+
+async def revoke_memory_grant(
+    session: AsyncSession, organization_id: UUID, memory_id: UUID, grant_id: UUID, reason: str
+):
+    actor = _actor()
+    item = await session.scalar(select(MemoryRecord).where(
+        MemoryRecord.id == memory_id,
+        MemoryRecord.organization_id == organization_id,
+        MemoryRecord.scope == "org_shared",
+        MemoryRecord.created_by_type == "human",
+        MemoryRecord.created_by_id == actor["sub"],
+    ))
+    if item is None:
+        raise HTTPException(404, "Memory not found.")
+    grant = await session.scalar(select(MemoryAccessGrant).where(
+        MemoryAccessGrant.id == grant_id,
+        MemoryAccessGrant.memory_id == memory_id,
+        MemoryAccessGrant.organization_id == organization_id,
+    ).with_for_update())
+    if grant is None:
+        raise HTTPException(404, "Memory grant not found.")
+    if grant.revoked_at is None:
+        grant.revoked_at = datetime.now(UTC)
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type=actor.get("actor_type", "human"),
+            actor_id=actor["sub"],
+            action="memory.access_revoked",
+            aggregate_type="memory",
+            aggregate_id=memory_id,
+            payload={"grant_id": str(grant_id), "reason": reason.strip()},
+        ))
     await session.flush()
     return grant
