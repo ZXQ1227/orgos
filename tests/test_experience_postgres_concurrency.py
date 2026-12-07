@@ -3831,6 +3831,11 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         assert report.report_hash
         assert report.report_json["source_provenance"]["experience_version"] == 1
         assert report.report_json["revision_diff"]["target_revision"] == 1
+        async with session_factory() as report_replay_session:
+            report_replay = await get_or_create_evaluation_report(
+                report_replay_session, organization_id, candidate_id, evaluation_id
+            )
+        assert report_replay.id == report.id
 
         reviewer_subject_id = f"human:final-reviewer-{uuid4().hex}"
         async with session_factory() as grant_session:
@@ -3854,19 +3859,29 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
             "permissions": ["experience.candidate.read"],
         })
         try:
+            review_request = CandidateEvaluationReviewCreate(
+                decision="approved_for_release",
+                expected_revision=1,
+                expected_report_hash=report.report_hash,
+                idempotency_key=f"candidate-final-review-{uuid4().hex}",
+            )
             async with session_factory() as review_session:
                 decision = await create_evaluation_review(
                     review_session,
                     organization_id,
                     candidate_id,
                     evaluation_id,
-                    CandidateEvaluationReviewCreate(
-                        decision="approved_for_release",
-                        expected_revision=1,
-                        expected_report_hash=report.report_hash,
-                        idempotency_key=f"candidate-final-review-{uuid4().hex}",
-                    ),
+                    review_request,
                 )
+            async with session_factory() as review_replay_session:
+                decision_replay = await create_evaluation_review(
+                    review_replay_session,
+                    organization_id,
+                    candidate_id,
+                    evaluation_id,
+                    review_request,
+                )
+            assert decision_replay.id == decision.id
             assert decision.decision == "approved_for_release"
             assert decision.report_hash == report.report_hash
             async with session_factory() as verify:
