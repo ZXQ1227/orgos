@@ -189,3 +189,30 @@ def test_memory_hash_covers_title_summary_and_structured_content():
     _, changed_summary = _canonical_content(content, title="Title A", summary="Summary B")
     assert baseline != changed_title
     assert baseline != changed_summary
+
+@pytest.mark.asyncio
+async def test_active_user_binding_is_locked_for_memory_write_authorization():
+    from sqlalchemy.dialects import postgresql
+
+    from orgos_api.memory_service import _active_user_binding
+
+    organization_id = uuid4()
+    agent_id = uuid4()
+    actor = {"iss": "orgos", "sub": "human:alice"}
+
+    class Session:
+        statement = None
+
+        async def scalar(self, statement):
+            self.statement = statement
+            return None
+
+    session = Session()
+    await _active_user_binding(session, organization_id, actor, agent_id)
+    sql = str(session.statement.compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE" in sql
+    assert "experience_owner_bindings.organization_id" in sql
+    assert "experience_owner_bindings.owner_issuer" in sql
+    assert "experience_owner_bindings.owner_subject_id" in sql
+    assert "experience_owner_bindings.user_agent_id" in sql
+    assert "experience_owner_bindings.status" in sql
