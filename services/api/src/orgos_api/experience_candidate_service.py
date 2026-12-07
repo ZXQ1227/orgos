@@ -414,7 +414,7 @@ async def _command_replay(
     return candidate
 
 
-async def _verify_candidate_source(session: AsyncSession, candidate, actor) -> None:
+async def _verify_candidate_source(session: AsyncSession, candidate) -> None:
     experience = await session.scalar(
         select(Experience)
         .where(
@@ -567,7 +567,7 @@ async def revise_skill_candidate(
     if candidate.status not in {"draft", "rejected"}:
         raise HTTPException(409, "Only draft or rejected Candidates can be revised.")
     try:
-        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        await _verify_candidate_source(session, candidate)
         next_revision = candidate.current_revision + 1
         revision = SkillCandidateRevision(
             organization_id=organization_id,
