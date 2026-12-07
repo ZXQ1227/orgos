@@ -622,6 +622,154 @@ class SandboxInvocation(Base):
     )
 
 
+
+class ExperienceOwnerBinding(TimestampMixin, Base):
+    """Explicit mapping from a verified human principal to that user's private Agent."""
+
+    __tablename__ = "experience_owner_bindings"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "owner_issuer", "owner_subject_id"),
+        ForeignKeyConstraint(
+            ["user_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("status IN ('pending', 'active', 'revoked')"),
+        CheckConstraint("version > 0"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    user_agent_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    adopt_legacy_experiences: Mapped[bool] = mapped_column(default=False, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class MemoryRecord(TimestampMixin, Base):
+    """Governed memory item. Content is a bounded summary, never source payload."""
+
+    __tablename__ = "memory_records"
+    __table_args__ = (
+        CheckConstraint(
+            "scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"
+        ),
+        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired')"),
+        CheckConstraint("version > 0"),
+        CheckConstraint(
+            "(scope = 'agent_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
+            "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
+            "AND owner_issuer IS NOT NULL AND owner_subject_id IS NOT NULL) OR "
+            "(scope = 'org_shared' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
+            "(scope = 'task_session' AND task_id IS NOT NULL AND expires_at IS NOT NULL)"
+        ),
+        ForeignKeyConstraint(
+            ["owner_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("id", "organization_id", name="uq_memory_records_id_org"),
+        Index("ix_memory_records_scope_status", "organization_id", "scope", "status"),
+        Index("ix_memory_records_owner_agent", "organization_id", "owner_agent_id", "status"),
+        Index("ix_memory_records_expiry", "status", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    scope: Mapped[str] = mapped_column(String(24), nullable=False)
+    owner_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
+    owner_issuer: Mapped[str | None] = mapped_column(String(120))
+    owner_subject_id: Mapped[str | None] = mapped_column(String(200))
+    task_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE")
+    )
+    memory_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    content_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_by_id: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class MemoryEvidenceRef(Base):
+    """Reference-only provenance for a MemoryRecord."""
+
+    __tablename__ = "memory_evidence_refs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["memory_id", "organization_id"],
+            ["memory_records.id", "memory_records.organization_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("length(source_hash) = 64"),
+        UniqueConstraint("memory_id", "source_type", "source_id"),
+        Index("ix_memory_evidence_org_source", "organization_id", "source_type", "source_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    memory_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class MemoryAccessGrant(Base):
+    """Explicit read grant. Memory grants never confer Tool or execution permissions."""
+
+    __tablename__ = "memory_access_grants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["memory_id", "organization_id"],
+            ["memory_records.id", "memory_records.organization_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["grantee_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "(grantee_agent_id IS NOT NULL AND grantee_issuer IS NULL AND grantee_subject_id IS NULL) OR "
+            "(grantee_agent_id IS NULL AND grantee_issuer IS NOT NULL AND grantee_subject_id IS NOT NULL)"
+        ),
+        UniqueConstraint("id", "organization_id", name="uq_memory_access_grants_id_org"),
+        Index("ix_memory_grants_target", "organization_id", "grantee_agent_id", "revoked_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    memory_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    grantee_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
+    grantee_issuer: Mapped[str | None] = mapped_column(String(120))
+    grantee_subject_id: Mapped[str | None] = mapped_column(String(200))
+    granted_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    granted_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ExperienceExtractionJob(TimestampMixin, Base):
     __tablename__ = "experience_extraction_jobs"
     __table_args__ = (
