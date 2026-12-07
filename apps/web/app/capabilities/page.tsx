@@ -129,7 +129,7 @@ export default function CapabilityEvolutionPage() {
       .then(async (item) => {
         if (!active) return;
         setSelectedExperience(item);
-        if (item.status === "accepted") {
+        if (item.status === "accepted" || item.status === "archived") {
           const assessments = await api<Assessment[]>(
             `/organizations/${orgId}/experiences/${item.id}/assessments?limit=1`,
           );
