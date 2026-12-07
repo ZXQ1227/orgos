@@ -156,3 +156,61 @@ def verify_and_consume_invocation(
 
     _consume_nonce(payload["invocation_id"], payload["nonce"], payload["exp"])
     return payload
+
+
+def evaluation_input_digest(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical_json(payload)).hexdigest()
+
+
+def verify_and_consume_evaluation(
+    envelope: dict[str, Any], evaluation_payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Verify a one-shot, narrowly scoped Candidate Evaluation Sandbox invocation."""
+    if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
+        raise SandboxIdentityError("Candidate Evaluation envelope is malformed.")
+    claims = envelope["payload"]
+    signature = envelope["signature"]
+    if not isinstance(claims, dict) or not isinstance(signature, str):
+        raise SandboxIdentityError("Candidate Evaluation envelope is malformed.")
+    try:
+        _public_key().verify(_decode_signature(signature), _canonical_json(claims))
+    except InvalidSignature as exc:
+        raise SandboxIdentityError("Candidate Evaluation signature is invalid.") from exc
+
+    now = int(time.time())
+    required = (
+        "organization_id", "evaluation_id", "candidate_id", "candidate_revision",
+        "candidate_content_hash", "suite_version", "suite_hash", "invocation_id",
+        "nonce", "input_hash",
+    )
+    if (
+        claims.get("iss") != ISSUER
+        or claims.get("aud") != "orgos-candidate-evaluator"
+        or claims.get("sub") != "system:candidate-evaluation-worker"
+        or claims.get("permissions") != []
+        or claims.get("network_access") is not False
+        or claims.get("side_effects") is not False
+        or any(not isinstance(claims.get(key), str) or not claims[key] for key in required)
+        or not isinstance(claims.get("candidate_revision"), int)
+        or isinstance(claims.get("candidate_revision"), bool)
+        or claims["candidate_revision"] < 1
+        or not isinstance(claims.get("iat"), int)
+        or isinstance(claims.get("iat"), bool)
+        or not isinstance(claims.get("exp"), int)
+        or isinstance(claims.get("exp"), bool)
+        or claims["iat"] > now + 5
+        or claims["exp"] <= now
+        or claims["exp"] <= claims["iat"]
+        or claims["exp"] - claims["iat"] > MAX_ENVELOPE_TTL_SECONDS
+        or claims["input_hash"] != evaluation_input_digest(evaluation_payload)
+        or not isinstance(evaluation_payload, dict)
+        or set(evaluation_payload) != {"proposal", "suite"}
+    ):
+        raise SandboxIdentityError("Candidate Evaluation claims or payload are invalid.")
+    try:
+        for key in ("organization_id", "evaluation_id", "candidate_id", "invocation_id", "nonce"):
+            UUID(claims[key])
+    except (ValueError, TypeError) as exc:
+        raise SandboxIdentityError("Candidate Evaluation identifiers are invalid.") from exc
+    _consume_nonce(claims["invocation_id"], claims["nonce"], claims["exp"])
+    return claims
