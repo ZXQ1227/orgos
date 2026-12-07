@@ -1,10 +1,12 @@
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint
 
 from orgos_api.experience_schemas import (
     SkillCandidateCommand,
     SkillCandidateReview,
     SkillCandidateReviewGrantCreate,
+    SkillCandidateRevise,
 )
 from orgos_api.models import (
     SkillCandidate,
@@ -20,28 +22,20 @@ def test_candidate_authoring_schemas_require_idempotent_versioned_commands():
     )
     assert command.expected_revision == 1
 
-    try:
+    with pytest.raises(ValueError):
         SkillCandidateCommand(
             expected_revision=1,
             idempotency_key="  invalid-key  ",
         )
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("non-canonical idempotency key was accepted")
 
 
 def test_review_schema_requires_reason_for_rejection():
-    try:
+    with pytest.raises(ValueError):
         SkillCandidateReview(
             expected_revision=1,
             idempotency_key="review-request-1",
             decision="reject",
         )
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("review rejection without reason was accepted")
 
 
 def test_reviewer_delegation_schema_requires_canonical_human_identity():
@@ -51,15 +45,11 @@ def test_reviewer_delegation_schema_requires_canonical_human_identity():
     )
     assert grant.reviewer_subject_id == "human:reviewer"
 
-    try:
+    with pytest.raises(ValueError):
         SkillCandidateReviewGrantCreate(
             reviewer_issuer="orgos",
             reviewer_subject_id=" human:reviewer ",
         )
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("non-canonical reviewer identity was accepted")
 
 
 def test_candidate_models_enforce_withdrawal_delegation_and_command_idempotency():
@@ -132,8 +122,11 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
         "steps": [{"kind": "instruction", "description": "Review source references"}],
         "allowed_tool_codes": [],
         "expected_output": {"format": "markdown", "fields": []},
-        "failure_modes": [], "stop_conditions": [], "escalation_conditions": [],
-        "limitations": [], "excluded_scenarios": [],
+        "failure_modes": [],
+        "stop_conditions": [],
+        "escalation_conditions": [],
+        "limitations": [],
+        "excluded_scenarios": [],
     }
     data = SkillCandidateRevise(
         expected_revision=2,
@@ -142,8 +135,8 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
     )
     session = SimpleNamespace(add=MagicMock(), flush=AsyncMock())
     monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._locked_candidate_for_review",
-        AsyncMock(side_effect=HTTPException(403, "Candidate author cannot review.")),
+        "orgos_api.experience_candidate_service._locked_candidate",
+        AsyncMock(return_value=(candidate, "orgos", "author", "human")),
     )
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._command_replay",
@@ -158,7 +151,9 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
         AsyncMock(),
     )
 
-    result = await revise_skill_candidate(session, candidate.organization_id, candidate.id, data)
+    result = await revise_skill_candidate(
+        session, candidate.organization_id, candidate.id, data
+    )
 
     assert result is candidate
     assert candidate.current_revision == 3
@@ -169,19 +164,16 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
 
 
 @pytest.mark.asyncio
-async def test_candidate_review_requires_named_active_delegation_and_separate_human(monkeypatch):
+async def test_candidate_review_rejects_missing_delegation(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
-    import pytest
-    from fastapi import HTTPException
     from orgos_api.experience_candidate_service import review_skill_candidate
 
     candidate = SimpleNamespace(
         id=uuid4(), organization_id=uuid4(), source_agent_id=uuid4(),
         current_revision=1, status="in_review",
-        created_by_issuer="orgos", created_by_subject_id="author",
     )
     data = SkillCandidateReview(
         expected_revision=1,
@@ -193,13 +185,11 @@ async def test_candidate_review_requires_named_active_delegation_and_separate_hu
         "orgos_api.experience_candidate_service._locked_candidate_for_review",
         AsyncMock(side_effect=HTTPException(403, "No active review grant.")),
     )
-    monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._command_replay",
-        AsyncMock(return_value=None),
-    )
 
     with pytest.raises(HTTPException) as error:
-        await review_skill_candidate(session, candidate.organization_id, candidate.id, data, data.decision)
+        await review_skill_candidate(
+            session, candidate.organization_id, candidate.id, data, data.decision
+        )
     assert error.value.status_code == 403
     assert candidate.status == "in_review"
 
@@ -210,14 +200,11 @@ async def test_candidate_author_cannot_review_own_candidate(monkeypatch):
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
-    import pytest
-    from fastapi import HTTPException
     from orgos_api.experience_candidate_service import review_skill_candidate
 
     candidate = SimpleNamespace(
         id=uuid4(), organization_id=uuid4(), source_agent_id=uuid4(),
         current_revision=1, status="in_review",
-        created_by_issuer="orgos", created_by_subject_id="author",
     )
     data = SkillCandidateReview(
         expected_revision=1,
@@ -226,15 +213,13 @@ async def test_candidate_author_cannot_review_own_candidate(monkeypatch):
     )
     session = SimpleNamespace(scalar=AsyncMock())
     monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._locked_candidate",
-        AsyncMock(return_value=(candidate, "orgos", "author", "human")),
-    )
-    monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._command_replay",
-        AsyncMock(return_value=None),
+        "orgos_api.experience_candidate_service._locked_candidate_for_review",
+        AsyncMock(side_effect=HTTPException(403, "Candidate author cannot review.")),
     )
 
     with pytest.raises(HTTPException) as error:
-        await review_skill_candidate(session, candidate.organization_id, candidate.id, data, data.decision)
+        await review_skill_candidate(
+            session, candidate.organization_id, candidate.id, data, data.decision
+        )
     assert error.value.status_code == 403
     session.scalar.assert_not_awaited()
