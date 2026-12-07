@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from orgos_api.api_authorization import authorize_api_request
+from orgos_api.candidate_evaluation_routes import router as candidate_evaluation_router
 from orgos_api.config import settings
 from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
@@ -51,6 +52,7 @@ app.include_router(operations_router, dependencies=[Depends(authorize_api_reques
 app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(execution_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(experience_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(candidate_evaluation_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(memory_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(experience_candidate_read_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(
