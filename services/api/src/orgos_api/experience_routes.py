@@ -14,6 +14,8 @@ from orgos_api.experience_candidate_service import (
     withdraw_skill_candidate,
     review_skill_candidate,
     supersede_skill_candidate,
+    grant_candidate_reviewer,
+    revoke_candidate_reviewer,
 )
 from orgos_api.experience_schemas import (
     ExperienceArchive,
@@ -29,6 +31,7 @@ from orgos_api.experience_schemas import (
     SkillCandidateReview,
     SkillCandidateRevise,
     SkillCandidateSupersede,
+    SkillCandidateReviewGrantCreate,
 )
 from orgos_api.experience_service import (
     archive_experience,
@@ -290,3 +293,35 @@ async def post_skill_candidate_supersede(
 ):
     await require_organization(session, organization_id)
     return await supersede_skill_candidate(session, organization_id, candidate_id, data)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants",
+    status_code=201,
+)
+async def post_skill_candidate_review_grant(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateReviewGrantCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await grant_candidate_reviewer(
+        session, organization_id, candidate_id,
+        data.reviewer_issuer, data.reviewer_subject_id,
+    )
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants/{grant_id}/revoke",
+)
+async def post_skill_candidate_review_grant_revoke(
+    organization_id: UUID,
+    candidate_id: UUID,
+    grant_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await revoke_candidate_reviewer(
+        session, organization_id, candidate_id, grant_id
+    )
