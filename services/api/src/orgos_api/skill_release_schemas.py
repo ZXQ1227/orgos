@@ -81,7 +81,10 @@ class SkillReleaseGrantRead(BaseModel):
 
 class SkillReleaseApprovalCreate(BaseModel):
     action: Literal["publish"] = "publish"
-    channel: str = Field(default="stable", min_length=1, max_length=40, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+    channel: str = Field(
+        default="stable", min_length=1, max_length=40,
+        pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+    )
     expected_channel_version: int = Field(ge=0)
     reason: str | None = Field(default=None, max_length=2000)
     expires_in_seconds: int = Field(default=900, ge=60, le=3600)
