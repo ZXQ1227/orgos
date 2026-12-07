@@ -22,7 +22,6 @@ from orgos_api.models import (
 )
 from orgos_api.services import require_organization
 
-
 router = APIRouter(tags=["capability-evolution"])
 
 
