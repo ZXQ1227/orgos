@@ -3294,3 +3294,139 @@ async def test_postgres_agent_memory_visibility_ends_after_owner_binding_revocat
             await cleanup.commit()
         await engine.dispose()
 
+@pytest.mark.asyncio
+async def test_postgres_memory_grant_expiry_removes_record_from_subsequent_reads(
+    test_database_url: str,
+) -> None:
+    """A grant that expires between reads is no longer an authorization path."""
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, _ = await _seed_jobs(session_factory, count=1)
+    memory_id, grant_id = uuid4(), uuid4()
+    owner_subject = f"human:expiry-owner-{uuid4().hex}"
+    grantee_subject = f"human:expiry-grantee-{uuid4().hex}"
+
+    try:
+        async with session_factory() as setup:
+            agent = await setup.scalar(
+                select(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            assert agent is not None
+            content = {
+                "facts": ["grant expiry must be enforced at read time"],
+                "preferences": [],
+                "constraints": [],
+                "tags": ["grant-expiry"],
+            }
+            _, content_hash = _canonical_content(
+                content, title="Expiring grant", summary="Visible only before expiry"
+            )
+            setup.add(MemoryRecord(
+                id=memory_id,
+                organization_id=organization_id,
+                scope="org_shared",
+                owner_agent_id=agent.id,
+                owner_issuer="orgos",
+                owner_subject_id=owner_subject,
+                memory_type="workflow",
+                title="Expiring grant",
+                summary="Visible only before expiry",
+                content_json=content,
+                content_hash=content_hash,
+                status="active",
+                version=1,
+                created_by_type="human",
+                created_by_id=owner_subject,
+            ))
+            setup.add(MemoryAccessGrant(
+                id=grant_id,
+                organization_id=organization_id,
+                memory_id=memory_id,
+                grantee_issuer="orgos",
+                grantee_subject_id=grantee_subject,
+                granted_by_issuer="orgos",
+                granted_by_subject_id=owner_subject,
+                expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            ))
+            await setup.commit()
+
+        grantee = {
+            "iss": "orgos",
+            "sub": grantee_subject,
+            "actor_type": "human",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [],
+            "permissions": ["org.read"],
+        }
+        token = current_actor_context.set(grantee)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="grant expiry", limit=10
+                )
+                assert [item.id for item, _ in visible] == [memory_id]
+        finally:
+            current_actor_context.reset(token)
+
+        async with session_factory() as expire:
+            grant = await expire.get(MemoryAccessGrant, grant_id)
+            assert grant is not None
+            grant.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            await expire.commit()
+
+        token = current_actor_context.set(grantee)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="grant expiry", limit=10
+                )
+                assert visible == []
+        finally:
+            current_actor_context.reset(token)
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryAccessGrant).where(
+                    MemoryAccessGrant.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryRecord).where(
+                    MemoryRecord.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
