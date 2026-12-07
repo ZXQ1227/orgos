@@ -34,6 +34,7 @@ from orgos_api.models import (
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
     ExperienceOccurrence,
+    ExperienceOwnerBinding,
     IdentityRevocation,
     IdentitySubjectLock,
     Organization,
@@ -246,6 +247,16 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
             assert run is not None
             task_id = run.task_id
             agent_id = job.source_agent_id
+            setup.add(ExperienceOwnerBinding(
+                organization_id=organization_id,
+                owner_issuer="orgos",
+                owner_subject_id=subject_id,
+                user_agent_id=agent_id,
+                status="active",
+                adopt_legacy_experiences=False,
+                version=1,
+                created_by=subject_id,
+            ))
             payload, signature = create_worker_delegation(
                 {
                     "iss": "orgos",
@@ -354,6 +365,11 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
             )
             await cleanup.execute(
                 delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(ExperienceOwnerBinding).where(
+                    ExperienceOwnerBinding.organization_id == organization_id
+                )
             )
             await cleanup.execute(
                 delete(AgentInstance).where(AgentInstance.organization_id == organization_id)
