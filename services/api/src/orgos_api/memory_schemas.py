@@ -99,8 +99,9 @@ class MemoryGrantCreate(BaseModel):
     @model_validator(mode="after")
     def validate_single_grantee(self):
         agent_target = self.grantee_agent_id is not None
+        any_identity = self.grantee_issuer is not None or self.grantee_subject_id is not None
         identity_target = self.grantee_issuer is not None and self.grantee_subject_id is not None
-        if agent_target == identity_target:
+        if not ((agent_target and not any_identity) or (not agent_target and identity_target)):
             raise ValueError("Provide exactly one Agent or human-principal grantee")
         if self.expires_at is not None and self.expires_at.utcoffset() is None:
             raise ValueError("expires_at must include a timezone.")
@@ -146,14 +147,6 @@ class MemoryGrantRevoke(BaseModel):
 
     reason: str = Field(min_length=1, max_length=2000)
 
-class MemoryEvidenceRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    source_type: str
-    source_id: str
-    source_hash: str
-    created_at: datetime
 
 class ExperienceOwnerBindingRevoke(BaseModel):
     model_config = ConfigDict(extra="forbid")

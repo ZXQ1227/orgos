@@ -43,6 +43,8 @@ def test_memory_grant_requires_exactly_one_target():
         MemoryGrantCreate()
     with pytest.raises(ValidationError):
         MemoryGrantCreate(grantee_agent_id=uuid4(), grantee_issuer="orgos", grantee_subject_id="human:1")
+    with pytest.raises(ValidationError):
+        MemoryGrantCreate(grantee_agent_id=uuid4(), grantee_issuer="orgos")
     assert MemoryGrantCreate(grantee_agent_id=uuid4()).grantee_agent_id is not None
 
 

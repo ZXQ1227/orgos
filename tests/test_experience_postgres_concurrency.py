@@ -3340,6 +3340,7 @@ async def test_postgres_memory_grant_expiry_removes_record_from_subsequent_reads
                 created_by_type="human",
                 created_by_id=owner_subject,
             ))
+            await setup.flush()
             setup.add(MemoryAccessGrant(
                 id=grant_id,
                 organization_id=organization_id,

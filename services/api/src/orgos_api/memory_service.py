@@ -166,6 +166,7 @@ async def create_memory(
         updated_at=now,
     )
     session.add(item)
+    await session.flush()
     for evidence in data.evidence:
         await _validate_evidence_source(
             session, organization_id, data.owner_agent_id, actor, evidence
