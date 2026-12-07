@@ -179,7 +179,7 @@ def verify_and_consume_evaluation(
 
     now = int(time.time())
     required = (
-        "organization_id", "evaluation_id", "candidate_id", "candidate_revision",
+        "organization_id", "evaluation_id", "candidate_id",
         "candidate_content_hash", "suite_version", "suite_hash", "invocation_id",
         "nonce", "input_hash",
     )
