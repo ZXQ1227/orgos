@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
 from fastapi import HTTPException
+import pytest
 
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_read_routes import _list_item
@@ -55,7 +55,7 @@ def test_candidate_read_projection_is_owner_private_and_integrity_checked() -> N
 
 
 def test_candidate_read_projection_fails_closed_on_revision_hash_mismatch() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     candidate = SimpleNamespace(
         id=uuid4(),
         experience_id=uuid4(),
