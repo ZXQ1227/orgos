@@ -1,6 +1,6 @@
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index
 
 from orgos_api.experience_schemas import (
     SkillCandidateCommand,
@@ -96,9 +96,10 @@ def test_candidate_models_enforce_withdrawal_delegation_and_command_idempotency(
         for item in SkillCandidateReviewGrant.__table__.constraints
     )
     assert any(
-        isinstance(item, UniqueConstraint)
-        and item.name == "uq_skill_candidate_review_grants_reviewer"
-        for item in SkillCandidateReviewGrant.__table__.constraints
+        isinstance(item, Index)
+        and item.name == "uq_skill_candidate_review_grants_active_reviewer"
+        and item.unique
+        for item in SkillCandidateReviewGrant.__table__.indexes
     )
 
 
