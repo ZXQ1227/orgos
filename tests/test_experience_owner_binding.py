@@ -14,7 +14,7 @@ def test_human_experience_owner_filter_preserves_legacy_and_requires_active_bind
     sql = str(statement)
     assert "experiences.owner_model" in sql
     assert "experiences.owner_issuer" in sql
-    assert "experience_owner_bindings.status" in sql
+    assert "experience_owner_bindings.status" not in sql
 
 
 def test_delegated_agent_experience_owner_filter_uses_exact_user_agent_scope():
@@ -32,3 +32,4 @@ def test_delegated_agent_experience_owner_filter_uses_exact_user_agent_scope():
     assert "experiences.owner_agent_id" in sql
     assert "experiences.owner_model" in sql
     assert "experiences.owner_issuer" not in sql
+    assert "experience_owner_bindings.status" in sql
