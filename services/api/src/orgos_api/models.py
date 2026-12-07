@@ -1346,7 +1346,8 @@ class SkillCandidateDecision(Base):
     __tablename__ = "skill_candidate_decisions"
     __table_args__ = (
         CheckConstraint(
-            "decision_type IN ('submitted', 'revised', 'approved_for_evaluation', 'rejected', 'superseded', 'withdrawn')",
+            "decision_type IN ('submitted', 'revised', 'approved_for_evaluation', "
+            "'rejected', 'superseded', 'withdrawn')",
             name="ck_skill_candidate_decisions_type",
         ),
         CheckConstraint("expected_revision > 0", name="ck_skill_candidate_decisions_revision"),
