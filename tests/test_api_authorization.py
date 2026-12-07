@@ -268,6 +268,7 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "dispatch_router",
         "execution_router",
         "experience_router",
+        "experience_candidate_read_router",
         "experience_candidate_policy_router",
         "runtime_router",
         "tool_router",
