@@ -5,22 +5,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.memory_schemas import (
-    ExperienceOwnerBindingCreate, ExperienceOwnerBindingRead, ExperienceOwnerBindingRevoke,
-    MemoryCreate, MemoryEvidenceRead, MemoryGrantCreate, MemoryGrantRevoke,
-    MemoryLifecycleMutation, MemoryRead, MemorySearchResponse,
+    ExperienceOwnerBindingCreate,
+    ExperienceOwnerBindingRead,
+    ExperienceOwnerBindingRevoke,
+    MemoryCreate,
+    MemoryEvidenceRead,
+    MemoryGrantCreate,
+    MemoryGrantRevoke,
+    MemoryLifecycleMutation,
+    MemoryRead,
+    MemorySearchResponse,
 )
 from orgos_api.memory_service import (
-    create_experience_owner_binding, create_memory, create_memory_grant,
-    mutate_memory, revoke_experience_owner_binding, revoke_memory_grant,
-    search_memories, verify_memory_evidence,
+    create_experience_owner_binding,
+    create_memory,
+    create_memory_grant,
+    mutate_memory,
+    revoke_experience_owner_binding,
+    revoke_memory_grant,
+    search_memories,
+    verify_memory_evidence,
 )
 from orgos_api.services import require_organization
 
 router = APIRouter(tags=["memory"])
 
 
-@router.post("/api/v1/organizations/{organization_id}/memories", response_model=MemoryRead, status_code=201)
-async def post_memory(organization_id: UUID, data: MemoryCreate, session: AsyncSession = Depends(get_session)):
+@router.post(
+    "/api/v1/organizations/{organization_id}/memories",
+    response_model=MemoryRead,
+    status_code=201,
+)
+async def post_memory(
+    organization_id: UUID,
+    data: MemoryCreate,
+    session: AsyncSession = Depends(get_session),
+):
     await require_organization(session, organization_id)
     return await create_memory(session, organization_id, data)
 
