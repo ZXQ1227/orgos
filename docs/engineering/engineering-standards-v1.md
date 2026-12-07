@@ -151,6 +151,7 @@ Requirements:
 - Routers handle transport concerns; use cases/services own workflows; repositories own persistence; policy modules own authorization decisions; adapters own external integrations.
 - API error shape, pagination, validation, status codes and compatibility rules are consistent and documented.
 - Architecture changes update the closest ADR/spec and current system status.
+- Web Console (`apps/web/`) and macOS Launcher (`desktop/macos/`) changes follow the canonical [Design System & Workbench UX Standards](../design/README.md), including token usage, accessibility, organization-switch isolation, and governance UX truthfulness.
 
 Automated acceptance:
 - Import-boundary tests enforce domain isolation and approved dependency direction.
