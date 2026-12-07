@@ -1432,9 +1432,11 @@ class SkillCandidateReviewGrant(Base):
             ondelete="CASCADE",
             name="fk_skill_candidate_review_grants_candidate",
         ),
-        UniqueConstraint(
+        Index(
+            "uq_skill_candidate_review_grants_active_reviewer",
             "organization_id", "candidate_id", "reviewer_issuer", "reviewer_subject_id",
-            name="uq_skill_candidate_review_grants_reviewer",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
         ),
         Index(
             "ix_skill_candidate_review_grants_active",
