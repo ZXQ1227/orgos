@@ -110,6 +110,10 @@ class SkillReleaseApprovalRead(BaseModel):
     consumed_at: datetime | None
     consumed_by_issuer: str | None
     consumed_by_subject_id: str | None
+    invalidated_at: datetime | None
+    invalidated_by_issuer: str | None
+    invalidated_by_subject_id: str | None
+    invalidation_reason: str | None
     idempotency_key: str
 
 
@@ -163,3 +167,23 @@ class SkillReleaseLifecycleEventRead(BaseModel):
     idempotency_key: str
     request_hash: str
     created_at: datetime
+
+
+class SkillReleaseLifecycleCommand(BaseModel):
+    expected_state: Literal["prepared", "published", "deprecated"]
+    reason: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+    @field_validator("reason", "idempotency_key")
+    @classmethod
+    def canonical_text(cls, value: str) -> str:
+        if value.strip() != value or not value.strip():
+            raise ValueError("Value must be non-empty and have no surrounding whitespace.")
+        return value
+
+
+class SkillReleaseLifecycleCommandResult(BaseModel):
+    event_id: UUID
+    release_id: UUID
+    lifecycle_state: Literal["deprecated", "revoked"]
+    affected_channels: list[str]
