@@ -216,3 +216,23 @@ async def test_active_user_binding_is_locked_for_memory_write_authorization():
     assert "experience_owner_bindings.owner_subject_id" in sql
     assert "experience_owner_bindings.user_agent_id" in sql
     assert "experience_owner_bindings.status" in sql
+
+def test_memory_owner_mutations_require_exact_issuer_and_subject():
+    from types import SimpleNamespace
+
+    from orgos_api.memory_service import _is_human_memory_owner
+
+    item = SimpleNamespace(
+        created_by_type="human",
+        created_by_id="human:alice",
+        owner_issuer="issuer-a",
+        owner_subject_id="human:alice",
+    )
+    actor = {
+        "actor_type": "human",
+        "sub": "human:alice",
+        "iss": "issuer-a",
+    }
+    assert _is_human_memory_owner(item, actor)
+    assert not _is_human_memory_owner(item, {**actor, "iss": "issuer-b"})
+    assert not _is_human_memory_owner(item, {**actor, "sub": "human:bob"})
