@@ -31,5 +31,5 @@ def test_delegated_agent_experience_owner_filter_uses_exact_user_agent_scope():
     sql = str(_experience_owner_filter(Experience, uuid4(), actor))
     assert "experiences.owner_agent_id" in sql
     assert "experiences.owner_model" in sql
-    assert "experiences.owner_issuer" not in sql
+    assert "experiences.owner_issuer" in sql
     assert "experience_owner_bindings.status" in sql
