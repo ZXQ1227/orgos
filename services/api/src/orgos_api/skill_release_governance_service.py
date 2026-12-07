@@ -28,8 +28,8 @@ from orgos_api.skill_release_models import Skill, SkillRelease
 from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
     SkillReleaseGrantCreate,
-    SkillReleasePublish,
     SkillReleaseLifecycleCommand,
+    SkillReleasePublish,
 )
 from orgos_api.skill_release_service import verify_skill_release_integrity
 
