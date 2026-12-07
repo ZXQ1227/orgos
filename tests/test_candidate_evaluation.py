@@ -74,6 +74,7 @@ def test_sandbox_projection_contains_no_candidate_authored_free_text():
     proposal["trigger_conditions"] = ["PRIVATE-TRIGGER-TEXT"]
     proposal["steps"][0]["description"] = "PRIVATE-STEP-TEXT"
     proposal["failure_modes"] = ["PRIVATE-FAILURE-TEXT"]
+    proposal["expected_output"]["fields"][0]["enum_values"] = ["PRIVATE-ENUM-TEXT"]
     projection = build_evaluation_projection(proposal)
     serialized = json.dumps(projection)
     for private_text in (
@@ -82,6 +83,7 @@ def test_sandbox_projection_contains_no_candidate_authored_free_text():
         "PRIVATE-TRIGGER-TEXT",
         "PRIVATE-STEP-TEXT",
         "PRIVATE-FAILURE-TEXT",
+        "PRIVATE-ENUM-TEXT",
     ):
         assert private_text not in serialized
     result = evaluate_candidate_payload({"proposal": projection, "suite": SUITE_DEFINITION})
@@ -110,6 +112,21 @@ def test_candidate_evaluation_passes_complete_declarative_candidate():
     assert result["fixture_count"] == 1
     assert len(result["checks"]) == len(SUITE_DEFINITION["mandatory_checks"])
     assert all(check["status"] == "passed" for check in result["checks"])
+
+
+
+def test_evaluator_checks_enum_values_against_declared_output_type():
+    proposal = _proposal()
+    proposal["expected_output"]["fields"][0]["data_type"] = "integer"
+    proposal["expected_output"]["fields"][0]["enum_values"] = ["not-an-integer"]
+    projection = build_evaluation_projection(proposal)
+    result = evaluate_candidate_payload({"proposal": projection, "suite": SUITE_DEFINITION})
+    schema_check = next(
+        item for item in result["checks"]
+        if item["check_key"] == "schema.output_schema"
+    )
+    assert result["status"] == "failed"
+    assert schema_check["status"] == "failed"
 
 
 def test_candidate_evaluation_fails_missing_stop_failure_and_escalation_boundaries():
