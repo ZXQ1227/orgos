@@ -1693,13 +1693,21 @@ class SkillCandidateEvaluation(Base):
     suite_version: Mapped[str] = mapped_column(String(80), nullable=False)
     suite_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     fixture_set_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(24), default="queued", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="queued", server_default="queued", nullable=False
+    )
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, default=3, server_default="3", nullable=False
+    )
     lease_owner: Mapped[str | None] = mapped_column(String(200))
-    lease_generation: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lease_generation: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
