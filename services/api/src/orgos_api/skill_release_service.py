@@ -60,6 +60,14 @@ def verify_skill_release_integrity(release: SkillRelease) -> None:
         manifest_text = canonical_json(release.manifest_json)
         if sha256_hex(manifest_text.encode("utf-8")) != release.manifest_hash:
             raise ValueError("Manifest hash mismatch.")
+        if (
+            not isinstance(release.attestation_json, dict)
+            or digest(release.attestation_json) != release.attestation_hash
+            or release.attestation_json.get("release_id") != str(release.id)
+            or release.attestation_json.get("package_hash") != release.package_hash
+            or release.attestation_json.get("manifest_hash") != release.manifest_hash
+        ):
+            raise ValueError("Package attestation mismatch.")
         expected_bindings = {
             "skill_id": str(release.skill_id),
             "release_id": str(release.id),
@@ -319,6 +327,19 @@ async def prepare_skill_release(
         raise HTTPException(
             422, "Candidate cannot be packaged under Skill package schema v1."
         ) from exc
+    audit_event_id = uuid4()
+    attestation = {
+        "schema_version": 1,
+        "method": "orgos.audit-bound-digest.v1",
+        "algorithm": "sha256",
+        "release_id": str(release_id),
+        "package_hash": package_hash,
+        "manifest_hash": manifest_hash,
+        "prepared_by": {"issuer": issuer, "subject_id": subject},
+        "prepared_at": prepared_at.isoformat(),
+        "audit_event_id": str(audit_event_id),
+    }
+    attestation_hash = digest(attestation)
     release = SkillRelease(
         id=release_id,
         organization_id=organization_id,
@@ -335,6 +356,8 @@ async def prepare_skill_release(
         manifest_json=manifest,
         manifest_hash=manifest_hash,
         package_hash=package_hash,
+        attestation_json=attestation,
+        attestation_hash=attestation_hash,
         package_bytes=package_bytes,
         package_size=len(package_bytes),
         idempotency_key=data.idempotency_key,
@@ -347,6 +370,7 @@ async def prepare_skill_release(
     )
     session.add(release)
     session.add(AuditEvent(
+        id=audit_event_id,
         organization_id=organization_id,
         actor_type="human",
         actor_id=_actor_hash(issuer, subject),
@@ -360,6 +384,8 @@ async def prepare_skill_release(
             "evaluation_id": str(evaluation_id),
             "release_version": release_version,
             "package_hash": package_hash,
+            "manifest_hash": manifest_hash,
+            "attestation_hash": attestation_hash,
             "package_size": len(package_bytes),
             "status": "prepared",
         },
