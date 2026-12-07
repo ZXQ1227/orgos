@@ -39,6 +39,8 @@ def upgrade() -> None:
         sa.Column("release_payload", sa.JSON(), nullable=False),
         sa.Column("release_hash", sa.String(64), nullable=False),
         sa.Column("release_notes", sa.Text(), nullable=True),
+        sa.Column("idempotency_key", sa.String(160), nullable=False),
+        sa.Column("request_hash", sa.String(64), nullable=False),
         sa.Column("created_by_issuer", sa.String(120), nullable=False),
         sa.Column("created_by_subject_id", sa.String(200), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
@@ -48,6 +50,12 @@ def upgrade() -> None:
             "AND length(evaluation_result_hash) = 64 "
             "AND length(report_hash) = 64 AND length(release_hash) = 64",
             name="ck_skill_releases_version_hashes",
+        ),
+        sa.CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160 "
+            "AND idempotency_key = btrim(idempotency_key) "
+            "AND length(request_hash) = 64",
+            name="ck_skill_releases_idempotency",
         ),
         sa.CheckConstraint(
             "length(trim(skill_code)) BETWEEN 1 AND 100 "
@@ -110,6 +118,10 @@ def upgrade() -> None:
             name="uq_skill_releases_candidate_version",
         ),
         sa.UniqueConstraint("evaluation_id", name="uq_skill_releases_evaluation"),
+        sa.UniqueConstraint(
+            "organization_id", "idempotency_key",
+            name="uq_skill_releases_org_idempotency",
+        ),
         sa.UniqueConstraint("id", "organization_id", name="uq_skill_releases_id_org"),
     )
     op.create_index(
