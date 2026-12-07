@@ -124,7 +124,7 @@ async def list_skill_candidates(
     organization_id: UUID,
     status: str | None = Query(
         default=None,
-        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded)$",
+        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded|withdrawn)$",
     ),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -199,3 +199,41 @@ async def get_skill_candidate(
         **item.model_dump(),
         decisions=[CandidateDecisionView.model_validate(row) for row in decisions.all()],
     )
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/revisions",
+    response_model=list[CandidateRevisionView],
+)
+async def list_skill_candidate_revisions(
+    organization_id: UUID,
+    candidate_id: UUID,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    candidate = await session.scalar(
+        _candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    rows = await session.scalars(
+        select(SkillCandidateRevision)
+        .where(
+            SkillCandidateRevision.organization_id == organization_id,
+            SkillCandidateRevision.candidate_id == candidate.id,
+        )
+        .order_by(
+            SkillCandidateRevision.revision.desc(),
+            SkillCandidateRevision.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+    revisions = list(rows.all())
+    for revision in revisions:
+        if canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
+            raise HTTPException(409, "Candidate revision integrity verification failed.")
+    return [CandidateRevisionView.model_validate(row) for row in revisions]
