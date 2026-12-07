@@ -16,8 +16,8 @@ from orgos_api.experience_routes import router as experience_router
 from orgos_api.health import router as health_router
 from orgos_api.identity_revocation_routes import global_router as global_identity_revocation_router
 from orgos_api.identity_revocation_routes import router as identity_revocation_router
-from orgos_api.operations_routes import router as operations_router
 from orgos_api.memory_routes import router as memory_router
+from orgos_api.operations_routes import router as operations_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.recovery_routes import router as recovery_router
 from orgos_api.routes import router as api_router
