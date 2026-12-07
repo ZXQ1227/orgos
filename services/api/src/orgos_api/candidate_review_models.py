@@ -134,6 +134,10 @@ class SkillCandidateEvaluationReview(Base):
         ),
         UniqueConstraint("evaluation_id", name="uq_candidate_evaluation_reviews_evaluation"),
         UniqueConstraint(
+            "id", "organization_id", "evaluation_id",
+            name="uq_candidate_evaluation_reviews_id_org_evaluation",
+        ),
+        UniqueConstraint(
             "organization_id", "evaluation_id", "idempotency_key",
             name="uq_candidate_evaluation_reviews_idempotency",
         ),
