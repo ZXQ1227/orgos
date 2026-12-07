@@ -7,14 +7,13 @@ import tempfile
 from functools import partial
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
-
 from orgos_domain.candidate_evaluation import evaluate_candidate_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 from orgos_sandbox.identity import (
     SandboxIdentityError,
-    verify_and_consume_invocation,
     verify_and_consume_evaluation,
+    verify_and_consume_invocation,
 )
 
 SOCKET_PATH = os.getenv("SANDBOX_SOCKET_PATH", "/run/orgos-sandbox/sandbox.sock")
