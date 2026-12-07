@@ -48,6 +48,11 @@ jobs:
       - run: alembic upgrade head
       - run: alembic check
       - run: pytest
+      - name: Verify Memory deletion migration downgrade and re-upgrade
+        run: |
+          alembic downgrade 0036_experience_user_agent_owner
+          alembic upgrade head
+          alembic check
       - name: Verify Experience migration downgrade and re-upgrade
         run: |
           alembic downgrade 0023_experience_foundation
