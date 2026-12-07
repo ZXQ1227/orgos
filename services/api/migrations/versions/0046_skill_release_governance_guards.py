@@ -45,6 +45,10 @@ def upgrade() -> None:
         CREATE FUNCTION guard_skill_release_channel_projection()
         RETURNS trigger AS $skill_release_channel$
         BEGIN
+            IF TG_OP = 'INSERT'
+                AND NEW.version = 0
+                AND NEW.current_release_id IS NULL
+            THEN RETURN NEW; END IF;
             IF TG_OP = 'UPDATE'
                 AND NEW.version = OLD.version + 1
                 AND NEW.current_release_id IS DISTINCT FROM OLD.current_release_id
@@ -86,7 +90,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE TRIGGER trg_skill_release_channels_event_bound
-        BEFORE UPDATE OR DELETE ON skill_release_channels
+        BEFORE INSERT OR UPDATE OR DELETE ON skill_release_channels
         FOR EACH ROW EXECUTE FUNCTION guard_skill_release_channel_projection()
     """)
 
