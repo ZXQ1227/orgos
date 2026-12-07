@@ -52,7 +52,9 @@ No numeric score threshold is introduced. V1 is an explicit mandatory-check poli
 
 ## Security and privacy
 
-The Sandbox invocation uses a short-lived Ed25519-signed, one-time nonce envelope bound to the evaluation ID and canonical payload hash. The Sandbox independently verifies signature, audience, expiry, nonce replay, and payload hash. The payload is allow-listed to Candidate proposal JSON and the versioned synthetic suite. The Sandbox container has `network_mode: none`.
+The API creates a structural projection before dispatch: it strips Candidate-authored display name, purpose, trigger/step/failure/stop/escalation/limitation descriptions, preserves only schema field identifiers/types and control-item counts, and replaces Tool codes with synthetic aliases. No Experience body, Evidence, source references, customer text, or enum values are sent to the Sandbox. The payload is allow-listed to this projection and the versioned synthetic suite.
+
+The Sandbox invocation uses a short-lived Ed25519-signed, one-time nonce envelope bound to the Evaluation ID and canonical payload hash. The Sandbox independently verifies the exact claim set, signature, audience, expiry, nonce replay, and payload hash. The Sandbox container has `network_mode: none`, a read-only root filesystem, dropped capabilities, and bounded resources. The Evaluation endpoint accepts structured JSON only and never executes Candidate-authored code.
 
 The result stores hashes, check identifiers, status, and bounded non-sensitive diagnostics. It does not copy fixture payloads or Candidate free-text descriptions into audit logs.
 
