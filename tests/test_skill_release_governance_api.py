@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 
 def test_governed_release_routes_are_registered_without_skill_execution_routes():
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
     assert (
         "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/governance/grants"
         in paths
