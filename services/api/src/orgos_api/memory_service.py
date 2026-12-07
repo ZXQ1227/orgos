@@ -175,13 +175,6 @@ def _authorized_memory_statement(
             MemoryRecord.scope == "user_private",
             MemoryRecord.owner_issuer == issuer,
             MemoryRecord.owner_subject_id == subject,
-            exists(select(1).where(
-                ExperienceOwnerBinding.organization_id == organization_id,
-                ExperienceOwnerBinding.owner_issuer == issuer,
-                ExperienceOwnerBinding.owner_subject_id == subject,
-                ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
-                ExperienceOwnerBinding.status == "active",
-            )),
         ))
         predicates.append(and_(
             MemoryRecord.scope == "org_shared",
