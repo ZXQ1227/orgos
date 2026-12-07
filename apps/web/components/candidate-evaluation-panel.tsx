@@ -203,7 +203,15 @@ export function CandidateEvaluationPanel({
             {report.report_json.revision_diff.changes.length ? (
               <ul>
                 {report.report_json.revision_diff.changes.map((change, index) => (
-                  <li key={index}><code>{String(change.path)}</code> · {String(change.change)}</li>
+                  <li key={index}>
+                    <code>{String(change.path)}</code> · {String(change.change)}
+                    {change.before !== undefined && (
+                      <pre>{JSON.stringify(change.before, null, 2)}</pre>
+                    )}
+                    {change.after !== undefined && (
+                      <pre>{JSON.stringify(change.after, null, 2)}</pre>
+                    )}
+                  </li>
                 ))}
               </ul>
             ) : <p>初始版本，无前序版本差异。</p>}
