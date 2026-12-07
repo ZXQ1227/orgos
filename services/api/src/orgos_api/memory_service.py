@@ -69,7 +69,7 @@ async def create_memory(
         raise HTTPException(404, "Agent not found.")
 
     if data.scope == "agent_private":
-        if actor.get("actor_type") != "agent" or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+        if not (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Agent-private Memory can only be written by its owning Agent.")
     elif data.scope == "user_private":
         if actor.get("actor_type", "human") != "human":
@@ -184,7 +184,7 @@ def _authorized_memory_statement(
             MemoryAccessGrant.revoked_at.is_(None),
             or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
         )))
-    if actor.get("actor_type") == "agent" and agent_ids:
+    if (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) and agent_ids:
         predicates.append(and_(
             MemoryRecord.scope == "agent_private",
             MemoryRecord.owner_agent_id.in_(agent_ids),
@@ -292,7 +292,7 @@ async def create_memory_grant(
     session: AsyncSession, organization_id: UUID, memory_id: UUID, data
 ):
     actor = _actor()
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only a human owner can grant Memory access.")
     item = await session.scalar(select(MemoryRecord).where(
         MemoryRecord.id == memory_id,
@@ -338,7 +338,7 @@ async def create_memory_grant(
 
 async def create_experience_owner_binding(session: AsyncSession, organization_id: UUID, user_agent_id: UUID):
     actor = _actor()
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only the human principal can bind a user_agent.")
     require_current_agent_scope(str(user_agent_id))
     agent = await session.scalar(select(AgentInstance).where(
@@ -389,7 +389,7 @@ async def create_experience_owner_binding(session: AsyncSession, organization_id
 
 async def revoke_experience_owner_binding(session: AsyncSession, organization_id: UUID):
     actor = _actor()
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only the human principal can revoke a user_agent binding.")
     binding = await session.scalar(select(ExperienceOwnerBinding).where(
         ExperienceOwnerBinding.organization_id == organization_id,
@@ -419,6 +419,8 @@ async def revoke_memory_grant(
     session: AsyncSession, organization_id: UUID, memory_id: UUID, grant_id: UUID, reason: str
 ):
     actor = _actor()
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
+        raise HTTPException(403, "Only the human owner can revoke a Memory grant.")
     item = await session.scalar(select(MemoryRecord).where(
         MemoryRecord.id == memory_id,
         MemoryRecord.organization_id == organization_id,
