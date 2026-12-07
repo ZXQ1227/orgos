@@ -60,6 +60,11 @@ def upgrade() -> None:
         "command_idempotency_key = btrim(command_idempotency_key) AND "
         "command_request_hash ~ '^[0-9a-f]{64}$')",
     )
+    op.create_unique_constraint(
+        "uq_skill_candidates_id_org_owner",
+        "skill_candidates",
+        ["id", "organization_id", "owner_issuer", "owner_subject_id"],
+    )
     op.create_table(
         "skill_candidate_review_grants",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -88,10 +93,13 @@ def upgrade() -> None:
             name="ck_skill_candidate_review_grants_revocation",
         ),
         sa.ForeignKeyConstraint(
-            ["candidate_id", "organization_id"],
-            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ["candidate_id", "organization_id", "owner_issuer", "owner_subject_id"],
+            [
+                "skill_candidates.id", "skill_candidates.organization_id",
+                "skill_candidates.owner_issuer", "skill_candidates.owner_subject_id",
+            ],
             ondelete="CASCADE",
-            name="fk_skill_candidate_review_grants_candidate",
+            name="fk_skill_candidate_review_grants_candidate_owner",
         ),
         sa.PrimaryKeyConstraint("id"),
 
@@ -128,6 +136,11 @@ def downgrade() -> None:
         table_name="skill_candidate_review_grants",
     )
     op.drop_table("skill_candidate_review_grants")
+    op.drop_constraint(
+        "uq_skill_candidates_id_org_owner",
+        "skill_candidates",
+        type_="unique",
+    )
     op.drop_index(
         "uq_skill_candidate_decisions_command_idempotency",
         table_name="skill_candidate_decisions",
