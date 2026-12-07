@@ -81,7 +81,7 @@ async def create_memory(
         if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
             raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
     elif data.scope == "task_session":
-        if not (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+        if actor.get("delegation") is None or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Task-session Memory requires the executing Agent identity.")
         task = await session.scalar(select(Task).where(
             Task.id == data.task_id, Task.organization_id == organization_id
@@ -97,6 +97,8 @@ async def create_memory(
                 AgentRun.organization_id == organization_id,
                 AgentRun.task_id == data.task_id,
                 AgentRun.agent_id == data.owner_agent_id,
+                AgentRun.status == "running",
+                AgentRun.delegation_revoked_at.is_(None),
             ))
             if run is None:
                 raise HTTPException(404, "Task execution context not found.")
@@ -233,11 +235,24 @@ def _authorized_memory_statement(
                 )),
             ),
         ))
-        if task_id is not None:
+        delegation = actor.get("delegation")
+        if task_id is not None and delegation is not None:
+            try:
+                current_run_id = UUID(delegation.get("run_id", ""))
+            except (TypeError, ValueError):
+                raise HTTPException(403, "A valid Agent Run delegation is required for task Memory.")
             predicates.append(and_(
                 MemoryRecord.scope == "task_session",
                 MemoryRecord.task_id == task_id,
                 MemoryRecord.owner_agent_id.in_(agent_ids),
+                exists(select(1).where(
+                    AgentRun.id == current_run_id,
+                    AgentRun.organization_id == organization_id,
+                    AgentRun.task_id == MemoryRecord.task_id,
+                    AgentRun.agent_id == MemoryRecord.owner_agent_id,
+                    AgentRun.status == "running",
+                    AgentRun.delegation_revoked_at.is_(None),
+                )),
             ))
     if not predicates:
         raise HTTPException(403, "No Memory scope is available to this principal.")
