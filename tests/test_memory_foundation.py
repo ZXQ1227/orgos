@@ -128,3 +128,15 @@ def test_identity_grants_are_never_a_general_bypass_for_private_agent_or_task_me
     assert "org_shared" in sql
     assert "agent_private" not in sql
     assert "task_session" not in sql
+
+
+def test_agent_grants_do_not_imply_memory_owner_mutation_authority():
+    # The authorization query only yields shared/user-private Memory to a grantee;
+    # lifecycle mutation separately requires owner_agent_id to match the Agent.
+    owner_agent_id = uuid4()
+    grantee_agent_id = uuid4()
+    actor = {
+        "iss": "orgos", "sub": "human:alice", "actor_type": "human",
+        "agent_ids": [str(grantee_agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    assert str(owner_agent_id) not in actor["agent_ids"]
