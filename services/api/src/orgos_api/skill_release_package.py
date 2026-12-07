@@ -15,11 +15,11 @@ PACKAGE_SCHEMA_VERSION = 1
 MAX_CANDIDATE_BYTES = 65536
 MAX_PACKAGE_BYTES = 262144
 SECRET_VALUE_PATTERNS = (
-    re.compile(r"(?i)\\bsk-[A-Za-z0-9_-]{20,}\\b"),
-    re.compile(r"(?i)\\bgh[pousr]_[A-Za-z0-9]{20,}\\b"),
-    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
+    re.compile(r"(?i)\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"(?i)\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{20,}"),
 )
 ALLOWED_FIELDS = {
     "display_name",
