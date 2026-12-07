@@ -127,6 +127,29 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    has_new_lifecycle_data = bind.execute(
+        sa.text(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM skill_candidates
+                WHERE status = 'withdrawn' OR superseded_by_candidate_id IS NOT NULL
+                UNION ALL
+                SELECT 1 FROM skill_candidate_decisions
+                WHERE decision_type IN ('revised', 'withdrawn')
+                   OR command_idempotency_key IS NOT NULL
+                UNION ALL
+                SELECT 1 FROM skill_candidate_review_grants
+            )
+            """
+        )
+    ).scalar_one()
+    if has_new_lifecycle_data:
+        raise RuntimeError(
+            "Cannot downgrade Candidate authoring lifecycle while withdrawal, "
+            "revision, command receipt, successor or review-grant history exists."
+        )
+
     op.drop_index(
         "uq_skill_candidate_review_grants_active_reviewer",
         table_name="skill_candidate_review_grants",
