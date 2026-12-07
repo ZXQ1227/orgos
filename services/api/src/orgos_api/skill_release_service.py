@@ -333,3 +333,27 @@ async def get_skill_release(
         raise HTTPException(503, "Skill Release integrity verification failed.")
     require_current_agent_scope(str(release.source_agent_id))
     return release
+
+
+async def list_skill_releases(
+    session: AsyncSession, organization_id: UUID, candidate_id: UUID
+) -> list[SkillRelease]:
+    candidate = await session.scalar(
+        select(SkillCandidate).where(
+            SkillCandidate.id == candidate_id,
+            SkillCandidate.organization_id == organization_id,
+        )
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    releases = list((await session.scalars(
+        select(SkillRelease).where(
+            SkillRelease.organization_id == organization_id,
+            SkillRelease.candidate_id == candidate_id,
+        ).order_by(SkillRelease.release_version.desc())
+    )).all())
+    for release in releases:
+        if digest(release.release_payload) != release.release_hash:
+            raise HTTPException(503, "Skill Release integrity verification failed.")
+    return releases
