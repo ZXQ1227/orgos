@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context
@@ -113,12 +113,10 @@ async def get_operations_inbox(
         .order_by(AssignmentProposal.updated_at.desc(), AssignmentProposal.id.desc())
         .limit(SOURCE_LIMIT)
     )
-    pending_dispatch_task_ids: set[UUID] = set()
     proposals_rows = proposals.all()
     if len(proposals_rows) == SOURCE_LIMIT:
         truncated_sources.append("dispatch_proposals")
     for proposal, task in proposals_rows:
-        pending_dispatch_task_ids.add(task.id)
         if not can("dispatch.approve"):
             continue
         items.append(_item(
@@ -131,60 +129,69 @@ async def get_operations_inbox(
             action_label="确认分派",
         ))
 
-    tasks = await session.scalars(
-        select(Task)
-        .where(
+    # Bound each task state independently so a large backlog cannot hide
+    # blocked, failed, or review work from the attention queue.
+    for task_status in ("blocked", "failed", "review", "backlog"):
+        task_query = select(Task).where(
             Task.organization_id == organization_id,
-            Task.status.in_(("backlog", "blocked", "failed", "review")),
+            Task.status == task_status,
         )
-        .order_by(Task.updated_at.desc(), Task.id.desc())
-        .limit(SOURCE_LIMIT)
-    )
-    tasks_rows = tasks.all()
-    if len(tasks_rows) == SOURCE_LIMIT:
-        truncated_sources.append("tasks")
-    for task in tasks_rows:
-        if task.status == "backlog":
-            if (
-                not can("dispatch.recommend")
-                or task.owner_agent_id is not None
-                or task.id in pending_dispatch_task_ids
-            ):
-                continue
-            items.append(_item(
-                kind="unassigned_task", category="dispatch", priority="normal",
-                title=task.title, description="任务尚未分派负责人 Agent",
-                occurred_at=task.updated_at, organization_id=organization_id,
-                task_id=task.id, status=task.status,
-                href=f"/dispatch?orgId={organization_id}&taskId={task.id}",
-                action_label="开始分派",
-            ))
-        elif task.status == "review":
-            items.append(_item(
-                kind="review_task", category="task", priority="high",
-                title=task.title, description="交付物等待人工验收",
-                occurred_at=task.updated_at, organization_id=organization_id,
-                task_id=task.id, status=task.status,
-                href=f"/tasks?orgId={organization_id}&status=review&selected={task.id}",
-                action_label="验收交付物",
-            ))
-        else:
-            is_blocked = task.status == "blocked"
-            description = (
-                "任务处于阻塞状态，需要排除阻塞"
-                if is_blocked
-                else "任务已失败，需要检查原因并决定后续处理"
+        if task_status == "backlog":
+            has_pending_proposal = exists(
+                select(AssignmentProposal.id).where(
+                    AssignmentProposal.organization_id == organization_id,
+                    AssignmentProposal.task_id == Task.id,
+                    AssignmentProposal.status == "pending",
+                )
             )
-            items.append(_item(
-                kind="blocked_task" if is_blocked else "failed_task",
-                category="task", priority="high",
-                title=task.title,
-                description=description,
-                occurred_at=task.updated_at, organization_id=organization_id,
-                task_id=task.id, status=task.status,
-                href=f"/tasks?orgId={organization_id}&status={task.status}&selected={task.id}",
-                action_label="查看任务",
-            ))
+            task_query = task_query.where(
+                Task.owner_agent_id.is_(None),
+                ~has_pending_proposal,
+            )
+        task_result = await session.scalars(
+            task_query.order_by(Task.updated_at.desc(), Task.id.desc()).limit(SOURCE_LIMIT)
+        )
+        task_rows = task_result.all()
+        if len(task_rows) == SOURCE_LIMIT:
+            truncated_sources.append(f"tasks_{task_status}")
+        for task in task_rows:
+            if task_status == "backlog":
+                if not can("dispatch.recommend"):
+                    continue
+                items.append(_item(
+                    kind="unassigned_task", category="dispatch", priority="normal",
+                    title=task.title, description="任务尚未分派负责人 Agent",
+                    occurred_at=task.updated_at, organization_id=organization_id,
+                    task_id=task.id, status=task.status,
+                    href=f"/dispatch?orgId={organization_id}&taskId={task.id}",
+                    action_label="开始分派",
+                ))
+            elif task_status == "review":
+                items.append(_item(
+                    kind="review_task", category="task", priority="high",
+                    title=task.title, description="交付物等待人工验收",
+                    occurred_at=task.updated_at, organization_id=organization_id,
+                    task_id=task.id, status=task.status,
+                    href=f"/tasks?orgId={organization_id}&status=review&selected={task.id}",
+                    action_label="验收交付物",
+                ))
+            else:
+                is_blocked = task_status == "blocked"
+                description = (
+                    "任务处于阻塞状态，需要排除阻塞"
+                    if is_blocked
+                    else "任务已失败，需要检查原因并决定后续处理"
+                )
+                items.append(_item(
+                    kind="blocked_task" if is_blocked else "failed_task",
+                    category="task", priority="high",
+                    title=task.title,
+                    description=description,
+                    occurred_at=task.updated_at, organization_id=organization_id,
+                    task_id=task.id, status=task.status,
+                    href=f"/tasks?orgId={organization_id}&status={task.status}&selected={task.id}",
+                    action_label="查看任务",
+                ))
 
     runs = await session.execute(
         select(AgentRun, Task)
