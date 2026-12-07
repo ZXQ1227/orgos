@@ -149,6 +149,12 @@ class SkillReleaseLifecycleEvent(Base):
         CheckConstraint("resulting_channel_version >= expected_channel_version",
                         name="ck_skill_release_lifecycle_events_channel_version"),
         ForeignKeyConstraint(
+            ["skill_id", "organization_id"],
+            ["skills.id", "skills.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_release_lifecycle_events_skill",
+        ),
+        ForeignKeyConstraint(
             ["release_id", "organization_id", "skill_id"],
             ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
             ondelete="RESTRICT",
