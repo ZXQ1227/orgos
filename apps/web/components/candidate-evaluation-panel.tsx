@@ -1,0 +1,215 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "../lib/api";
+
+type Evaluation = {
+  id: string;
+  status: string;
+  candidate_revision: number;
+  result_hash: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+type Report = {
+  id: string;
+  report_hash: string;
+  report_json: {
+    summary: { total: number; passed: number; failed: number };
+    evaluation: { status: string; suite_version: string; attempt_count: number };
+    revision_diff: { base_revision: number | null; target_revision: number; changes: Array<Record<string, unknown>> };
+    checks: Array<{ key: string; status: string; diagnostic_code: string }>;
+    limitations: string[];
+  };
+};
+type Review = { decision: string; reason: string | null; created_at: string };
+
+async function request<T>(path: string, method: "GET" | "POST", payload?: unknown): Promise<T> {
+  const response = await apiFetch(`/api/orgos/api/v1${path}`, {
+    method,
+    cache: method === "GET" ? "no-store" : undefined,
+    headers: payload ? { "Content-Type": "application/json" } : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
+  return body as T;
+}
+
+export function CandidateEvaluationPanel({
+  organizationId,
+  candidateId,
+  revision,
+  candidateStatus,
+}: {
+  organizationId: string;
+  candidateId: string;
+  revision: number;
+  candidateStatus: string;
+}) {
+  const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [report, setReport] = useState<Report | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const base = `/organizations/${organizationId}/skill-candidates/${candidateId}`;
+  const load = useCallback(async () => {
+    try {
+      const rows = await request<Evaluation[]>(`${base}/evaluations?limit=20`, "GET");
+      setEvaluations(rows);
+      setSelectedId((current) => current && rows.some((item) => item.id === current) ? current : rows[0]?.id || "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "评估记录读取失败");
+    }
+  }, [base]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setReport(null);
+      setReview(null);
+      return;
+    }
+    let active = true;
+    const loadSnapshot = async () => {
+      try {
+        const [reportSnapshot, reviewSnapshot] = await Promise.all([
+          request<Report>(`${base}/evaluations/${selectedId}/report`, "GET"),
+          request<Review | null>(`${base}/evaluations/${selectedId}/review`, "GET"),
+        ]);
+        if (active) {
+          setReport(reportSnapshot);
+          setReview(reviewSnapshot);
+        }
+      } catch {
+        if (active) {
+          setReport(null);
+          setReview(null);
+        }
+      }
+    };
+    void loadSnapshot();
+    return () => { active = false; };
+  }, [base, selectedId]);
+
+  const startEvaluation = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await request<Evaluation>(`${base}/evaluations`, "POST", {
+        expected_revision: revision,
+        idempotency_key: `candidate-eval-${crypto.randomUUID()}`,
+      });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "启动评估失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitDecision = async (decision: "approved_for_release" | "changes_requested" | "rejected") => {
+    if (!selectedId || !report) return;
+    if (decision !== "approved_for_release" && !reason.trim()) {
+      setError("请填写变更要求或拒绝原因。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await request<Review>(`${base}/evaluations/${selectedId}/review`, "POST", {
+        decision,
+        reason: reason.trim() || undefined,
+        expected_revision: revision,
+        expected_report_hash: report.report_hash,
+        idempotency_key: `candidate-review-${crypto.randomUUID()}`,
+      });
+      setReview(saved);
+      setReason("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "最终审核失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selected = evaluations.find((item) => item.id === selectedId);
+  return (
+    <div className="action-panel" style={{ marginTop: 16 }}>
+      <div className="record-top">
+        <strong>Evaluation · P3.4.3 / Human Review · P3.4.4</strong>
+        <span className={`status ${selected?.status || "draft"}`}>{selected?.status || "尚未评估"}</span>
+      </div>
+      {candidateStatus === "approved_for_evaluation" && (
+        <button disabled={busy} onClick={() => void startEvaluation()}>
+          {busy ? "处理中…" : "启动新版本评估"}
+        </button>
+      )}
+      {evaluations.length > 0 && (
+        <label>
+          评估记录
+          <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+            {evaluations.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.status} · r{item.candidate_revision} · {new Date(item.created_at).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {report && (
+        <>
+          <div className="assessment">
+            <strong>评估报告：{report.report_json.summary.passed}/{report.report_json.summary.total} 项通过</strong>
+            <span>失败项：{report.report_json.summary.failed}</span>
+            <span>Suite：{report.report_json.evaluation.suite_version}</span>
+            <small className="hash">Report hash · {report.report_hash}</small>
+          </div>
+          <div>
+            <strong>检查明细</strong>
+            <ul>
+              {report.report_json.checks.map((check) => (
+                <li key={check.key}>{check.key} · {check.status} · {check.diagnostic_code}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <strong>Revision Diff · r{report.report_json.revision_diff.base_revision ?? "初始"} → r{report.report_json.revision_diff.target_revision}</strong>
+            {report.report_json.revision_diff.changes.length ? (
+              <ul>
+                {report.report_json.revision_diff.changes.map((change, index) => (
+                  <li key={index}><code>{String(change.path)}</code> · {String(change.change)}</li>
+                ))}
+              </ul>
+            ) : <p>初始版本，无前序版本差异。</p>}
+          </div>
+          <small>限制：自动化评估不证明自由文本指令的语义质量，也未执行 Candidate 或任何 Tool。</small>
+          {review ? (
+            <div className="assessment">
+              <strong>最终人工决定：{review.decision}</strong>
+              <span>{review.reason || "Reviewer 已批准进入 P3.5 Release 准备流程。"}</span>
+              <small>{new Date(review.created_at).toLocaleString()}</small>
+            </div>
+          ) : (
+            <div className="action-panel">
+              <p>仅允许与作者不同、持有有效显式授权的 Reviewer 提交最终决定。批准仅进入 P3.5，不会发布 Skill。</p>
+              <label>审核意见（变更要求或拒绝时必填）
+                <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={4000} />
+              </label>
+              <div className="action-buttons">
+                <button disabled={busy || selected?.status !== "passed"} onClick={() => void submitDecision("approved_for_release")}>批准进入 P3.5</button>
+                <button disabled={busy || !reason.trim()} onClick={() => void submitDecision("changes_requested")}>要求修改</button>
+                <button className="danger" disabled={busy || !reason.trim()} onClick={() => void submitDecision("rejected")}>拒绝</button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
