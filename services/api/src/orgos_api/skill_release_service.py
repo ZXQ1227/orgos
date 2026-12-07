@@ -109,20 +109,6 @@ async def create_skill_release(
     except Exception as exc:
         raise HTTPException(409, "Candidate proposal no longer matches the approved Skill schema.") from exc
 
-    report = await session.scalar(
-        select(SkillCandidateEvaluationReport).where(
-            SkillCandidateEvaluationReport.id == (
-                await session.scalar(
-                    select(SkillCandidateEvaluationReview.report_id).where(
-                        SkillCandidateEvaluationReview.organization_id == organization_id,
-                        SkillCandidateEvaluationReview.evaluation_id == evaluation.id,
-                    )
-                )
-            ),
-            SkillCandidateEvaluationReport.organization_id == organization_id,
-            SkillCandidateEvaluationReport.evaluation_id == evaluation.id,
-        )
-    )
     review = await session.scalar(
         select(SkillCandidateEvaluationReview).where(
             SkillCandidateEvaluationReview.organization_id == organization_id,
@@ -132,6 +118,13 @@ async def create_skill_release(
     )
     if review is None or review.decision != "approved_for_release":
         raise HTTPException(409, "A separate human approved_for_release decision is required.")
+    report = await session.scalar(
+        select(SkillCandidateEvaluationReport).where(
+            SkillCandidateEvaluationReport.id == review.report_id,
+            SkillCandidateEvaluationReport.organization_id == organization_id,
+            SkillCandidateEvaluationReport.evaluation_id == evaluation.id,
+        )
+    )
     if review.report_hash != data.expected_report_hash:
         raise HTTPException(409, "Expected Evaluation Report hash does not match the approval.")
     if (
