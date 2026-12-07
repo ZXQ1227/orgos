@@ -6,7 +6,7 @@ Revises: 0037_memory_deletion
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0038_candidate_authoring_lifecycle"
+revision = "0038_candidate_lifecycle"
 down_revision = "0037_memory_deletion"
 branch_labels = None
 depends_on = None
