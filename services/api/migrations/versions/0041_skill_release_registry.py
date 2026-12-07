@@ -56,6 +56,8 @@ def upgrade() -> None:
         sa.Column("package_hash", sa.String(64), nullable=False),
         sa.Column("package_bytes", sa.LargeBinary(), nullable=False),
         sa.Column("package_size", sa.Integer(), nullable=False),
+        sa.Column("idempotency_key", sa.String(160), nullable=False),
+        sa.Column("request_hash", sa.String(64), nullable=False),
         sa.Column("candidate_content_hash", sa.String(64), nullable=False),
         sa.Column("evaluation_result_hash", sa.String(64), nullable=False),
         sa.Column("report_hash", sa.String(64), nullable=False),
@@ -80,6 +82,11 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "package_size BETWEEN 1 AND 262144 AND octet_length(package_bytes) = package_size",
             name="ck_skill_releases_package_size",
+        ),
+        sa.CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160 AND idempotency_key = btrim(idempotency_key) "
+            "AND length(request_hash) = 64",
+            name="ck_skill_releases_idempotency",
         ),
         sa.ForeignKeyConstraint(
             ["skill_id", "organization_id"],
@@ -126,6 +133,10 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("evaluation_id", name="uq_skill_releases_evaluation"),
+        sa.UniqueConstraint(
+            "organization_id", "candidate_id", "idempotency_key",
+            name="uq_skill_releases_idempotency",
+        ),
         sa.UniqueConstraint(
             "candidate_id", "candidate_revision", name="uq_skill_releases_candidate_revision"
         ),
