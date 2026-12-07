@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -474,11 +475,20 @@ async def run_candidate_evaluation(
             "proposal": revision.proposal_json,
             "suite": SUITE_DEFINITION,
         }
+        evaluation_context = SimpleNamespace(
+            id=evaluation.id,
+            organization_id=evaluation.organization_id,
+            candidate_id=evaluation.candidate_id,
+            candidate_revision=evaluation.candidate_revision,
+            candidate_content_hash=evaluation.candidate_content_hash,
+            suite_version=evaluation.suite_version,
+            suite_hash=evaluation.suite_hash,
+        )
         await session.rollback()
 
     try:
         result = await evaluate_in_sandbox(
-            evaluation,
+            evaluation_context,
             payload,
         )
     except Exception:
