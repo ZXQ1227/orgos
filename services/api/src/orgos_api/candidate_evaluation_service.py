@@ -248,6 +248,18 @@ async def claim_candidate_evaluation(
         evaluation.completed_at = now
         evaluation.lease_owner = None
         evaluation.lease_expires_at = None
+        session.add(AuditEvent(
+            organization_id=evaluation.organization_id,
+            actor_type="system",
+            actor_id="system:candidate-evaluation-worker",
+            action="skill_candidate.evaluation_inconclusive",
+            aggregate_type="skill_candidate_evaluation",
+            aggregate_id=evaluation.id,
+            payload={
+                "reason_code": "attempt_limit_exhausted",
+                "attempt_count": evaluation.attempt_count,
+            },
+        ))
         await session.commit()
         return None
     evaluation.status = "running"
