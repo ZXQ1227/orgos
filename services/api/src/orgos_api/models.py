@@ -660,7 +660,7 @@ class MemoryRecord(TimestampMixin, Base):
         CheckConstraint(
             "scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"
         ),
-        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired', 'deleted')"),
+        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired', 'deleted')", name="ck_memory_records_status"),
         CheckConstraint("version > 0"),
         CheckConstraint("length(content_hash) = 64"),
         CheckConstraint(
