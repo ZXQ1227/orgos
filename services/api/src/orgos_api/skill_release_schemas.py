@@ -32,6 +32,7 @@ class SkillReleaseRead(BaseModel):
     review_id: UUID
     release_version: str
     status: Literal["prepared", "published", "deprecated", "revoked"]
+    lifecycle_state: Literal["prepared", "published", "deprecated", "revoked"] = "prepared"
     manifest_schema_version: int
     manifest_json: dict
     manifest_hash: str
@@ -133,6 +134,7 @@ class SkillReleaseChannelRead(BaseModel):
     current_release_id: UUID | None
     version: int
     updated_at: datetime
+    current_release_lifecycle_state: Literal["prepared", "published", "deprecated", "revoked"] | None = None
 
 
 class SkillReleasePublishResult(BaseModel):
