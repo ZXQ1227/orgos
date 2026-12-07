@@ -68,14 +68,14 @@ Proposed state transitions:
 - [x] Inventory models, migrations, policy registry, create service, read routes and Workbench.
 - [x] Record lifecycle mismatch and missing command/read surfaces.
 - [x] Define proposed transition contract and invariants.
-- [ ] Confirm unresolved product choices below.
+- [x] Confirm all seven product choices below with the user on 2026-12-07.
 
 ### P3.4.2 Candidate authoring and versioning
-- [ ] Separate draft creation from submission.
-- [ ] Add edit-as-new-revision, submit, withdraw, supersede and reject commands.
-- [ ] Add revision history and source provenance read models.
-- [ ] Add expected-version and idempotency protections to every retryable command.
-- [ ] Revalidate provenance and policy before every promotion.
+- [x] Separate draft creation from submission (implemented on stacked PR #53; CI pending for latest head).
+- [x] Add edit-as-new-revision, submit, withdraw, supersede and reject commands (implemented on stacked PR #53; CI pending).
+- [x] Add revision history and source provenance read models (implemented on stacked PR #53; CI pending).
+- [x] Add expected-version and idempotency protections to lifecycle commands (implemented on stacked PR #53; CI pending).
+- [x] Revalidate provenance and policy before submit/review approval (implemented on stacked PR #53; CI pending).
 
 ### P3.4.3 Evaluation
 - [ ] Candidate Evaluation aggregate and immutable evaluation runs.
@@ -93,15 +93,17 @@ Proposed state transitions:
 - [ ] Approval requires a passing evaluation for the exact current revision.
 - [ ] Prove approval has no Release, installation, capability or Tool permission side effect.
 
-## 5. Product decisions to confirm before lifecycle implementation
+## 5. Confirmed product decisions (2026-12-07)
 
-1. **Author/reviewer separation:** recommended distinct humans for all Candidate approvals, not just organization-shared or high-risk candidates.
-2. **Visibility:** retain private-to-originating-human by default; allow a named reviewer only through explicit, auditable review delegation. Organization admin alone does not grant visibility.
-3. **Draft lifecycle:** recommended separate draft creation and explicit submission; this changes current immediate-`in_review` creation semantics.
-4. **Withdrawal:** recommended distinct `withdrawn` terminal state and decision event, rather than disguising it as rejection.
-5. **Evaluation fixtures:** recommended synthetic fixtures only in v1, no live customer connectors or production credentials.
-6. **Thresholds:** no hard-coded score/recurrence thresholds. Continue to require explicitly approved, versioned organization policy; calibration requires a labeled corpus.
-7. **Approval meaning:** `approved_for_evaluation` means permission to run isolated evaluation only. A passing evaluation still requires a separate human decision; P3.4 approval never publishes a Skill.
+The user confirmed all seven recommended governance rules as the P3.4 implementation baseline:
+
+1. **Author/reviewer separation:** distinct humans for all Candidate approvals.
+2. **Visibility:** private to the originating human by default; only a named reviewer with explicit, auditable owner-issued delegation can read/review. Organization admin alone does not grant visibility.
+3. **Draft lifecycle:** create as `draft`; explicit submit moves it to `in_review`.
+4. **Withdrawal:** distinct terminal `withdrawn` state and append-only decision event.
+5. **Evaluation fixtures:** synthetic fixtures only in v1; no live customer connectors or production credentials.
+6. **Thresholds:** no hard-coded score/recurrence thresholds; use explicitly approved, versioned organization policy.
+7. **Approval meaning:** `approved_for_evaluation` authorizes isolated evaluation only. It does not publish/install a Skill or grant Tools. Any later Skill Release requires a separate governance phase.
 
 ## 6. Dependency and rollout gate
 
