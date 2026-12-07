@@ -140,3 +140,30 @@ def test_agent_grants_do_not_imply_memory_owner_mutation_authority():
         "agent_ids": [str(grantee_agent_id)], "delegation": {"run_id": str(uuid4())},
     }
     assert str(owner_agent_id) not in actor["agent_ids"]
+
+
+@pytest.mark.asyncio
+async def test_expiry_is_materialized_as_audited_lifecycle_transition():
+    from orgos_api.memory_service import expire_due_memories
+
+    memory_id = uuid4()
+
+    class Result:
+        def all(self):
+            return [memory_id]
+
+    class Session:
+        def __init__(self):
+            self.events = []
+        async def scalars(self, statement):
+            sql = str(statement)
+            assert "memory_records.expires_at" in sql
+            assert "memory_records.status" in sql
+            return Result()
+        def add(self, item):
+            self.events.append(item)
+
+    session = Session()
+    assert await expire_due_memories(session, uuid4()) == 1
+    assert session.events[0].action == "memory.expired"
+    assert session.events[0].aggregate_id == memory_id
