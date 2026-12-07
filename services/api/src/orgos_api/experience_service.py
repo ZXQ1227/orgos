@@ -666,7 +666,6 @@ async def process_extraction_job(
             index_elements=[
                 Experience.organization_id,
                 Experience.owner_model,
-                Experience.owner_agent_id,
                 Experience.owner_issuer,
                 Experience.owner_subject_id,
                 Experience.owner_actor_type,
