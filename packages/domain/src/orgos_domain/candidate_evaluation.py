@@ -56,7 +56,7 @@ def _synthetic_value(data_type: str) -> Any:
         "boolean": True,
         "object": {"synthetic": True},
         "array": ["synthetic-item"],
-    }[data_type]
+    }.get(data_type)
 
 
 
@@ -144,15 +144,19 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
 
 def build_synthetic_fixtures(proposal: dict[str, Any]) -> list[dict[str, Any]]:
     """Build deterministic type-shaped fixture values; never use source/customer data."""
+    raw_inputs = proposal.get("required_inputs", [])
     inputs = {
-        item["name"]: _synthetic_value(item["data_type"])
-        for item in proposal.get("required_inputs", [])
-    }
-    output_fields = proposal.get("expected_output", {}).get("fields", [])
+        item["name"]: _synthetic_value(item.get("data_type"))
+        for item in raw_inputs
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    } if isinstance(raw_inputs, list) else {}
+    output = proposal.get("expected_output", {})
+    output_fields = output.get("fields", []) if isinstance(output, dict) else []
     expected_output = {
-        item["name"]: _synthetic_value(item["data_type"])
+        item["name"]: _synthetic_value(item.get("data_type"))
         for item in output_fields
-    }
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    } if isinstance(output_fields, list) else {}
     return [
         {
             "fixture_id": "synthetic-contract-001",
