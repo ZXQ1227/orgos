@@ -1763,3 +1763,10 @@ class SkillCandidateEvaluationCheck(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+# Import the separately maintained review aggregates after Base and core models exist.
+from orgos_api.candidate_review_models import (  # noqa: E402
+    SkillCandidateEvaluationReport,
+    SkillCandidateEvaluationReview,
+)
