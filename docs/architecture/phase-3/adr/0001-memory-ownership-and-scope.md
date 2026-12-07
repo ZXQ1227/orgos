@@ -58,7 +58,7 @@ Every Memory has organization, scope, owner references, type, bounded title/summ
 
 - Migration 0035 creates the owner-binding, Memory, Evidence-reference and explicit-grant tables.
 - Migration 0036 adds `owner_model` and `owner_agent_id` to extraction jobs and Experiences. Existing rows default to `legacy_human` with no Agent owner; newly requested extraction jobs require an active `user_agent` binding and persist `owner_model=user_agent`.
-- The canonical Experience identity index includes owner mode and Agent owner, so legacy and user-Agent-owned records do not collide.
+- The canonical Experience identity index includes owner mode, so legacy and user-Agent-owned records do not collide. The unique human-to-user_agent binding fixes one Agent owner per principal and organization; the Agent owner ID is persisted and foreign-key validated separately.
 - Neither migration rewrites existing Experience rows or broadens their visibility.
 - A later migration adds explicit Experience owner-mode metadata only when the extraction service and per-record adoption flow are ready.
 - Backfill is a separate audited command with dry-run, count reconciliation, idempotency, checkpointing and rollback plan. No implicit all-tenant migration.
