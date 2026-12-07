@@ -109,7 +109,7 @@ async def test_exhausted_crash_recovery_becomes_inconclusive_with_audit():
 
 
 @pytest.mark.asyncio
-async def test_sandbox_failure_retries_then_ends_inconclusive():
+async def test_sandbox_failure_schedules_bounded_retry():
     from orgos_api.candidate_evaluation_service import _retry_or_finish
 
     evaluation = _expired_evaluation(attempt_count=2, max_attempts=3)
@@ -129,4 +129,36 @@ async def test_sandbox_failure_retries_then_ends_inconclusive():
     assert evaluation.lease_owner is None
     assert evaluation.lease_expires_at is None
     assert evaluation.next_attempt_at > datetime.now(UTC)
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sandbox_failure_after_final_attempt_is_inconclusive():
+    from orgos_api.candidate_evaluation_service import _retry_or_finish
+    from orgos_api.models import AuditEvent
+
+    evaluation = _expired_evaluation(attempt_count=3, max_attempts=3)
+    evaluation.lease_expires_at = datetime.now(UTC) + timedelta(seconds=30)
+    added = []
+    session = FakeSession(evaluation)
+    session.add = added.append
+
+    await _retry_or_finish(
+        FakeFactory(session),
+        evaluation.id,
+        "worker-final",
+        evaluation.lease_generation,
+        "sandbox_unavailable",
+    )
+
+    assert evaluation.status == "inconclusive"
+    assert evaluation.result_json["reason_code"] == "sandbox_unavailable"
+    assert evaluation.result_hash
+    assert evaluation.completed_at is not None
+    assert evaluation.lease_owner is None
+    assert any(
+        isinstance(item, AuditEvent)
+        and item.action == "skill_candidate.evaluation_inconclusive"
+        for item in added
+    )
     session.commit.assert_awaited_once()
