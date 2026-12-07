@@ -101,9 +101,15 @@ async def create_memory(
         if task.owner_agent_id is not None and task.owner_agent_id != data.owner_agent_id:
             raise HTTPException(404, "Task not found.")
         delegation = actor.get("delegation")
+        try:
+            current_run_id = UUID(delegation.get("run_id", ""))
+        except (TypeError, ValueError):
+            raise HTTPException(
+                403, "A valid Agent Run delegation is required for task Memory."
+            ) from None
         if delegation is not None:
             run = await session.scalar(select(AgentRun).where(
-                AgentRun.id == UUID(delegation.get("run_id", "")),
+                AgentRun.id == current_run_id,
                 AgentRun.organization_id == organization_id,
                 AgentRun.task_id == data.task_id,
                 AgentRun.agent_id == data.owner_agent_id,
@@ -412,6 +418,12 @@ async def create_memory_grant(
     ))
     if item is None:
         raise HTTPException(404, "Memory not found.")
+    if item.scope == "user_private":
+        binding = await _active_user_binding(
+            session, organization_id, actor, item.owner_agent_id
+        )
+        if binding is None:
+            raise HTTPException(409, "An active user_agent binding is required for this grant.")
     if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
         raise HTTPException(422, "Memory grant expiry must be in the future.")
     if data.grantee_agent_id is not None:
@@ -504,6 +516,8 @@ async def revoke_experience_owner_binding(
     session: AsyncSession, organization_id: UUID, expected_version: int, reason: str
 ):
     actor = _actor()
+    if not reason.strip():
+        raise HTTPException(422, "A revocation reason is required.")
     if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only the human principal can revoke a user_agent binding.")
     binding = await session.scalar(select(ExperienceOwnerBinding).where(
