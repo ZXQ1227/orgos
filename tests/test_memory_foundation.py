@@ -167,3 +167,18 @@ async def test_expiry_is_materialized_as_audited_lifecycle_transition():
     assert await expire_due_memories(session, uuid4()) == 1
     assert session.events[0].action == "memory.expired"
     assert session.events[0].aggregate_id == memory_id
+
+
+def test_task_session_query_requires_current_active_run_and_exact_task():
+    agent_id, task_id, run_id = uuid4(), uuid4(), uuid4()
+    actor = {
+        "iss": "orgos", "sub": "human:alice", "actor_type": "human",
+        "agent_ids": [str(agent_id)], "delegation": {"run_id": str(run_id)},
+    }
+    sql = str(_authorized_memory_statement(
+        uuid4(), actor, agent_id=agent_id, task_id=task_id
+    ))
+    assert "agent_runs.id" in sql
+    assert "agent_runs.task_id" in sql
+    assert "agent_runs.status" in sql
+    assert "agent_runs.delegation_revoked_at" in sql
