@@ -297,8 +297,11 @@ async def mutate_memory(
     item = await session.scalar(statement)
     if item is None:
         raise HTTPException(404, "Memory not found.")
-    if item.created_by_id != actor["sub"] and actor.get("actor_type") != "agent":
-        raise HTTPException(403, "Only the Memory owner can change its lifecycle.")
+    if actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
+        if str(item.owner_agent_id) not in actor.get("agent_ids", []):
+            raise HTTPException(403, "Only the owning Agent can change this Memory lifecycle.")
+    elif item.created_by_type != "human" or item.created_by_id != actor["sub"]:
+        raise HTTPException(403, "Only the human Memory owner can change its lifecycle.")
     if item.version != expected_version:
         raise HTTPException(409, "Memory version conflict.")
     if item.status != "active":
