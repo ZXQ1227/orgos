@@ -3945,6 +3945,13 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
                     .values(package_bytes=b"tampered")
                 )
             await verify.rollback()
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillRelease)
+                    .where(SkillRelease.id == prepared_release.id)
+                    .values(status="published")
+                )
+            await verify.rollback()
             persisted_candidate = await verify.get(SkillCandidate, candidate_id)
             assert persisted_candidate is not None
             assert persisted_candidate.status == "approved_for_evaluation"
