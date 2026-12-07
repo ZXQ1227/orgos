@@ -28,7 +28,7 @@ def upgrade() -> None:
         IF status_constraint IS NOT NULL THEN
             EXECUTE format('ALTER TABLE memory_records DROP CONSTRAINT %I', status_constraint);
         END IF;
-    END $;
+    END $memory$;
     """)
     op.create_check_constraint(
         "ck_memory_records_status",
