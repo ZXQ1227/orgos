@@ -2,10 +2,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 
 from orgos_api.memory_schemas import MemoryContent, MemoryCreate, MemoryGrantCreate
 from orgos_api.memory_service import _authorized_memory_statement, _canonical_content
+from pydantic import ValidationError
 
 
 def test_memory_content_rejects_raw_prompt_and_tool_payload_fields():
@@ -84,8 +84,8 @@ def test_delegated_agent_query_is_scoped_to_its_agent_and_active_lifecycle():
 
 @pytest.mark.asyncio
 async def test_runtime_memory_context_is_bounded_and_audited(monkeypatch):
-    from types import SimpleNamespace
     from orgos_api import memory_context
+    from types import SimpleNamespace
 
     memory = SimpleNamespace(
         id=uuid4(), scope="agent_private", memory_type="workflow",
