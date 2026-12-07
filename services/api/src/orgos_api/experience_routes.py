@@ -9,13 +9,13 @@ from orgos_api.experience_assessment_service import create_or_get_experience_ass
 from orgos_api.experience_assessment_snapshot import _verify_evidence_reference
 from orgos_api.experience_candidate_service import (
     create_skill_candidate,
-    revise_skill_candidate,
-    submit_skill_candidate,
-    withdraw_skill_candidate,
-    review_skill_candidate,
-    supersede_skill_candidate,
     grant_candidate_reviewer,
+    review_skill_candidate,
+    revise_skill_candidate,
     revoke_candidate_reviewer,
+    submit_skill_candidate,
+    supersede_skill_candidate,
+    withdraw_skill_candidate,
 )
 from orgos_api.experience_schemas import (
     ExperienceArchive,
