@@ -150,3 +150,9 @@ class MemoryEvidenceRead(BaseModel):
     source_id: str
     source_hash: str
     created_at: datetime
+
+class ExperienceOwnerBindingRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=2000)
