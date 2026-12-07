@@ -383,26 +383,75 @@ async def mutate_memory(
     expected_version: int, reason: str, target_status: str,
 ):
     actor = _actor()
+    if target_status not in {"archived", "revoked", "deleted"}:
+        raise HTTPException(422, "Unsupported Memory lifecycle transition.")
     if not reason.strip():
         raise HTTPException(422, "A lifecycle reason is required.")
-    statement = _authorized_memory_statement(
-        organization_id, actor, agent_id=None, task_id=None
-    ).where(MemoryRecord.id == memory_id).with_for_update()
-    item = await session.scalar(statement)
+
+    if target_status == "deleted":
+        statement = select(MemoryRecord).where(
+            MemoryRecord.organization_id == organization_id,
+            MemoryRecord.id == memory_id,
+        )
+        if actor.get("actor_type") == "human" and actor.get("delegation") is None:
+            statement = statement.where(
+                MemoryRecord.created_by_type == "human",
+                MemoryRecord.created_by_id == actor["sub"],
+                MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
+                MemoryRecord.owner_subject_id == actor["sub"],
+            )
+        elif actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
+            statement = statement.where(
+                MemoryRecord.owner_agent_id.in_([
+                    UUID(value) for value in actor.get("agent_ids", [])
+                ])
+            )
+        else:
+            raise HTTPException(403, "A verified Memory owner is required.")
+        item = await session.scalar(statement.with_for_update())
+    else:
+        statement = _authorized_memory_statement(
+            organization_id, actor, agent_id=None, task_id=None
+        ).where(MemoryRecord.id == memory_id).with_for_update()
+        item = await session.scalar(statement)
+
     if item is None:
         raise HTTPException(404, "Memory not found.")
     if actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
         if str(item.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Only the owning Agent can change this Memory lifecycle.")
     elif not _is_human_memory_owner(item, actor):
-        raise HTTPException(403, "Only the human Memory owner can change its lifecycle.")
+        raise HTTPException(403, "Only the human Memory owner can change this Memory lifecycle.")
+
+    # A retry of the same delete is idempotent and does not create another audit event.
+    if target_status == "deleted" and item.status == "deleted":
+        return item
     if item.version != expected_version:
         raise HTTPException(409, "Memory version conflict.")
     if item.status != "active":
         raise HTTPException(409, "Only active Memory can be changed.")
+
+    now = datetime.now(UTC)
     item.status = target_status
     item.version += 1
-    item.updated_at = datetime.now(UTC)
+    item.updated_at = now
+    payload = {"reason": reason.strip(), "version": item.version}
+    if target_status == "deleted":
+        item.deleted_at = now
+        item.deleted_by_type = actor.get("actor_type", "human")
+        item.deleted_by_id = actor["sub"]
+        item.deletion_reason = reason.strip()
+        revoked = await session.execute(
+            update(MemoryAccessGrant)
+            .where(
+                MemoryAccessGrant.organization_id == organization_id,
+                MemoryAccessGrant.memory_id == memory_id,
+                MemoryAccessGrant.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        payload["revoked_grant_count"] = max(revoked.rowcount or 0, 0)
+
     session.add(AuditEvent(
         organization_id=organization_id,
         actor_type=actor.get("actor_type", "human"),
@@ -410,10 +459,50 @@ async def mutate_memory(
         action=f"memory.{target_status}",
         aggregate_type="memory",
         aggregate_id=item.id,
-        payload={"reason": reason.strip(), "version": item.version},
+        payload=payload,
     ))
     await session.flush()
     return item
+
+
+async def purge_deleted_memories(
+    session: AsyncSession, organization_id: UUID, *,
+    deleted_before: datetime, limit: int = 100,
+) -> int:
+    """Purge logically deleted Memory payloads after the caller's retention window."""
+    if deleted_before.tzinfo is None or deleted_before.utcoffset() is None:
+        raise ValueError("deleted_before must be timezone-aware")
+    if limit < 1 or limit > 500:
+        raise ValueError("limit must be between 1 and 500")
+    rows = await session.scalars(
+        select(MemoryRecord)
+        .where(
+            MemoryRecord.organization_id == organization_id,
+            MemoryRecord.status == "deleted",
+            MemoryRecord.deleted_at.is_not(None),
+            MemoryRecord.deleted_at <= deleted_before,
+        )
+        .order_by(MemoryRecord.deleted_at, MemoryRecord.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    items = list(rows.all())
+    for item in items:
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type="service",
+            actor_id="memory-retention-purger",
+            action="memory.purged",
+            aggregate_type="memory",
+            aggregate_id=item.id,
+            payload={
+                "deleted_at": item.deleted_at.isoformat(),
+                "deleted_version": item.version,
+            },
+        ))
+        await session.delete(item)
+    await session.flush()
+    return len(items)
 
 
 async def create_memory_grant(
