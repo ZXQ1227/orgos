@@ -193,6 +193,16 @@ def _authorized_memory_statement(
                 MemoryAccessGrant.revoked_at.is_(None),
                 or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
             )),
+            or_(
+                MemoryRecord.scope == "org_shared",
+                exists(select(1).where(
+                    ExperienceOwnerBinding.organization_id == organization_id,
+                    ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
+                    ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
+                    ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
+                    ExperienceOwnerBinding.status == "active",
+                )),
+            ),
         ))
     if (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) and agent_ids:
         predicates.append(and_(
