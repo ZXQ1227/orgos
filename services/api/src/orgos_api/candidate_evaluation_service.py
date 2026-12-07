@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.candidate_evaluation_sandbox import evaluate_in_sandbox
 from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
+from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
 from orgos_api.candidate_evaluation_suite import (
     SUITE_DEFINITION,
     SUITE_VERSION,
@@ -112,6 +113,18 @@ async def create_candidate_evaluation(
         return existing
     if candidate.status != "approved_for_evaluation":
         raise HTTPException(409, "Candidate must be approved_for_evaluation before evaluation.")
+    prior_final_review = await session.scalar(
+        select(SkillCandidateEvaluationReview.id).where(
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+            SkillCandidateEvaluationReview.candidate_id == candidate.id,
+            SkillCandidateEvaluationReview.candidate_revision == data.expected_revision,
+        ).limit(1)
+    )
+    if prior_final_review is not None:
+        raise HTTPException(
+            409,
+            "This Candidate revision already has a final human decision; create a new revision.",
+        )
     if candidate.current_revision != data.expected_revision:
         raise HTTPException(409, "Candidate revision is stale.")
 
