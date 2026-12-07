@@ -325,7 +325,7 @@ async def test_grantee_must_validate_evidence_without_receiving_reference_metada
         async def scalars(self, statement):
             return Result()
         async def scalar(self, statement):
-            return SimpleNamespace(action_hash="b" * 64)
+            return SimpleNamespace(action_hash="b" * 64, status="completed", delegation_revoked_at=None)
 
     actor = {
         "iss": "orgos", "sub": "agent:grantee", "actor_type": "agent",
@@ -365,7 +365,7 @@ async def test_valid_grantee_evidence_is_verified_but_reference_metadata_is_hidd
         async def scalars(self, statement):
             return Result()
         async def scalar(self, statement):
-            return SimpleNamespace(action_hash="a" * 64)
+            return SimpleNamespace(action_hash="a" * 64, status="completed", delegation_revoked_at=None)
 
     actor = {
         "iss": "orgos", "sub": "agent:grantee", "actor_type": "agent",
@@ -418,3 +418,120 @@ async def test_runtime_context_fails_closed_when_evidence_integrity_fails(monkey
     assert exc.value.status_code == 409
     assert session.events == []
 
+
+
+@pytest.mark.asyncio
+async def test_unsupported_persisted_evidence_type_fails_closed():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import MemoryEvidenceIntegrityError, verify_memory_evidence
+
+    owner_agent_id = uuid4()
+    evidence = SimpleNamespace(
+        source_id=str(uuid4()), source_type="unknown_future_source",
+        source_hash="a" * 64,
+    )
+    item = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), owner_agent_id=owner_agent_id,
+        owner_issuer=None, owner_subject_id=None,
+    )
+
+    class Result:
+        def all(self):
+            return [evidence]
+
+    class Session:
+        async def scalars(self, statement):
+            return Result()
+
+        async def scalar(self, statement):
+            raise AssertionError("Unsupported types must not fall through to another resolver")
+
+    actor = {
+        "iss": "orgos", "sub": f"agent:{owner_agent_id}", "actor_type": "agent",
+        "agent_ids": [str(owner_agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    token = current_actor_context.set(actor)
+    try:
+        with pytest.raises(MemoryEvidenceIntegrityError) as exc:
+            await verify_memory_evidence(Session(), item)
+        assert exc.value.reason_code == "unsupported_type"
+    finally:
+        current_actor_context.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_malformed_persisted_evidence_reference_fails_closed():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import MemoryEvidenceIntegrityError, verify_memory_evidence
+
+    owner_agent_id = uuid4()
+    evidence = SimpleNamespace(
+        source_id="not-a-uuid", source_type="agent_run", source_hash="a" * 64,
+    )
+    item = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), owner_agent_id=owner_agent_id,
+        owner_issuer=None, owner_subject_id=None,
+    )
+
+    class Result:
+        def all(self):
+            return [evidence]
+
+    class Session:
+        async def scalars(self, statement):
+            return Result()
+
+    token = current_actor_context.set({
+        "iss": "orgos", "sub": f"agent:{owner_agent_id}", "actor_type": "agent",
+        "agent_ids": [str(owner_agent_id)], "delegation": {"run_id": str(uuid4())},
+    })
+    try:
+        with pytest.raises(MemoryEvidenceIntegrityError) as exc:
+            await verify_memory_evidence(Session(), item)
+        assert exc.value.reason_code == "malformed_reference"
+    finally:
+        current_actor_context.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_evidence_resolver_exception_fails_closed():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import MemoryEvidenceIntegrityError, verify_memory_evidence
+
+    owner_agent_id = uuid4()
+    evidence = SimpleNamespace(
+        source_id=str(uuid4()), source_type="agent_run", source_hash="a" * 64,
+    )
+    item = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), owner_agent_id=owner_agent_id,
+        owner_issuer=None, owner_subject_id=None,
+    )
+
+    class Result:
+        def all(self):
+            return [evidence]
+
+    class Session:
+        async def scalars(self, statement):
+            return Result()
+
+        async def scalar(self, statement):
+            raise RuntimeError("resolver backend unavailable")
+
+    token = current_actor_context.set({
+        "iss": "orgos", "sub": f"agent:{owner_agent_id}", "actor_type": "agent",
+        "agent_ids": [str(owner_agent_id)], "delegation": {"run_id": str(uuid4())},
+    })
+    try:
+        with pytest.raises(MemoryEvidenceIntegrityError) as exc:
+            await verify_memory_evidence(Session(), item)
+        assert exc.value.reason_code == "resolver_error"
+        assert exc.value.status_code == 503
+    finally:
+        current_actor_context.reset(token)
