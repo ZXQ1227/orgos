@@ -19,11 +19,6 @@ from orgos_api.skill_release_schemas import (
     SkillReleasePrepare,
     SkillReleaseRead,
 )
-from orgos_api.skill_release_service import (
-    get_skill_release,
-    list_skill_releases,
-    prepare_skill_release,
-)
 from orgos_api.skill_release_governance_service import (
     approve_release_publication,
     create_release_grant,
@@ -32,12 +27,20 @@ from orgos_api.skill_release_governance_service import (
     publish_skill_release,
     revoke_release_grant,
 )
+from orgos_api.skill_release_service import (
+    get_skill_release,
+    list_skill_releases,
+    prepare_skill_release,
+)
 
 router = APIRouter(tags=["capability-evolution"])
 
 
 @router.post(
-    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/evaluations/{evaluation_id}/release/prepare",
+    (
+        "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/"
+        "evaluations/{evaluation_id}/release/prepare"
+    ),
     response_model=SkillReleaseRead,
     status_code=status.HTTP_201_CREATED,
 )
@@ -87,7 +90,9 @@ async def download_skill_release_artifact(
     return Response(
         content=release.package_bytes, media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="skill-{release.skill_id}-{release.release_version}.zip"',
+            "Content-Disposition": (
+                f'attachment; filename="skill-{release.skill_id}-{release.release_version}.zip"'
+            ),
             "ETag": f'"{release.package_hash}"',
             "X-Content-SHA256": release.package_hash,
             "Cache-Control": "private, no-store",
