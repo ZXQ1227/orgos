@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import secrets
 import signal
@@ -18,6 +19,7 @@ from orgos_sandbox.identity import (
 
 SOCKET_PATH = os.getenv("SANDBOX_SOCKET_PATH", "/run/orgos-sandbox/sandbox.sock")
 MAX_CODE_BYTES = 20_000
+MAX_EVALUATION_PAYLOAD_BYTES = 64_000
 MAX_OUTPUT_BYTES = 32_000
 EXECUTION_TIMEOUT_SECONDS = int(os.getenv("SANDBOX_EXECUTION_TIMEOUT_SECONDS", "5"))
 if not 1 <= EXECUTION_TIMEOUT_SECONDS <= 30:
@@ -186,6 +188,11 @@ async def execute(request: ExecuteRequest) -> dict:
 
 @app.post("/evaluate")
 async def evaluate_candidate(request: CandidateEvaluationRequest) -> dict:
+    encoded_payload = json.dumps(
+        request.payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    if len(encoded_payload) > MAX_EVALUATION_PAYLOAD_BYTES:
+        raise HTTPException(413, "Candidate Evaluation payload exceeds 64 KB.")
     try:
         claims = verify_and_consume_evaluation(request.envelope, request.payload)
     except SandboxIdentityError as exc:
