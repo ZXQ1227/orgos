@@ -355,6 +355,43 @@ async def _locked_candidate(session: AsyncSession, organization_id, candidate_id
     return candidate, actor_issuer, actor_subject_id, actor_type
 
 
+async def _locked_candidate_for_review(session: AsyncSession, organization_id, candidate_id):
+    actor_issuer, actor_subject_id, actor_type = _actor()
+    candidate = await session.scalar(
+        select(SkillCandidate)
+        .where(
+            SkillCandidate.id == candidate_id,
+            SkillCandidate.organization_id == organization_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    if (actor_issuer, actor_subject_id) == (
+        candidate.created_by_issuer, candidate.created_by_subject_id
+    ):
+        raise HTTPException(403, "Candidate author cannot review or approve their own Candidate.")
+    grant = await session.scalar(
+        select(SkillCandidateReviewGrant)
+        .where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
+            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
+            SkillCandidateReviewGrant.reviewer_issuer == actor_issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == actor_subject_id,
+            SkillCandidateReviewGrant.status == "active",
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if grant is None:
+        raise HTTPException(403, "This human reviewer has no active owner-issued review delegation.")
+    return candidate, actor_issuer, actor_subject_id, actor_type
+
+
 async def _command_replay(
     session: AsyncSession, candidate, key: str, request_hash: str,
     actor_issuer: str, actor_subject_id: str,
@@ -636,7 +673,7 @@ async def review_skill_candidate(
 ) -> SkillCandidate:
     if decision not in {"approve_for_evaluation", "reject"}:
         raise ValueError("Unsupported Candidate review decision.")
-    candidate, issuer, subject, actor_type = await _locked_candidate(
+    candidate, issuer, subject, actor_type = await _locked_candidate_for_review(
         session, organization_id, candidate_id
     )
     request_hash = _command_hash(decision, data)
@@ -645,21 +682,6 @@ async def review_skill_candidate(
     )
     if replay is not None:
         return replay
-    grant = await session.scalar(
-        select(SkillCandidateReviewGrant).where(
-            SkillCandidateReviewGrant.organization_id == organization_id,
-            SkillCandidateReviewGrant.candidate_id == candidate.id,
-            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
-            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
-            SkillCandidateReviewGrant.reviewer_issuer == issuer,
-            SkillCandidateReviewGrant.reviewer_subject_id == subject,
-            SkillCandidateReviewGrant.status == "active",
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if grant is None:
-        raise HTTPException(403, "This human reviewer has no active owner-issued review delegation.")
     if candidate.current_revision != data.expected_revision:
         raise HTTPException(409, "Candidate revision is stale.")
     if decision == "reject" and not (data.reason or "").strip():
