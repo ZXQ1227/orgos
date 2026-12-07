@@ -21,7 +21,10 @@ def upgrade() -> None:
         FROM pg_constraint
         WHERE conrelid = 'memory_records'::regclass
           AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%status IN (%active%revoked%archived%expired%';
+          AND pg_get_constraintdef(oid) LIKE '%active%'
+          AND pg_get_constraintdef(oid) LIKE '%revoked%'
+          AND pg_get_constraintdef(oid) LIKE '%archived%'
+          AND pg_get_constraintdef(oid) LIKE '%expired%';
         IF status_constraint IS NOT NULL THEN
             EXECUTE format('ALTER TABLE memory_records DROP CONSTRAINT %I', status_constraint);
         END IF;
