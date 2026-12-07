@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from uuid import uuid4
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -16,7 +17,13 @@ from orgos_api.experience_assessment_snapshot import load_assessment_snapshot
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_policy import evaluate_candidate_eligibility
 from orgos_api.experience_candidate_policy_registry import get_approved_candidate_policy
-from orgos_api.experience_schemas import SkillCandidateCreate
+from orgos_api.experience_schemas import (
+    SkillCandidateCreate,
+    SkillCandidateProposal,
+    SkillCandidateRevise,
+    SkillCandidateCommand,
+    SkillCandidateSupersede,
+)
 from orgos_api.models import (
     AuditEvent,
     Experience,
@@ -105,7 +112,7 @@ async def create_skill_candidate(
     experience_id,
     data: SkillCandidateCreate,
 ) -> SkillCandidate:
-    """Create Candidate + revision + submitted decision in one locked transaction.
+    """Create a draft Candidate + immutable revision in one locked transaction.
 
     The operation re-verifies the current occurrence/evidence snapshot and exact
     persisted Assessment, locks the explicitly named approved policy, and binds
@@ -249,7 +256,7 @@ async def create_skill_candidate(
             source_scoring_policy_version=assessment.scoring_policy_version,
             source_integrity_status=assessment.integrity_status,
             candidate_policy_version=policy.version,
-            status="in_review",
+            status="draft",
             current_revision=1,
             created_by_issuer=actor_issuer,
             created_by_subject_id=actor_subject_id,
@@ -270,24 +277,12 @@ async def create_skill_candidate(
             created_by_actor_type="human",
         )
         # Flush the aggregate in FK dependency order. The Candidate's
-        # current-revision FK is deferred, but the Decision must reference an
-        # already-persisted Revision before it can be inserted.
+        # current-revision FK is deferred until the initial Revision is inserted.
         session.add(candidate)
         await session.flush()
         session.add(revision)
         await session.flush()
-        session.add_all([
-            SkillCandidateDecision(
-                organization_id=organization_id,
-                candidate_id=candidate_id,
-                revision_id=revision_id,
-                expected_revision=1,
-                decision_type="submitted",
-                reason=None,
-                actor_issuer=actor_issuer,
-                actor_subject_id=actor_subject_id,
-                actor_type=actor_type,
-            ),
+        session.add(
             AuditEvent(
                 organization_id=organization_id,
                 actor_type="human",
@@ -305,7 +300,7 @@ async def create_skill_candidate(
                     "proposal_hash": proposal_hash,
                 },
             ),
-        ])
+        )
         await session.flush()
         await session.commit()
         await session.refresh(candidate)
@@ -329,3 +324,400 @@ async def create_skill_candidate(
     except ValueError as exc:
         await session.rollback()
         raise HTTPException(409, f"Candidate source snapshot could not be verified: {exc}") from exc
+
+
+def _command_hash(command_type: str, data, extra: str = "") -> str:
+    material = (
+        f"{command_type}\\0{data.expected_revision}\\0{data.idempotency_key}\\0"
+        f"{(data.reason or '').strip()}\\0{extra}"
+    )
+    return sha256(material.encode("utf-8")).hexdigest()
+
+
+async def _locked_candidate(session: AsyncSession, organization_id, candidate_id):
+    actor_issuer, actor_subject_id, actor_type = _actor()
+    candidate = await session.scalar(
+        select(SkillCandidate)
+        .where(
+            SkillCandidate.id == candidate_id,
+            SkillCandidate.organization_id == organization_id,
+            SkillCandidate.owner_issuer == actor_issuer,
+            SkillCandidate.owner_subject_id == actor_subject_id,
+            SkillCandidate.owner_actor_type == "human",
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    return candidate, actor_issuer, actor_subject_id, actor_type
+
+
+async def _command_replay(
+    session: AsyncSession, candidate, key: str, request_hash: str,
+    actor_issuer: str, actor_subject_id: str,
+):
+    existing = await session.scalar(
+        select(SkillCandidateDecision).where(
+            SkillCandidateDecision.organization_id == candidate.organization_id,
+            SkillCandidateDecision.candidate_id == candidate.id,
+            SkillCandidateDecision.command_idempotency_key == key,
+        )
+    )
+    if existing is None:
+        return None
+    if (
+        existing.command_request_hash != request_hash
+        or existing.actor_issuer != actor_issuer
+        or existing.actor_subject_id != actor_subject_id
+    ):
+        raise HTTPException(409, "Candidate command idempotency key was reused with a different request.")
+    return candidate
+
+
+async def _verify_candidate_source(session: AsyncSession, candidate, actor) -> None:
+    experience = await session.scalar(
+        select(Experience)
+        .where(
+            Experience.id == candidate.experience_id,
+            Experience.organization_id == candidate.organization_id,
+            Experience.owner_issuer == candidate.owner_issuer,
+            Experience.owner_subject_id == candidate.owner_subject_id,
+            Experience.owner_actor_type == "human",
+            Experience.source_agent_id == candidate.source_agent_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if experience is None or experience.status != "accepted":
+        raise HTTPException(409, "Candidate source Experience is no longer accepted.")
+    if (
+        experience.version != candidate.source_experience_version
+        or experience.content_hash != candidate.source_content_hash
+    ):
+        raise HTTPException(409, "Candidate source Experience has changed.")
+    assessment = await session.scalar(
+        select(ExperienceAssessment)
+        .where(
+            ExperienceAssessment.id == candidate.assessment_id,
+            ExperienceAssessment.organization_id == candidate.organization_id,
+            ExperienceAssessment.experience_id == candidate.experience_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if assessment is None:
+        raise HTTPException(409, "Candidate source Assessment is unavailable.")
+    snapshot = await load_assessment_snapshot(session, experience)
+    recomputed = evaluate_experience_quality(
+        experience_version=snapshot["experience_version"],
+        content_hash=snapshot["content_hash"],
+        expected_outcome=snapshot["expected_outcome"],
+        occurrences=snapshot["occurrences"],
+        evidence=snapshot["evidence"],
+        scoring_policy_version=assessment.scoring_policy_version,
+    )
+    if (
+        assessment.experience_version != candidate.source_experience_version
+        or assessment.content_hash != candidate.source_content_hash
+        or assessment.occurrence_set_hash != candidate.source_occurrence_set_hash
+        or assessment.assessment_hash != candidate.source_assessment_hash
+        or assessment.assessment_schema_version != candidate.source_assessment_schema_version
+        or assessment.scoring_policy_version != candidate.source_scoring_policy_version
+        or assessment.integrity_status != "verified"
+        or recomputed["occurrence_set_hash"] != candidate.source_occurrence_set_hash
+        or recomputed["assessment_hash"] != candidate.source_assessment_hash
+        or recomputed["integrity_status"] != "verified"
+    ):
+        raise HTTPException(409, "Candidate source Assessment or Evidence integrity has changed.")
+    policy = await get_approved_candidate_policy(
+        session, candidate.organization_id, candidate.candidate_policy_version
+    )
+    if policy is None:
+        raise HTTPException(409, "Candidate policy is no longer approved.")
+    eligibility = evaluate_candidate_eligibility(
+        policy,
+        organization_id=candidate.organization_id,
+        owner_issuer=candidate.owner_issuer,
+        owner_subject_id=candidate.owner_subject_id,
+        owner_actor_type=candidate.owner_actor_type,
+        actor_issuer=actor[0],
+        actor_subject_id=actor[1],
+        actor_type=actor[2],
+        experience_status=experience.status,
+        experience_version=experience.version,
+        experience_content_hash=experience.content_hash,
+        assessment_organization_id=assessment.organization_id,
+        assessment_experience_version=assessment.experience_version,
+        assessment_content_hash=assessment.content_hash,
+        assessment_hash=assessment.assessment_hash,
+        assessment_occurrence_set_hash=assessment.occurrence_set_hash,
+        current_occurrence_set_hash=recomputed["occurrence_set_hash"],
+        occurrence_count=recomputed["signals_json"]["occurrence_count"],
+        assessment_score=assessment.score,
+        assessment_integrity_status=assessment.integrity_status,
+        assessment_type=assessment.assessment_type,
+        scoring_policy_version=assessment.scoring_policy_version,
+    )
+    if not eligibility.eligible:
+        raise HTTPException(409, "Candidate no longer satisfies its approved eligibility policy.")
+
+
+async def _record_command(
+    session: AsyncSession, candidate, actor, command_type: str,
+    key: str, request_hash: str, reason: str | None,
+) -> None:
+    revision = await session.scalar(
+        select(SkillCandidateRevision).where(
+            SkillCandidateRevision.organization_id == candidate.organization_id,
+            SkillCandidateRevision.candidate_id == candidate.id,
+            SkillCandidateRevision.revision == candidate.current_revision,
+        )
+    )
+    if revision is None:
+        raise HTTPException(409, "Candidate current revision is unavailable.")
+    session.add_all([
+        SkillCandidateDecision(
+            organization_id=candidate.organization_id,
+            candidate_id=candidate.id,
+            revision_id=revision.id,
+            expected_revision=candidate.current_revision,
+            decision_type=command_type,
+            reason=reason,
+            actor_issuer=actor[0],
+            actor_subject_id=actor[1],
+            actor_type=actor[2],
+            command_idempotency_key=key,
+            command_request_hash=request_hash,
+        ),
+        AuditEvent(
+            organization_id=candidate.organization_id,
+            actor_type="human",
+            actor_id=sha256(f"{actor[0]}\\0{actor[1]}".encode()).hexdigest(),
+            action=f"skill_candidate.{command_type}",
+            aggregate_type="skill_candidate",
+            aggregate_id=candidate.id,
+            payload={
+                "revision": candidate.current_revision,
+                "status": candidate.status,
+                "request_hash": request_hash,
+                "reason": reason,
+            },
+        ),
+    ])
+    await session.commit()
+    await session.refresh(candidate)
+
+
+async def revise_skill_candidate(
+    session: AsyncSession, organization_id, candidate_id, data: SkillCandidateRevise
+) -> SkillCandidate:
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    proposal = data.proposal.model_dump(mode="json")
+    proposal_hash = canonical_candidate_proposal_hash(proposal)
+    request_hash = _command_hash("revised", data, proposal_hash)
+    replay = await _command_replay(
+        session, candidate, data.idempotency_key, request_hash, issuer, subject
+    )
+    if replay is not None:
+        return replay
+    if candidate.current_revision != data.expected_revision:
+        raise HTTPException(409, "Candidate revision is stale.")
+    if candidate.status not in {"draft", "rejected"}:
+        raise HTTPException(409, "Only draft or rejected Candidates can be revised.")
+    try:
+        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        next_revision = candidate.current_revision + 1
+        revision = SkillCandidateRevision(
+            organization_id=organization_id,
+            candidate_id=candidate.id,
+            revision=next_revision,
+            schema_version=1,
+            proposal_json=proposal,
+            content_hash=proposal_hash,
+            created_by_issuer=issuer,
+            created_by_subject_id=subject,
+            created_by_actor_type=actor_type,
+        )
+        session.add(revision)
+        await session.flush()
+        candidate.current_revision = next_revision
+        candidate.status = "draft"
+        await _record_command(
+            session, candidate, (issuer, subject, actor_type), "revised",
+            data.idempotency_key, request_hash, data.reason,
+        )
+        return candidate
+    except HTTPException:
+        await session.rollback()
+        raise
+    except (ValueError, IntegrityError) as exc:
+        await session.rollback()
+        raise HTTPException(409, f"Candidate revision could not be committed: {exc}") from exc
+
+
+async def submit_skill_candidate(
+    session: AsyncSession, organization_id, candidate_id, data: SkillCandidateCommand
+) -> SkillCandidate:
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    request_hash = _command_hash("submitted", data)
+    replay = await _command_replay(
+        session, candidate, data.idempotency_key, request_hash, issuer, subject
+    )
+    if replay is not None:
+        return replay
+    if candidate.current_revision != data.expected_revision or candidate.status != "draft":
+        raise HTTPException(409, "Only the current draft revision can be submitted.")
+    try:
+        revision = await session.scalar(
+            select(SkillCandidateRevision).where(
+                SkillCandidateRevision.organization_id == organization_id,
+                SkillCandidateRevision.candidate_id == candidate.id,
+                SkillCandidateRevision.revision == candidate.current_revision,
+            )
+        )
+        if revision is None or canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
+            raise HTTPException(409, "Candidate revision integrity verification failed.")
+        SkillCandidateProposal.model_validate(revision.proposal_json)
+        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        candidate.status = "in_review"
+        await _record_command(
+            session, candidate, (issuer, subject, actor_type), "submitted",
+            data.idempotency_key, request_hash, data.reason,
+        )
+        return candidate
+    except HTTPException:
+        await session.rollback()
+        raise
+    except ValueError as exc:
+        await session.rollback()
+        raise HTTPException(409, f"Candidate cannot be submitted: {exc}") from exc
+
+
+async def withdraw_skill_candidate(
+    session: AsyncSession, organization_id, candidate_id, data: SkillCandidateCommand
+) -> SkillCandidate:
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    request_hash = _command_hash("withdrawn", data)
+    replay = await _command_replay(
+        session, candidate, data.idempotency_key, request_hash, issuer, subject
+    )
+    if replay is not None:
+        return replay
+    if candidate.current_revision != data.expected_revision:
+        raise HTTPException(409, "Candidate revision is stale.")
+    if candidate.status not in {"in_review", "approved_for_evaluation"}:
+        raise HTTPException(409, "Only submitted Candidates can be withdrawn.")
+    candidate.status = "withdrawn"
+    try:
+        await _record_command(
+            session, candidate, (issuer, subject, actor_type), "withdrawn",
+            data.idempotency_key, request_hash, data.reason,
+        )
+        return candidate
+    except (HTTPException, IntegrityError) as exc:
+        await session.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(409, "Candidate withdrawal conflicted with another command.") from exc
+
+
+async def review_skill_candidate(
+    session: AsyncSession, organization_id, candidate_id, data: SkillCandidateCommand,
+    decision: str,
+) -> SkillCandidate:
+    if decision not in {"approve_for_evaluation", "reject"}:
+        raise ValueError("Unsupported Candidate review decision.")
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    request_hash = _command_hash(decision, data)
+    replay = await _command_replay(
+        session, candidate, data.idempotency_key, request_hash, issuer, subject
+    )
+    if replay is not None:
+        return replay
+    if (issuer, subject) == (candidate.created_by_issuer, candidate.created_by_subject_id):
+        raise HTTPException(403, "Candidate author cannot review or approve their own Candidate.")
+    if candidate.current_revision != data.expected_revision:
+        raise HTTPException(409, "Candidate revision is stale.")
+    if decision == "reject" and not (data.reason or "").strip():
+        raise HTTPException(422, "A rejection reason is required.")
+    if candidate.status != "in_review":
+        raise HTTPException(409, "Only Candidates in review can receive a review decision.")
+    try:
+        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        candidate.status = (
+            "approved_for_evaluation" if decision == "approve_for_evaluation" else "rejected"
+        )
+        decision_type = (
+            "approved_for_evaluation" if decision == "approve_for_evaluation" else "rejected"
+        )
+        await _record_command(
+            session, candidate, (issuer, subject, actor_type), decision_type,
+            data.idempotency_key, request_hash, data.reason,
+        )
+        return candidate
+    except HTTPException:
+        await session.rollback()
+        raise
+    except ValueError as exc:
+        await session.rollback()
+        raise HTTPException(409, f"Candidate source could not be verified: {exc}") from exc
+
+
+async def supersede_skill_candidate(
+    session: AsyncSession, organization_id, candidate_id, data: SkillCandidateSupersede
+) -> SkillCandidate:
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    request_hash = _command_hash("superseded", data, str(data.successor_candidate_id))
+    replay = await _command_replay(
+        session, candidate, data.idempotency_key, request_hash, issuer, subject
+    )
+    if replay is not None:
+        return replay
+    if candidate.current_revision != data.expected_revision:
+        raise HTTPException(409, "Candidate revision is stale.")
+    if candidate.status not in {"draft", "rejected", "in_review", "approved_for_evaluation"}:
+        raise HTTPException(409, "Candidate cannot be superseded from its current state.")
+    successor = await session.scalar(
+        select(SkillCandidate)
+        .where(
+            SkillCandidate.id == data.successor_candidate_id,
+            SkillCandidate.organization_id == organization_id,
+            SkillCandidate.owner_issuer == issuer,
+            SkillCandidate.owner_subject_id == subject,
+            SkillCandidate.owner_actor_type == "human",
+        )
+        .with_for_update()
+    )
+    if (
+        successor is None or successor.id == candidate.id
+        or successor.source_agent_id != candidate.source_agent_id
+        or successor.status not in {"draft", "in_review", "approved_for_evaluation"}
+    ):
+        raise HTTPException(409, "Successor Candidate must belong to the same owner and source Agent.")
+    if not (data.reason or "").strip():
+        raise HTTPException(422, "A supersede reason is required.")
+    candidate.status = "superseded"
+    candidate.superseded_by_candidate_id = successor.id
+    try:
+        await _record_command(
+            session, candidate, (issuer, subject, actor_type), "superseded",
+            data.idempotency_key, request_hash, data.reason,
+        )
+        return candidate
+    except (HTTPException, IntegrityError) as exc:
+        await session.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(409, "Candidate supersede conflicted with another command.") from exc
