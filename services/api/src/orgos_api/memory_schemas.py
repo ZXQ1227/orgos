@@ -27,10 +27,7 @@ class MemoryContent(BaseModel):
 class MemoryEvidenceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_type: Literal[
-        "experience", "agent_run", "agent_run_event",
-        "agent_tool_call", "agent_run_deliverable",
-    ]
+    source_type: Literal["experience", "agent_run"]
     source_id: str = Field(min_length=1, max_length=200)
     source_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -76,6 +73,7 @@ class MemoryRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     relevance_score: float | None = None
+    evidence: list[MemoryEvidenceRead] = Field(default_factory=list)
 
 
 class MemoryGrantCreate(BaseModel):
@@ -133,3 +131,12 @@ class MemoryGrantRevoke(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=2000)
+
+class MemoryEvidenceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    source_type: str
+    source_id: str
+    source_hash: str
+    created_at: datetime
