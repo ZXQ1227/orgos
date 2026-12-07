@@ -19,8 +19,8 @@ from orgos_api.experience_schemas import SkillCandidateReviewGrantRead
 from orgos_api.models import (
     SkillCandidate,
     SkillCandidateDecision,
-    SkillCandidateRevision,
     SkillCandidateReviewGrant,
+    SkillCandidateRevision,
 )
 from orgos_api.services import require_organization
 
