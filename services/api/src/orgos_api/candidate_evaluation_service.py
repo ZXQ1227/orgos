@@ -70,9 +70,6 @@ async def create_candidate_evaluation(
     if candidate is None:
         raise HTTPException(404, "Skill Candidate not found.")
     require_current_agent_scope(str(candidate.source_agent_id))
-    if candidate.status != "approved_for_evaluation":
-        raise HTTPException(409, "Candidate must be approved_for_evaluation before evaluation.")
-
     revision = await session.scalar(
         select(SkillCandidateRevision).where(
             SkillCandidateRevision.organization_id == organization_id,
@@ -80,17 +77,11 @@ async def create_candidate_evaluation(
             SkillCandidateRevision.revision == data.expected_revision,
         )
     )
-    if revision is None or candidate.current_revision != data.expected_revision:
-        raise HTTPException(409, "Candidate revision is stale or unavailable.")
+    if revision is None:
+        raise HTTPException(409, "Candidate revision is unavailable.")
     actual_hash = canonical_candidate_proposal_hash(revision.proposal_json)
     if actual_hash != revision.content_hash:
         raise HTTPException(409, "Candidate revision integrity verification failed.")
-
-    try:
-        await _verify_candidate_source(session, candidate)
-    except HTTPException as exc:
-        await session.rollback()
-        raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
 
     suite_hash = digest(SUITE_DEFINITION)
     fixtures = build_synthetic_fixtures(revision.proposal_json)
@@ -116,6 +107,16 @@ async def create_candidate_evaluation(
         if existing.request_hash != request_hash:
             raise HTTPException(409, "Evaluation idempotency key was reused for a different snapshot.")
         return existing
+    if candidate.status != "approved_for_evaluation":
+        raise HTTPException(409, "Candidate must be approved_for_evaluation before evaluation.")
+    if candidate.current_revision != data.expected_revision:
+        raise HTTPException(409, "Candidate revision is stale.")
+
+    try:
+        await _verify_candidate_source(session, candidate)
+    except HTTPException as exc:
+        await session.rollback()
+        raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
 
     evaluation = SkillCandidateEvaluation(
         organization_id=organization_id,
