@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import (
@@ -74,24 +74,48 @@ class CandidatePage(BaseModel):
     has_more: bool
 
 
-def _owner() -> tuple[str, str]:
+def _actor_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
     if actor.get("actor_type", "human") != "human":
-        raise HTTPException(403, "Skill Candidates are private to their human owner.")
+        raise HTTPException(403, "Skill Candidates are private to human principals.")
     issuer = actor.get("iss", "orgos")
     subject_id = actor.get("sub", "")
     if not issuer or not subject_id:
-        raise HTTPException(403, "A verified human owner is required.")
+        raise HTTPException(403, "A verified human principal is required.")
     return issuer, subject_id
 
 
-def _candidate_query(organization_id: UUID):
-    issuer, subject_id = _owner()
-    statement = select(SkillCandidate).where(
+def _owner_candidate_query(organization_id: UUID):
+    issuer, subject_id = _actor_identity()
+    return select(SkillCandidate).where(
         SkillCandidate.organization_id == organization_id,
         SkillCandidate.owner_issuer == issuer,
         SkillCandidate.owner_subject_id == subject_id,
         SkillCandidate.owner_actor_type == "human",
+    )
+
+
+def _candidate_query(organization_id: UUID):
+    issuer, subject_id = _actor_identity()
+    delegated_review = exists(
+        select(SkillCandidateReviewGrant.id).where(
+            SkillCandidateReviewGrant.organization_id == SkillCandidate.organization_id,
+            SkillCandidateReviewGrant.candidate_id == SkillCandidate.id,
+            SkillCandidateReviewGrant.reviewer_issuer == issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == subject_id,
+            SkillCandidateReviewGrant.status == "active",
+        )
+    )
+    statement = select(SkillCandidate).where(
+        SkillCandidate.organization_id == organization_id,
+        or_(
+            (
+                (SkillCandidate.owner_issuer == issuer)
+                & (SkillCandidate.owner_subject_id == subject_id)
+                & (SkillCandidate.owner_actor_type == "human")
+            ),
+            delegated_review,
+        ),
     )
     allowed_agents = current_actor_agent_ids()
     if allowed_agents is not None:
@@ -252,7 +276,7 @@ async def list_skill_candidate_review_grants(
 ):
     await require_organization(session, organization_id)
     candidate = await session.scalar(
-        _candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
+        _owner_candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
     )
     if candidate is None:
         raise HTTPException(404, "Skill Candidate not found.")
