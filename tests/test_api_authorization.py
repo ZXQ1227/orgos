@@ -87,6 +87,21 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/skill-candidates/id/releases"
     ) == "org.read"
     assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/governance/grants"
+    ) == "skill_release.governance.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/governance/grants/grant/revoke"
+    ) == "skill_release.governance.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/publication-approvals"
+    ) == "skill_release.approve"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/publish"
+    ) == "skill_release.publish"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/skill-releases/release/channels/stable"
+    ) == "org.read"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/candidates"
     ) == "experience.candidate.create"
     assert permission_for_request(
