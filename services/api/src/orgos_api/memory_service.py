@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
@@ -256,11 +256,45 @@ def _rank(item: MemoryRecord, query: str) -> float:
     return round(present / len(tokens), 4)
 
 
+
+
+async def expire_due_memories(session: AsyncSession, organization_id: UUID) -> int:
+    now = datetime.now(UTC)
+    expired_ids = await session.scalars(
+        update(MemoryRecord)
+        .where(
+            MemoryRecord.organization_id == organization_id,
+            MemoryRecord.status == "active",
+            MemoryRecord.expires_at.is_not(None),
+            MemoryRecord.expires_at <= now,
+        )
+        .values(
+            status="expired",
+            version=MemoryRecord.version + 1,
+            updated_at=now,
+        )
+        .returning(MemoryRecord.id)
+    )
+    ids = list(expired_ids.all())
+    for memory_id in ids:
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type="service",
+            actor_id="memory-expiry-sweeper",
+            action="memory.expired",
+            aggregate_type="memory",
+            aggregate_id=memory_id,
+            payload={"expired_at": now.isoformat()},
+        ))
+    return len(ids)
+
+
 async def search_memories(
     session: AsyncSession, organization_id: UUID, *, query: str,
     agent_id: UUID | None = None, task_id: UUID | None = None, limit: int = 20,
 ):
     actor = _actor()
+    await expire_due_memories(session, organization_id)
     statement = _authorized_memory_statement(
         organization_id, actor, agent_id=agent_id, task_id=task_id
     )
