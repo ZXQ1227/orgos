@@ -194,9 +194,9 @@ def _authorized_memory_statement(
                 MemoryAccessGrant.organization_id == organization_id,
                 MemoryAccessGrant.memory_id == MemoryRecord.id,
                 MemoryAccessGrant.grantee_issuer == issuer,
-            MemoryAccessGrant.grantee_subject_id == subject,
-            MemoryAccessGrant.revoked_at.is_(None),
-            or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
+                MemoryAccessGrant.grantee_subject_id == subject,
+                MemoryAccessGrant.revoked_at.is_(None),
+                or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
             )),
         ))
     if (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) and agent_ids:
