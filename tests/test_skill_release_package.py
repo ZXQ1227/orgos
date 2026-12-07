@@ -95,7 +95,7 @@ def test_candidate_package_schema_rejects_sensitive_nested_fields():
 def test_candidate_package_markdown_escapes_untrusted_html_and_markdown():
     proposal = sample_proposal()
     proposal["purpose"] = "<script>alert(1)</script>\n## Injected heading"
-    manifest, _, package, _ = build(proposal=proposal)
+    _, _, package, _ = build(proposal=proposal)
 
     with ZipFile(BytesIO(package)) as archive:
         markdown = archive.read("SKILL.md").decode()
