@@ -186,9 +186,6 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             raise ValueError("Skill step references an undeclared Tool code.")
         if kind != "tool_reference" and step.get("tool_code") is not None:
             raise ValueError("Only tool_reference steps may carry a Tool code.")
-        if False:
-            raise ValueError("Skill step references an undeclared Tool code.")
-
     if len(canonical_json(proposal).encode("utf-8")) > MAX_CANDIDATE_BYTES:
         raise ValueError("Candidate exceeds the v1 package source size limit.")
 
