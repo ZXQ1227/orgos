@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 from collections.abc import Iterator
 from uuid import UUID, uuid4
 
@@ -114,6 +115,21 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
                 required_capabilities=[],
             )
             session.add_all([blocked, backlog, unassigned, review])
+            await session.flush()
+            # More than one source page of backlog must not crowd out higher
+            # priority blocked/review tasks from the inbox.
+            session.add_all([
+                Task(
+                    organization_id=org.id,
+                    title=f"Backlog load {index:03d}",
+                    status="backlog",
+                    acceptance_criteria=[],
+                    risk_level="low",
+                    required_capabilities=[],
+                    updated_at=datetime.now(timezone.utc) + timedelta(seconds=index),
+                )
+                for index in range(251)
+            ])
             await session.flush()
             session.add_all([
                 PlanProposal(
@@ -254,6 +270,9 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
     assert payload["summary"]["critical"] >= 2
     assert payload["summary"]["total"] >= len(kinds)
     assert "never return" not in response.text
+    assert "blocked_task" in kinds
+    assert "review_task" in kinds
+    assert "tasks_backlog" in payload["summary"]["truncated_sources"]
 
     first = client.get(
         f"/api/v1/organizations/{org_id}/operations/inbox?limit=2&offset=0"
