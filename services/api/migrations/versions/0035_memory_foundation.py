@@ -64,7 +64,9 @@ def upgrade() -> None:
         sa.Column("created_by_id", sa.String(200), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.CheckConstraint("scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"),
+        sa.CheckConstraint(
+            "scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"
+        ),
         sa.CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired')"),
         sa.CheckConstraint("version > 0"),
         sa.CheckConstraint(
@@ -85,8 +87,16 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("id", "organization_id", name="uq_memory_records_id_org"),
     )
-    op.create_index("ix_memory_records_scope_status", "memory_records", ["organization_id", "scope", "status"])
-    op.create_index("ix_memory_records_owner_agent", "memory_records", ["organization_id", "owner_agent_id", "status"])
+    op.create_index(
+        "ix_memory_records_scope_status",
+        "memory_records",
+        ["organization_id", "scope", "status"],
+    )
+    op.create_index(
+        "ix_memory_records_owner_agent",
+        "memory_records",
+        ["organization_id", "owner_agent_id", "status"],
+    )
     op.create_index("ix_memory_records_expiry", "memory_records", ["status", "expires_at"])
 
     op.create_table(
@@ -108,7 +118,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("memory_id", "source_type", "source_id"),
     )
-    op.create_index("ix_memory_evidence_org_source", "memory_evidence_refs", ["organization_id", "source_type", "source_id"])
+    op.create_index(
+        "ix_memory_evidence_org_source",
+        "memory_evidence_refs",
+        ["organization_id", "source_type", "source_id"],
+    )
 
     op.create_table(
         "memory_access_grants",
@@ -140,7 +154,11 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_memory_grants_target", "memory_access_grants", ["organization_id", "grantee_agent_id", "revoked_at"])
+    op.create_index(
+        "ix_memory_grants_target",
+        "memory_access_grants",
+        ["organization_id", "grantee_agent_id", "revoked_at"],
+    )
 
 
 def downgrade() -> None:
