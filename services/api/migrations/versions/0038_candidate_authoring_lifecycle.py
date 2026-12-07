@@ -94,10 +94,14 @@ def upgrade() -> None:
             name="fk_skill_candidate_review_grants_candidate",
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "organization_id", "candidate_id", "reviewer_issuer", "reviewer_subject_id",
-            name="uq_skill_candidate_review_grants_reviewer",
-        ),
+
+    )
+    op.create_index(
+        "uq_skill_candidate_review_grants_active_reviewer",
+        "skill_candidate_review_grants",
+        ["organization_id", "candidate_id", "reviewer_issuer", "reviewer_subject_id"],
+        unique=True,
+        postgresql_where=sa.text("status = 'active'"),
     )
     op.create_index(
         "ix_skill_candidate_review_grants_active",
@@ -115,6 +119,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "uq_skill_candidate_review_grants_active_reviewer",
+        table_name="skill_candidate_review_grants",
+    )
     op.drop_index(
         "ix_skill_candidate_review_grants_active",
         table_name="skill_candidate_review_grants",
