@@ -3,7 +3,7 @@ from uuid import uuid4
 from orgos_api.experience_service import _experience_owner_filter
 
 
-def test_human_experience_owner_filter_preserves_legacy_and_requires_active_binding():
+def test_human_experience_owner_filter_preserves_legacy_and_direct_owner_access():
     organization_id = uuid4()
     actor = {"iss": "orgos", "sub": "human:alice", "actor_type": "human"}
     statement = _experience_owner_filter(
