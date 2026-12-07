@@ -17,7 +17,8 @@ class SkillReleaseGovernanceGrant(Base):
     __tablename__ = "skill_release_governance_grants"
     __table_args__ = (
         CheckConstraint(
-            "permission IN ('publish_skill_release', 'manage_skill_release_lifecycle', 'revoke_skill_release')",
+            "permission IN ('publish_skill_release', 'manage_skill_release_lifecycle', "
+            "'revoke_skill_release')",
             name="ck_skill_release_governance_grants_permission",
         ),
         CheckConstraint(
@@ -47,7 +48,10 @@ class SkillReleaseGovernanceGrant(Base):
             ["organization_id"], ["organizations.id"], ondelete="CASCADE",
             name="fk_skill_release_governance_grants_org",
         ),
-        UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_governance_grants_idempotency"),
+        UniqueConstraint(
+            "organization_id", "idempotency_key",
+            name="uq_skill_release_governance_grants_idempotency",
+        ),
         Index(
             "ix_skill_release_governance_grants_active",
             "organization_id", "release_id", "permission", "grantee_issuer",
@@ -64,7 +68,9 @@ class SkillReleaseGovernanceGrant(Base):
     granted_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     granted_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_by_issuer: Mapped[str | None] = mapped_column(String(120))
     revoked_by_subject_id: Mapped[str | None] = mapped_column(String(200))
@@ -106,7 +112,9 @@ class SkillReleasePublicationApproval(Base):
     release_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     release_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     action: Mapped[str] = mapped_column(String(16), nullable=False)
-    channel: Mapped[str] = mapped_column(String(40), nullable=False, default="stable", server_default="stable")
+    channel: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="stable", server_default="stable"
+    )
     expected_channel_version: Mapped[int] = mapped_column(Integer, nullable=False)
     target_release_id: Mapped[UUID | None] = mapped_column(Uuid)
     reason: Mapped[str | None] = mapped_column(Text)
@@ -153,7 +161,9 @@ class SkillReleaseChannel(Base):
     channel: Mapped[str] = mapped_column(String(40), nullable=False, default="stable", server_default="stable")
     current_release_id: Mapped[UUID | None] = mapped_column(Uuid)
     version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class SkillReleaseLifecycleEvent(Base):
@@ -201,7 +211,10 @@ class SkillReleaseLifecycleEvent(Base):
             ondelete="RESTRICT",
             name="fk_skill_release_lifecycle_events_approval",
         ),
-        UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_lifecycle_events_idempotency"),
+        UniqueConstraint(
+            "organization_id", "idempotency_key",
+            name="uq_skill_release_lifecycle_events_idempotency",
+        ),
         Index("ix_skill_release_lifecycle_events_history", "organization_id", "release_id", "created_at"),
     )
 
