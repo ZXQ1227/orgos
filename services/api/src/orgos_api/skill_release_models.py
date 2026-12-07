@@ -76,6 +76,11 @@ class SkillRelease(Base):
             "package_size BETWEEN 1 AND 262144 AND octet_length(package_bytes) = package_size",
             name="ck_skill_releases_package_size",
         ),
+        CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160 AND idempotency_key = btrim(idempotency_key) "
+            "AND length(request_hash) = 64",
+            name="ck_skill_releases_idempotency",
+        ),
         ForeignKeyConstraint(
             ["skill_id", "organization_id"],
             ["skills.id", "skills.organization_id"],
@@ -120,6 +125,10 @@ class SkillRelease(Base):
             name="fk_skill_releases_review",
         ),
         UniqueConstraint("evaluation_id", name="uq_skill_releases_evaluation"),
+        UniqueConstraint(
+            "organization_id", "candidate_id", "idempotency_key",
+            name="uq_skill_releases_idempotency",
+        ),
         UniqueConstraint("candidate_id", "candidate_revision", name="uq_skill_releases_candidate_revision"),
         UniqueConstraint("skill_id", "release_version", name="uq_skill_releases_version"),
         UniqueConstraint("id", "organization_id", name="uq_skill_releases_id_org"),
@@ -146,6 +155,8 @@ class SkillRelease(Base):
     package_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     package_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     package_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     candidate_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     evaluation_result_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     report_hash: Mapped[str] = mapped_column(String(64), nullable=False)
