@@ -535,3 +535,133 @@ async def test_evidence_resolver_exception_fails_closed():
         assert exc.value.status_code == 503
     finally:
         current_actor_context.reset(token)
+
+
+
+@pytest.mark.asyncio
+async def test_memory_delete_revokes_grants_and_is_idempotent():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import mutate_memory
+
+    memory = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), created_by_type="human",
+        created_by_id="human:owner", owner_issuer="issuer-a",
+        owner_subject_id="human:owner", owner_agent_id=uuid4(),
+        status="active", version=1, updated_at=None,
+        deleted_at=None, deleted_by_type=None, deleted_by_id=None,
+        deletion_reason=None,
+    )
+
+    class Result:
+        rowcount = 2
+
+    class Session:
+        def __init__(self):
+            self.events = []
+            self.executions = 0
+
+        async def scalar(self, statement):
+            return memory
+
+        async def execute(self, statement):
+            self.executions += 1
+            assert "memory_access_grants" in str(statement)
+            return Result()
+
+        def add(self, event):
+            self.events.append(event)
+
+        async def flush(self):
+            return None
+
+    session = Session()
+    token = current_actor_context.set({
+        "iss": "issuer-a", "sub": "human:owner", "actor_type": "human",
+        "delegation": None, "agent_ids": [],
+    })
+    try:
+        deleted = await mutate_memory(
+            session, memory.organization_id, memory.id, 1, "No longer needed", "deleted"
+        )
+        assert deleted.status == "deleted"
+        assert deleted.version == 2
+        assert deleted.deleted_by_type == "human"
+        assert deleted.deleted_by_id == "human:owner"
+        assert deleted.deletion_reason == "No longer needed"
+        assert session.executions == 1
+        assert session.events[0].action == "memory.deleted"
+        assert session.events[0].payload["revoked_grant_count"] == 2
+
+        # A retry returns the existing tombstone without re-revoking grants or
+        # creating a second lifecycle audit event.
+        retried = await mutate_memory(
+            session, memory.organization_id, memory.id, 1, "No longer needed", "deleted"
+        )
+        assert retried is memory
+        assert session.executions == 1
+        assert len(session.events) == 1
+    finally:
+        current_actor_context.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_memory_purge_removes_payload_and_keeps_non_content_audit():
+    from types import SimpleNamespace
+
+    from orgos_api.memory_service import purge_deleted_memories
+
+    memory_id = uuid4()
+    memory = SimpleNamespace(
+        id=memory_id, deleted_at=datetime.now(UTC) - timedelta(days=40), version=3,
+    )
+
+    class Result:
+        def all(self):
+            return [memory]
+
+    class Session:
+        def __init__(self):
+            self.events = []
+            self.deleted = []
+            self.flushed = False
+
+        async def scalars(self, statement):
+            sql = str(statement)
+            assert "memory_records.status" in sql
+            assert "memory_records.deleted_at" in sql
+            return Result()
+
+        def add(self, event):
+            self.events.append(event)
+
+        async def delete(self, item):
+            self.deleted.append(item)
+
+        async def flush(self):
+            self.flushed = True
+
+    session = Session()
+    count = await purge_deleted_memories(
+        session, uuid4(), deleted_before=datetime.now(UTC) - timedelta(days=30)
+    )
+    assert count == 1
+    assert session.deleted == [memory]
+    assert session.events[0].action == "memory.purged"
+    assert session.events[0].aggregate_id == memory_id
+    assert "content" not in session.events[0].payload
+    assert session.flushed
+
+
+@pytest.mark.asyncio
+async def test_memory_purge_requires_timezone_aware_cutoff():
+    from orgos_api.memory_service import purge_deleted_memories
+
+    class Session:
+        pass
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        await purge_deleted_memories(
+            Session(), uuid4(), deleted_before=datetime(2026, 1, 1)
+        )
