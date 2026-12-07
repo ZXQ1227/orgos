@@ -664,6 +664,14 @@ class MemoryRecord(TimestampMixin, Base):
         CheckConstraint("version > 0"),
         CheckConstraint("length(content_hash) = 64"),
         CheckConstraint(
+            "(status = 'deleted' AND deleted_at IS NOT NULL AND "
+            "deleted_by_type IS NOT NULL AND deleted_by_id IS NOT NULL "
+            "AND deletion_reason IS NOT NULL) OR "
+            "(status <> 'deleted' AND deleted_at IS NULL AND "
+            "deleted_by_type IS NULL AND deleted_by_id IS NULL AND deletion_reason IS NULL)",
+            name="ck_memory_records_deleted_metadata",
+        ),
+        CheckConstraint(
             "(scope = 'agent_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
             "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
             "AND owner_issuer IS NOT NULL AND owner_subject_id IS NOT NULL) OR "
