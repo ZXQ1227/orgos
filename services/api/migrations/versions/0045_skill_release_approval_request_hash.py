@@ -40,6 +40,28 @@ def upgrade() -> None:
         "length(request_hash) = 64",
     )
 
+    op.execute("""
+        CREATE OR REPLACE FUNCTION prevent_skill_release_approval_mutation()
+        RETURNS trigger AS $skill_release_approval$
+        BEGIN
+            IF TG_OP = 'UPDATE'
+                AND OLD.consumed_at IS NULL
+                AND NEW.consumed_at IS NOT NULL
+                AND ROW(OLD.id, OLD.organization_id, OLD.release_id, OLD.release_hash, OLD.action,
+                        OLD.channel, OLD.expected_channel_version, OLD.target_release_id, OLD.reason,
+                        OLD.approver_issuer, OLD.approver_subject_id, OLD.created_at, OLD.expires_at,
+                        OLD.idempotency_key, OLD.request_hash)
+                    IS NOT DISTINCT FROM
+                    ROW(NEW.id, NEW.organization_id, NEW.release_id, NEW.release_hash, NEW.action,
+                        NEW.channel, NEW.expected_channel_version, NEW.target_release_id, NEW.reason,
+                        NEW.approver_issuer, NEW.approver_subject_id, NEW.created_at, NEW.expires_at,
+                        NEW.idempotency_key, NEW.request_hash)
+            THEN RETURN NEW; END IF;
+            RAISE EXCEPTION 'Skill Release approvals are immutable except single-use consumption';
+        END;
+        $skill_release_approval$ LANGUAGE plpgsql
+    """)
+
 
 def downgrade() -> None:
     bind = op.get_bind()
