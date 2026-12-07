@@ -232,3 +232,107 @@ async def test_candidate_author_cannot_review_own_candidate(monkeypatch):
         )
     assert error.value.status_code == 403
     session.scalar.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_candidate_submit_promotes_only_current_draft_after_source_verification(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+    from orgos_api.experience_candidate_service import submit_skill_candidate
+
+    proposal = {
+        "display_name": "Evidence synthesis",
+        "purpose": "Summarize verified evidence",
+        "trigger_conditions": ["A case has enough verified evidence"],
+        "required_inputs": [],
+        "steps": [{"kind": "instruction", "description": "Review source references"}],
+        "allowed_tool_codes": [],
+        "expected_output": {"format": "markdown", "fields": []},
+        "failure_modes": [],
+        "stop_conditions": [],
+        "escalation_conditions": [],
+        "limitations": [],
+        "excluded_scenarios": [],
+    }
+    candidate = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), source_agent_id=uuid4(),
+        current_revision=1, status="draft",
+    )
+    revision = SimpleNamespace(
+        proposal_json=proposal,
+        content_hash=canonical_candidate_proposal_hash(proposal),
+    )
+    data = SkillCandidateCommand(
+        expected_revision=1,
+        idempotency_key="submit-command-1",
+    )
+    session = SimpleNamespace(scalar=AsyncMock(return_value=revision))
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._locked_candidate",
+        AsyncMock(return_value=(candidate, "orgos", "author", "human")),
+    )
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._command_replay",
+        AsyncMock(return_value=None),
+    )
+    verify = AsyncMock()
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._verify_candidate_source",
+        verify,
+    )
+    record = AsyncMock()
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._record_command",
+        record,
+    )
+
+    result = await submit_skill_candidate(
+        session, candidate.organization_id, candidate.id, data
+    )
+
+    assert result.status == "in_review"
+    verify.assert_awaited_once_with(session, candidate)
+    assert record.await_args.args[3] == "submitted"
+
+
+@pytest.mark.asyncio
+async def test_review_idempotent_replay_survives_later_grant_revocation(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from orgos_api.experience_candidate_service import review_skill_candidate
+
+    candidate = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), source_agent_id=uuid4(),
+        current_revision=1, status="approved_for_evaluation",
+    )
+    data = SkillCandidateReview(
+        expected_revision=1,
+        idempotency_key="review-replay-1",
+        decision="approve_for_evaluation",
+    )
+    session = SimpleNamespace()
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._locked_candidate_for_review",
+        AsyncMock(return_value=(candidate, "orgos", "reviewer", "human")),
+    )
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._command_replay",
+        AsyncMock(return_value=candidate),
+    )
+    grant_check = AsyncMock()
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._require_active_review_grant",
+        grant_check,
+    )
+
+    result = await review_skill_candidate(
+        session, candidate.organization_id, candidate.id, data, data.decision
+    )
+
+    assert result is candidate
+    grant_check.assert_not_awaited()
