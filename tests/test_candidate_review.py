@@ -23,10 +23,10 @@ def test_revision_diff_is_deterministic_and_path_addressed():
     assert first == second
     assert [item["path"] for item in first] == [
         "$.display_name",
-        "$.required_inputs",
-        "$.steps",
+        "$.required_inputs[1]",
+        "$.steps[0].description",
     ]
-    assert all(item["change"] == "changed" for item in first)
+    assert [item["change"] for item in first] == ["changed", "added", "changed"]
 
 
 def test_revision_diff_reports_added_and_removed_keys():
