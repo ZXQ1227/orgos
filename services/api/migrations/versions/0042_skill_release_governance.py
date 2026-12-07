@@ -3,6 +3,7 @@
 Revision ID: 0042_skill_release_governance
 Revises: 0041_skill_release_registry
 """
+# ruff: noqa: E501
 import sqlalchemy as sa
 from alembic import op
 
