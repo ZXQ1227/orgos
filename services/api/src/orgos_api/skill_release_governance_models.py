@@ -94,6 +94,13 @@ class SkillReleasePublicationApproval(Base):
         CheckConstraint("length(release_hash) = 64 AND length(idempotency_key) BETWEEN 8 AND 160",
                         name="ck_skill_release_approvals_hash_key"),
         CheckConstraint("length(request_hash) = 64", name="ck_skill_release_approvals_request_hash"),
+        CheckConstraint(
+            "(consumed_at IS NULL AND consumed_by_issuer IS NULL AND consumed_by_subject_id IS NULL) "
+            "OR (consumed_at IS NOT NULL AND length(trim(consumed_by_issuer)) > 0 "
+            "AND length(trim(consumed_by_subject_id)) > 0)",
+            name="ck_skill_release_approvals_consumption_identity",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_skill_release_approvals_expiry"),
         ForeignKeyConstraint(
             ["release_id", "organization_id"],
             ["skill_releases.id", "skill_releases.organization_id"],
