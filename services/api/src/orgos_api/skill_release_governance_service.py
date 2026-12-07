@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.candidate_evaluation_suite import digest
-from orgos_api.models import AuditEvent
 from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
+from orgos_api.models import AuditEvent
 from orgos_api.skill_release_governance_models import (
     SkillReleaseChannel,
     SkillReleaseGovernanceGrant,
@@ -134,7 +134,9 @@ async def create_release_grant(
         organization_id=organization_id, actor_type="human", actor_id=_actor_hash(issuer, subject),
         action="skill_release.governance_grant_created", aggregate_type="skill_release_governance_grant",
         aggregate_id=grant.id, payload={"release_id": str(release_id), "permission": data.permission,
-        "grantee_issuer": data.grantee_issuer, "grantee_subject_hash": _actor_hash(data.grantee_issuer, data.grantee_subject_id)},
+        "grantee_issuer": data.grantee_issuer,
+            "grantee_subject_hash": _actor_hash(data.grantee_issuer, data.grantee_subject_id),
+        },
     ))
     await session.commit()
     await session.refresh(grant)
@@ -156,7 +158,11 @@ async def revoke_release_grant(
         raise HTTPException(404, "Skill Release governance grant not found.")
     actor = current_actor_context.get() or {}
     is_grantor = (grant.granted_by_issuer, grant.granted_by_subject_id) == (issuer, subject)
-    if not is_grantor and "org.admin" not in actor.get("permissions", []) and "*" not in actor.get("permissions", []):
+    if (
+        not is_grantor
+        and "org.admin" not in actor.get("permissions", [])
+        and "*" not in actor.get("permissions", [])
+    ):
         raise HTTPException(403, "Only the grantor or an organization administrator may revoke this grant.")
     if grant.status == "revoked":
         return grant
@@ -279,7 +285,8 @@ async def approve_release_publication(
     session.add(AuditEvent(
         organization_id=organization_id, actor_type="human", actor_id=_actor_hash(issuer, subject),
         action="skill_release.publication_approved", aggregate_type="skill_release_publication_approval",
-        aggregate_id=approval.id, payload={"release_id": str(release_id), "release_hash": release.package_hash,
+        aggregate_id=approval.id,
+        payload={"release_id": str(release_id), "release_hash": release.package_hash,
         "channel": data.channel, "expected_channel_version": channel.version},
     ))
     await session.commit()
@@ -304,7 +311,11 @@ async def publish_skill_release(
         )
     )
     if replay is not None:
-        if replay.request_hash != request_hash or replay.event_type != "published" or replay.release_id != release_id:
+        if (
+            replay.request_hash != request_hash
+            or replay.event_type != "published"
+            or replay.release_id != release_id
+        ):
             raise HTTPException(409, "Publish idempotency key was reused with a different request.")
         channel = await session.scalar(
             select(SkillReleaseChannel).where(
@@ -353,7 +364,10 @@ async def publish_skill_release(
         (skill.owner_issuer, skill.owner_subject_id),
         (review.reviewer_issuer, review.reviewer_subject_id),
     }:
-        raise HTTPException(403, "Publisher must be independent from approver, preparer, owner and Candidate reviewer.")
+        raise HTTPException(
+            403,
+            "Publisher must be independent from approver, preparer, owner and Candidate reviewer.",
+        )
     if approval.consumed_at is not None:
         raise HTTPException(409, "Publication approval has already been consumed.")
     if approval.expires_at <= datetime.now(UTC):
@@ -393,7 +407,8 @@ async def publish_skill_release(
         action="skill_release.published", aggregate_type="skill_release",
         aggregate_id=release.id, payload={"skill_id": str(release.skill_id),
         "release_hash": release.package_hash, "channel": approval.channel,
-        "channel_version": channel.version, "previous_release_id": str(previous_release_id) if previous_release_id else None,
+        "channel_version": channel.version,
+            "previous_release_id": str(previous_release_id) if previous_release_id else None,
         "approval_id": str(approval.id)},
     ))
     await session.commit()
