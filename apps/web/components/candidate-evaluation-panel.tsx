@@ -16,7 +16,12 @@ type Report = {
   report_hash: string;
   report_json: {
     summary: { total: number; passed: number; failed: number };
-    evaluation: { status: string; suite_version: string; attempt_count: number };
+    evaluation: {
+      status: string;
+      suite_version: string;
+      attempt_count: number;
+      result: { reason_code?: string };
+    };
     revision_diff: {
       base_revision: number | null;
       target_revision: number;
@@ -180,6 +185,9 @@ export function CandidateEvaluationPanel({
             <strong>评估报告：{report.report_json.summary.passed}/{report.report_json.summary.total} 项通过</strong>
             <span>失败项：{report.report_json.summary.failed}</span>
             <span>Suite：{report.report_json.evaluation.suite_version}</span>
+            {report.report_json.evaluation.result.reason_code && (
+              <span>诊断：{report.report_json.evaluation.result.reason_code}</span>
+            )}
             <small className="hash">Report hash · {report.report_hash}</small>
             <small>
               来源 Experience v{report.report_json.source_provenance.experience_version}
