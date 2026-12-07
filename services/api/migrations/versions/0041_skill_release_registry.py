@@ -194,27 +194,27 @@ def upgrade() -> None:
                 END IF;
                 RAISE EXCEPTION 'Skill Release history is immutable';
             END IF;
-            IF ROW(
-                OLD.id, OLD.organization_id, OLD.skill_id, OLD.candidate_id,
-                OLD.revision_id, OLD.candidate_revision, OLD.evaluation_id,
-                OLD.report_id, OLD.review_id, OLD.release_version,
-                OLD.manifest_schema_version, OLD.manifest_json, OLD.manifest_hash,
-                OLD.package_hash, OLD.attestation_json, OLD.attestation_hash,
-                OLD.package_bytes, OLD.package_size,
-                OLD.idempotency_key, OLD.request_hash, OLD.candidate_content_hash,
-                OLD.evaluation_result_hash, OLD.report_hash,
-                OLD.prepared_by_issuer, OLD.prepared_by_subject_id, OLD.created_at
-            ) IS DISTINCT FROM ROW(
-                NEW.id, NEW.organization_id, NEW.skill_id, NEW.candidate_id,
-                NEW.revision_id, NEW.candidate_revision, NEW.evaluation_id,
-                NEW.report_id, NEW.review_id, NEW.release_version,
-                NEW.manifest_schema_version, NEW.manifest_json, NEW.manifest_hash,
-                NEW.package_hash, NEW.attestation_json, NEW.attestation_hash,
-                NEW.package_bytes, NEW.package_size,
-                NEW.idempotency_key, NEW.request_hash, NEW.candidate_content_hash,
-                NEW.evaluation_result_hash, NEW.report_hash,
-                NEW.prepared_by_issuer, NEW.prepared_by_subject_id, NEW.created_at
-            ) THEN
+            IF OLD.manifest_json::text IS DISTINCT FROM NEW.manifest_json::text
+                OR OLD.attestation_json::text IS DISTINCT FROM NEW.attestation_json::text
+                OR ROW(
+                    OLD.id, OLD.organization_id, OLD.skill_id, OLD.candidate_id,
+                    OLD.revision_id, OLD.candidate_revision, OLD.evaluation_id,
+                    OLD.report_id, OLD.review_id, OLD.release_version,
+                    OLD.manifest_schema_version, OLD.manifest_hash,
+                    OLD.package_hash, OLD.attestation_hash, OLD.package_bytes,
+                    OLD.package_size, OLD.idempotency_key, OLD.request_hash,
+                    OLD.candidate_content_hash, OLD.evaluation_result_hash, OLD.report_hash,
+                    OLD.prepared_by_issuer, OLD.prepared_by_subject_id, OLD.created_at
+                ) IS DISTINCT FROM ROW(
+                    NEW.id, NEW.organization_id, NEW.skill_id, NEW.candidate_id,
+                    NEW.revision_id, NEW.candidate_revision, NEW.evaluation_id,
+                    NEW.report_id, NEW.review_id, NEW.release_version,
+                    NEW.manifest_schema_version, NEW.manifest_hash,
+                    NEW.package_hash, NEW.attestation_hash, NEW.package_bytes,
+                    NEW.package_size, NEW.idempotency_key, NEW.request_hash,
+                    NEW.candidate_content_hash, NEW.evaluation_result_hash, NEW.report_hash,
+                    NEW.prepared_by_issuer, NEW.prepared_by_subject_id, NEW.created_at
+                ) THEN
                 RAISE EXCEPTION 'Skill Release package and provenance are immutable';
             END IF;
             IF NEW.status <> OLD.status THEN
