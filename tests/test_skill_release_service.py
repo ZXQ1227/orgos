@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -74,7 +74,7 @@ async def test_release_preparation_rejects_non_passed_evaluation(monkeypatch):
     )
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=[evaluation, candidate]),
-        add=AsyncMock(),
+        add=MagicMock(),
         commit=AsyncMock(),
     )
     monkeypatch.setattr(
@@ -95,7 +95,7 @@ async def test_release_preparation_rejects_non_passed_evaluation(monkeypatch):
                 ),
             )
         assert error.value.status_code == 409
-        session.add.assert_not_awaited()
+        session.add.assert_not_called()
         session.commit.assert_not_awaited()
     finally:
         current_actor_context.reset(actor_token)
