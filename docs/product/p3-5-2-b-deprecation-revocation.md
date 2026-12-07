@@ -8,19 +8,19 @@ This slice does not install Skills into Agents and does not add Runtime discover
 
 ## Effective lifecycle state
 
-\`\`\`text
+```text
 prepared --publish--> published --deprecate--> deprecated --revoke--> revoked
     |                       |                         |
     +-----------------------+-------------------------+
                             revoke
-\`\`\`
+```
 
-The state is resolved from the latest lifecycle transition event, not from \`skill_releases.status\`. The latter remains the immutable artifact's preparation status for compatibility with the P3.5.1 registry and its database guard.
+The state is resolved from the latest lifecycle transition event, not from `skill_releases.status`. The latter remains the immutable artifact's preparation status for compatibility with the P3.5.1 registry and its database guard.
 
-- \`prepared\`: artifact exists but has not been published.
-- \`published\`: at least one Channel publication event exists.
-- \`deprecated\`: no longer eligible for new publication; existing Channel pointers remain for an explicit compatibility window. Consumers must check effective lifecycle state before accepting it.
-- \`revoked\`: terminal. All Channel pointers referencing the Release are withdrawn and all Release-scoped grants are revoked.
+- `prepared`: artifact exists but has not been published.
+- `published`: at least one Channel publication event exists.
+- `deprecated`: no longer eligible for new publication; existing Channel pointers remain for an explicit compatibility window. Consumers must check effective lifecycle state before accepting it.
+- `revoked`: terminal. All Channel pointers referencing the Release are withdrawn and all Release-scoped grants are revoked.
 
 A deprecated Release is not silently removed from existing Channels. Revocation is the hard stop.
 
@@ -28,35 +28,35 @@ A deprecated Release is not silently removed from existing Channels. Revocation 
 
 | Command | Token permission | Required active Release grant | Allowed source state |
 | --- | --- | --- | --- |
-| Deprecate | \`skill_release.deprecate\` | \`manage_skill_release_lifecycle\` | \`published\` |
-| Revoke | \`skill_release.revoke\` | \`revoke_skill_release\` | \`prepared\`, \`published\`, \`deprecated\` |
+| Deprecate | `skill_release.deprecate` | `manage_skill_release_lifecycle` | `published` |
+| Revoke | `skill_release.revoke` | `revoke_skill_release` | `prepared`, `published`, `deprecated` |
 
 Both commands require a verified human principal and a reason, expected state, and idempotency key. The Release preparer, Skill owner, and Candidate reviewer cannot perform the lifecycle transition.
 
 ## API
 
-- \`POST /api/v1/organizations/{organization_id}/skill-releases/{release_id}/deprecate\`
-- \`POST /api/v1/organizations/{organization_id}/skill-releases/{release_id}/revoke\`
+- `POST /api/v1/organizations/{organization_id}/skill-releases/{release_id}/deprecate`
+- `POST /api/v1/organizations/{organization_id}/skill-releases/{release_id}/revoke`
 
 Request:
 
-\`\`\`json
+```json
 {
   "expected_state": "published",
   "reason": "A successor Release replaces this version.",
   "idempotency_key": "deprecate-release-0001"
 }
-\`\`\`
+```
 
-For revocation, \`expected_state\` may be \`prepared\`, \`published\`, or \`deprecated\`.
+For revocation, `expected_state` may be `prepared`, `published`, or `deprecated`.
 
 ## Deprecation propagation
 
 Deprecation is one atomic database transaction:
 
-1. Append a \`deprecated\` lifecycle event.
+1. Append a `deprecated` lifecycle event.
 2. Invalidate every unconsumed publication approval for the Release.
-3. Revoke active \`publish_skill_release\` grants.
+3. Revoke active `publish_skill_release` grants.
 4. Preserve lifecycle-management and emergency-revocation grants so an operator can still complete governance actions.
 5. Write an audit event.
 
@@ -66,9 +66,9 @@ Existing Channel pointers remain unchanged. The lifecycle event is the authorita
 
 Revocation is one atomic database transaction:
 
-1. Append the primary \`revoked\` lifecycle event.
+1. Append the primary `revoked` lifecycle event.
 2. Lock every Channel currently pointing at the Release.
-3. Append one matching \`revoked\` event per affected Channel, with the expected and resulting Channel versions.
+3. Append one matching `revoked` event per affected Channel, with the expected and resulting Channel versions.
 4. Flush those events before updating the Channel projection, satisfying the database event-bound trigger.
 5. Clear every affected Channel pointer and increment each Channel version exactly once.
 6. Invalidate all unconsumed publication approvals.
