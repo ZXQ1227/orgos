@@ -84,8 +84,9 @@ def test_delegated_agent_query_is_scoped_to_its_agent_and_active_lifecycle():
 
 @pytest.mark.asyncio
 async def test_runtime_memory_context_is_bounded_and_audited(monkeypatch):
-    from orgos_api import memory_context
     from types import SimpleNamespace
+
+    from orgos_api import memory_context
 
     memory = SimpleNamespace(
         id=uuid4(), scope="agent_private", memory_type="workflow",
