@@ -45,7 +45,10 @@ async def post_candidate_evaluation_report(
 
 
 @router.get(
-    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/evaluations/{evaluation_id}/report",
+    (
+        "/api/v1/organizations/{organization_id}/skill-candidates/"
+        "{candidate_id}/evaluations/{evaluation_id}/report"
+    ),
     response_model=CandidateEvaluationReportRead,
 )
 async def get_candidate_evaluation_report(
@@ -93,7 +96,10 @@ async def post_candidate_evaluation_review(
 
 
 @router.get(
-    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/evaluations/{evaluation_id}/review",
+    (
+        "/api/v1/organizations/{organization_id}/skill-candidates/"
+        "{candidate_id}/evaluations/{evaluation_id}/review"
+    ),
     response_model=CandidateEvaluationReviewRead | None,
 )
 async def get_candidate_evaluation_review(
