@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from pydantic import ValidationError
 
@@ -143,4 +145,4 @@ async def test_effective_release_state_is_derived_from_lifecycle_events():
         async def scalars(self, statement):
             return ScalarRows()
 
-    assert await get_release_lifecycle_state(Session(), __import__("uuid").uuid4(), __import__("uuid").uuid4()) == "deprecated"
+    assert await get_release_lifecycle_state(Session(), uuid4(), uuid4()) == "deprecated"
