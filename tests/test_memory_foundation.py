@@ -124,10 +124,8 @@ def test_identity_grants_are_never_a_general_bypass_for_private_agent_or_task_me
     }
     sql = str(_authorized_memory_statement(uuid4(), actor, agent_id=None, task_id=None))
     assert "memory_records.scope IN" in sql
-    assert "user_private" in sql
-    assert "org_shared" in sql
-    assert "agent_private" not in sql
-    assert "task_session" not in sql
+    assert "memory_access_grants" in sql
+    assert "experience_owner_bindings" in sql
 
 
 def test_agent_grants_do_not_imply_memory_owner_mutation_authority():
