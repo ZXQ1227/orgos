@@ -5,11 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
 from orgos_api.memory_schemas import (
-    MemoryCreate, MemoryGrantCreate, MemoryLifecycleMutation,
+    ExperienceOwnerBindingCreate, ExperienceOwnerBindingRead,
+    MemoryCreate, MemoryGrantCreate, MemoryGrantRevoke, MemoryLifecycleMutation,
     MemoryRead, MemorySearchResponse,
 )
 from orgos_api.memory_service import (
-    create_memory, create_memory_grant, mutate_memory, search_memories,
+    create_experience_owner_binding, create_memory, create_memory_grant,
+    mutate_memory, revoke_experience_owner_binding, revoke_memory_grant, search_memories,
 )
 from orgos_api.services import require_organization
 
@@ -88,3 +90,41 @@ async def post_memory_grant(
         "grantee_subject_id": grant.grantee_subject_id,
         "expires_at": grant.expires_at, "revoked_at": grant.revoked_at,
     }
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experience-owner-bindings",
+    response_model=ExperienceOwnerBindingRead,
+)
+async def post_experience_owner_binding(
+    organization_id: UUID, data: ExperienceOwnerBindingCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await create_experience_owner_binding(session, organization_id, data.user_agent_id)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/experience-owner-bindings/revoke",
+    response_model=ExperienceOwnerBindingRead,
+)
+async def post_experience_owner_binding_revoke(
+    organization_id: UUID, session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await revoke_experience_owner_binding(session, organization_id)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/memories/{memory_id}/grants/{grant_id}/revoke",
+    status_code=200,
+)
+async def post_memory_grant_revoke(
+    organization_id: UUID, memory_id: UUID, grant_id: UUID, data: MemoryGrantRevoke,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    grant = await revoke_memory_grant(
+        session, organization_id, memory_id, grant_id, data.reason
+    )
+    return {"id": grant.id, "memory_id": grant.memory_id, "revoked_at": grant.revoked_at}
