@@ -1,7 +1,8 @@
+import json
 from datetime import UTC, datetime
+from io import BytesIO
 from uuid import UUID
 from zipfile import ZipFile
-from io import BytesIO
 
 import pytest
 
@@ -72,9 +73,9 @@ def test_skill_package_is_deterministic_and_contains_only_allowlisted_files():
         assert 'version: "1.0.0"' in markdown
         assert "case.search" in markdown
         assert "grants no Tool access" in markdown
-        assert archive.read("manifest.json").decode() == __import__(
-            "json"
-        ).dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        assert archive.read("manifest.json").decode() == json.dumps(
+            manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
 
 
 def test_candidate_package_schema_rejects_unreviewed_fields():
