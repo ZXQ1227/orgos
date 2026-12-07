@@ -178,13 +178,15 @@ def verify_and_consume_evaluation(
         raise SandboxIdentityError("Candidate Evaluation signature is invalid.") from exc
 
     now = int(time.time())
-    required = (
-        "organization_id", "evaluation_id", "candidate_id",
-        "candidate_content_hash", "suite_version", "suite_hash", "invocation_id",
-        "nonce", "input_hash",
-    )
+    required = {
+        "iss", "aud", "sub", "organization_id", "evaluation_id", "candidate_id",
+        "candidate_revision", "candidate_content_hash", "suite_version", "suite_hash",
+        "invocation_id", "nonce", "iat", "exp", "input_hash", "permissions",
+        "network_access", "side_effects",
+    }
     if (
-        claims.get("iss") != ISSUER
+        set(claims) != required
+        or claims.get("iss") != ISSUER
         or claims.get("aud") != "orgos-candidate-evaluator"
         or claims.get("sub") != "system:candidate-evaluation-worker"
         or claims.get("permissions") != []
@@ -194,6 +196,10 @@ def verify_and_consume_evaluation(
         or not isinstance(claims.get("candidate_revision"), int)
         or isinstance(claims.get("candidate_revision"), bool)
         or claims["candidate_revision"] < 1
+        or len(claims["candidate_content_hash"]) != 64
+        or any(char not in "0123456789abcdef" for char in claims["candidate_content_hash"])
+        or len(claims["suite_hash"]) != 64
+        or any(char not in "0123456789abcdef" for char in claims["suite_hash"])
         or not isinstance(claims.get("iat"), int)
         or isinstance(claims.get("iat"), bool)
         or not isinstance(claims.get("exp"), int)
