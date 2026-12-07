@@ -1,0 +1,331 @@
+"""Governed Memory storage and authorization-first retrieval."""
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import and_, exists, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
+from orgos_api.models import (
+    AgentInstance,
+    AuditEvent,
+    ExperienceOwnerBinding,
+    MemoryAccessGrant,
+    MemoryEvidenceRef,
+    MemoryRecord,
+    Task,
+)
+
+
+def _actor() -> dict:
+    actor = current_actor_context.get()
+    if actor is None:
+        raise HTTPException(403, "Authenticated principal required.")
+    return actor
+
+
+def _canonical_content(content: dict) -> tuple[dict, str]:
+    allowed = {"facts", "preferences", "constraints", "tags"}
+    if set(content) - allowed:
+        raise HTTPException(422, "Memory content contains unsupported fields.")
+    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return content, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+async def _active_user_binding(
+    session: AsyncSession, organization_id: UUID, actor: dict, agent_id: UUID | None = None
+) -> ExperienceOwnerBinding | None:
+    query = select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.owner_issuer == actor.get("iss", "orgos"),
+        ExperienceOwnerBinding.owner_subject_id == actor["sub"],
+        ExperienceOwnerBinding.status == "active",
+    )
+    if agent_id is not None:
+        query = query.where(ExperienceOwnerBinding.user_agent_id == agent_id)
+    return await session.scalar(query)
+
+
+async def create_memory(
+    session: AsyncSession, organization_id: UUID, data
+) -> MemoryRecord:
+    actor = _actor()
+    if actor.get("actor_type", "human") == "agent":
+        require_current_agent_scope(str(data.owner_agent_id))
+    else:
+        require_current_agent_scope(str(data.owner_agent_id))
+
+    agent = await session.scalar(select(AgentInstance).where(
+        AgentInstance.id == data.owner_agent_id,
+        AgentInstance.organization_id == organization_id,
+    ))
+    if agent is None:
+        raise HTTPException(404, "Agent not found.")
+
+    if data.scope == "agent_private":
+        if actor.get("actor_type") != "agent" or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+            raise HTTPException(403, "Agent-private Memory can only be written by its owning Agent.")
+    elif data.scope == "user_private":
+        if actor.get("actor_type", "human") != "human":
+            raise HTTPException(403, "User-private Memory requires its verified human owner.")
+        binding = await _active_user_binding(session, organization_id, actor, data.owner_agent_id)
+        if binding is None:
+            raise HTTPException(409, "An active user_agent ownership binding is required.")
+    elif data.scope == "org_shared":
+        if actor.get("actor_type", "human") != "human":
+            raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
+    elif data.scope == "task_session":
+        if actor.get("actor_type") != "agent" or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+            raise HTTPException(403, "Task-session Memory requires the executing Agent identity.")
+        task = await session.scalar(select(Task).where(
+            Task.id == data.task_id, Task.organization_id == organization_id
+        ))
+        if task is None:
+            raise HTTPException(404, "Task not found.")
+        if task.owner_agent_id is not None and task.owner_agent_id != data.owner_agent_id:
+            raise HTTPException(404, "Task not found.")
+        if data.expires_at <= datetime.now(UTC):
+            raise HTTPException(422, "Task-session Memory expiry must be in the future.")
+
+    content, content_hash = _canonical_content(data.content.model_dump(mode="json"))
+    now = datetime.now(UTC)
+    item = MemoryRecord(
+        id=uuid4(),
+        organization_id=organization_id,
+        scope=data.scope,
+        owner_agent_id=data.owner_agent_id,
+        owner_issuer=actor.get("iss", "orgos") if data.scope in {"user_private", "org_shared"} else None,
+        owner_subject_id=actor["sub"] if data.scope in {"user_private", "org_shared"} else None,
+        task_id=data.task_id,
+        memory_type=data.memory_type,
+        title=data.title.strip(),
+        summary=data.summary.strip(),
+        content_json=content,
+        content_hash=content_hash,
+        status="active",
+        version=1,
+        expires_at=data.expires_at,
+        created_by_type=actor.get("actor_type", "human"),
+        created_by_id=actor["sub"],
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(item)
+    for evidence in data.evidence:
+        session.add(MemoryEvidenceRef(
+            organization_id=organization_id,
+            memory_id=item.id,
+            source_type=evidence.source_type,
+            source_id=evidence.source_id,
+            source_hash=evidence.source_hash,
+        ))
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type=actor.get("actor_type", "human"),
+        actor_id=actor["sub"],
+        action="memory.created",
+        aggregate_type="memory",
+        aggregate_id=item.id,
+        payload={"scope": data.scope, "memory_type": data.memory_type, "evidence_count": len(data.evidence)},
+    ))
+    await session.flush()
+    return item
+
+
+def _authorized_memory_statement(
+    organization_id: UUID, actor: dict, *, agent_id: UUID | None, task_id: UUID | None
+):
+    now = datetime.now(UTC)
+    active = and_(
+        MemoryRecord.organization_id == organization_id,
+        MemoryRecord.status == "active",
+        or_(MemoryRecord.expires_at.is_(None), MemoryRecord.expires_at > now),
+    )
+    issuer, subject = actor.get("iss", "orgos"), actor["sub"]
+    agent_ids = [UUID(value) for value in actor.get("agent_ids", []) if value != "*"]
+    if agent_id is not None:
+        if agent_id not in agent_ids:
+            raise HTTPException(403, "Actor is outside the requested Agent scope.")
+        agent_ids = [agent_id]
+
+    predicates = []
+    if actor.get("actor_type") == "human":
+        predicates.append(and_(
+            MemoryRecord.scope == "user_private",
+            MemoryRecord.owner_issuer == issuer,
+            MemoryRecord.owner_subject_id == subject,
+            exists(select(1).where(
+                ExperienceOwnerBinding.organization_id == organization_id,
+                ExperienceOwnerBinding.owner_issuer == issuer,
+                ExperienceOwnerBinding.owner_subject_id == subject,
+                ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
+                ExperienceOwnerBinding.status == "active",
+            )),
+        ))
+        predicates.append(and_(
+            MemoryRecord.scope == "org_shared",
+            MemoryRecord.owner_issuer == issuer,
+            MemoryRecord.owner_subject_id == subject,
+        ))
+        predicates.append(exists(select(1).where(
+            MemoryAccessGrant.organization_id == organization_id,
+            MemoryAccessGrant.memory_id == MemoryRecord.id,
+            MemoryAccessGrant.grantee_issuer == issuer,
+            MemoryAccessGrant.grantee_subject_id == subject,
+            MemoryAccessGrant.revoked_at.is_(None),
+            or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
+        )))
+    if agent_ids:
+        predicates.append(and_(
+            MemoryRecord.scope == "agent_private",
+            MemoryRecord.owner_agent_id.in_(agent_ids),
+        ))
+        predicates.append(and_(
+            MemoryRecord.scope == "user_private",
+            MemoryRecord.owner_agent_id.in_(agent_ids),
+            exists(select(1).where(
+                ExperienceOwnerBinding.organization_id == organization_id,
+                ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
+                ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
+                ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
+                ExperienceOwnerBinding.status == "active",
+            )),
+        ))
+        predicates.append(or_(
+            and_(
+                MemoryRecord.scope == "org_shared",
+                MemoryRecord.owner_agent_id.in_(agent_ids),
+            ),
+            exists(select(1).where(
+                MemoryAccessGrant.organization_id == organization_id,
+                MemoryAccessGrant.memory_id == MemoryRecord.id,
+                MemoryAccessGrant.grantee_agent_id.in_(agent_ids),
+                MemoryAccessGrant.revoked_at.is_(None),
+                or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
+            )),
+        ))
+        if task_id is not None:
+            predicates.append(and_(
+                MemoryRecord.scope == "task_session",
+                MemoryRecord.task_id == task_id,
+                MemoryRecord.owner_agent_id.in_(agent_ids),
+            ))
+    if not predicates:
+        raise HTTPException(403, "No Memory scope is available to this principal.")
+    return select(MemoryRecord).where(active, or_(*predicates))
+
+
+def _rank(item: MemoryRecord, query: str) -> float:
+    tokens = {token for token in re.findall(r"[\w-]+", query.lower()) if len(token) > 1}
+    if not tokens:
+        return 0.0
+    haystack = " ".join([
+        item.title, item.summary,
+        " ".join(str(value) for values in item.content_json.values() for value in values),
+    ]).lower()
+    present = sum(1 for token in tokens if token in haystack)
+    return round(present / len(tokens), 4)
+
+
+async def search_memories(
+    session: AsyncSession, organization_id: UUID, *, query: str,
+    agent_id: UUID | None = None, task_id: UUID | None = None, limit: int = 20,
+):
+    actor = _actor()
+    statement = _authorized_memory_statement(
+        organization_id, actor, agent_id=agent_id, task_id=task_id
+    )
+    # Authorization and lifecycle predicates are in SQL before records are ranked.
+    rows = await session.scalars(statement)
+    authorized = list(rows.all())
+    ranked = sorted(
+        ((item, _rank(item, query)) for item in authorized),
+        key=lambda pair: (pair[1], pair[0].updated_at),
+        reverse=True,
+    )
+    return [(item, score) for item, score in ranked[:limit]], len(authorized)
+
+
+async def mutate_memory(
+    session: AsyncSession, organization_id: UUID, memory_id: UUID,
+    expected_version: int, reason: str, target_status: str,
+):
+    actor = _actor()
+    rows = await session.scalars(_authorized_memory_statement(
+        organization_id, actor, agent_id=None, task_id=None
+    ))
+    item = next((row for row in rows.all() if row.id == memory_id), None)
+    if item is None:
+        raise HTTPException(404, "Memory not found.")
+    if item.created_by_id != actor["sub"] and actor.get("actor_type") != "agent":
+        raise HTTPException(403, "Only the Memory owner can change its lifecycle.")
+    if item.version != expected_version:
+        raise HTTPException(409, "Memory version conflict.")
+    if item.status != "active":
+        raise HTTPException(409, "Only active Memory can be changed.")
+    item.status = target_status
+    item.version += 1
+    item.updated_at = datetime.now(UTC)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type=actor.get("actor_type", "human"),
+        actor_id=actor["sub"],
+        action=f"memory.{target_status}",
+        aggregate_type="memory",
+        aggregate_id=item.id,
+        payload={"reason": reason.strip(), "version": item.version},
+    ))
+    await session.flush()
+    return item
+
+
+async def create_memory_grant(
+    session: AsyncSession, organization_id: UUID, memory_id: UUID, data
+):
+    actor = _actor()
+    if actor.get("actor_type", "human") != "human":
+        raise HTTPException(403, "Only a human owner can grant Memory access.")
+    item = await session.scalar(select(MemoryRecord).where(
+        MemoryRecord.id == memory_id,
+        MemoryRecord.organization_id == organization_id,
+        MemoryRecord.scope == "org_shared",
+        MemoryRecord.created_by_id == actor["sub"],
+        MemoryRecord.created_by_type == "human",
+        MemoryRecord.status == "active",
+    ))
+    if item is None:
+        raise HTTPException(404, "Memory not found.")
+    if data.grantee_agent_id is not None:
+        agent = await session.scalar(select(AgentInstance).where(
+            AgentInstance.id == data.grantee_agent_id,
+            AgentInstance.organization_id == organization_id,
+        ))
+        if agent is None:
+            raise HTTPException(404, "Agent not found.")
+    grant = MemoryAccessGrant(
+        organization_id=organization_id,
+        memory_id=memory_id,
+        grantee_agent_id=data.grantee_agent_id,
+        grantee_issuer=data.grantee_issuer,
+        grantee_subject_id=data.grantee_subject_id,
+        granted_by_issuer=actor.get("iss", "orgos"),
+        granted_by_subject_id=actor["sub"],
+        expires_at=data.expires_at,
+    )
+    session.add(grant)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=actor["sub"],
+        action="memory.access_granted",
+        aggregate_type="memory",
+        aggregate_id=memory_id,
+        payload={"grantee_agent_id": str(data.grantee_agent_id) if data.grantee_agent_id else None,
+                 "grantee_issuer": data.grantee_issuer, "expires_at": data.expires_at.isoformat() if data.expires_at else None},
+    ))
+    await session.flush()
+    return grant
