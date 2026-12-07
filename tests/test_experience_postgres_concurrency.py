@@ -30,6 +30,7 @@ from orgos_api.memory_service import (
     revoke_experience_owner_binding,
     revoke_memory_grant,
     search_memories,
+    verify_memory_evidence,
 )
 from orgos_api.models import (
     AgentInstance,
@@ -45,6 +46,7 @@ from orgos_api.models import (
     IdentityRevocation,
     IdentitySubjectLock,
     MemoryAccessGrant,
+    MemoryEvidenceRef,
     MemoryRecord,
     Organization,
     Role,
@@ -3388,6 +3390,154 @@ async def test_postgres_memory_grant_expiry_removes_record_from_subsequent_reads
             current_actor_context.reset(token)
     finally:
         async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryAccessGrant).where(
+                    MemoryAccessGrant.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryRecord).where(
+                    MemoryRecord.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_postgres_memory_evidence_source_mutation_fails_runtime_context_closed(
+    test_database_url: str,
+) -> None:
+    """A changed AgentRun evidence hash blocks Memory from entering Runtime Context."""
+    from orgos_api.memory_context import build_memory_context
+
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    memory_id = uuid4()
+
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            source_run = await setup.get(AgentRun, job.source_run_id)
+            assert source_run is not None
+            content = {
+                "facts": ["Use the verified source action only"],
+                "preferences": [],
+                "constraints": [],
+                "tags": ["evidence-integrity"],
+            }
+            _, content_hash = _canonical_content(
+                content,
+                title="Evidence-backed memory",
+                summary="This memory depends on an immutable source hash",
+            )
+            setup.add(MemoryRecord(
+                id=memory_id,
+                organization_id=organization_id,
+                scope="agent_private",
+                owner_agent_id=source_run.agent_id,
+                memory_type="workflow",
+                title="Evidence-backed memory",
+                summary="This memory depends on an immutable source hash",
+                content_json=content,
+                content_hash=content_hash,
+                status="active",
+                version=1,
+                created_by_type="agent",
+                created_by_id=str(source_run.agent_id),
+            ))
+            await setup.flush()
+            setup.add(MemoryEvidenceRef(
+                organization_id=organization_id,
+                memory_id=memory_id,
+                source_type="agent_run",
+                source_id=str(source_run.id),
+                source_hash=source_run.action_hash,
+            ))
+            await setup.commit()
+
+        actor = {
+            "iss": "orgos",
+            "sub": f"agent:{source_run.agent_id}",
+            "actor_type": "agent",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(source_run.agent_id)],
+            "permissions": ["org.read"],
+        }
+        token = current_actor_context.set(actor)
+        try:
+            async with session_factory() as reader:
+                refs = await verify_memory_evidence(reader, await reader.get(MemoryRecord, memory_id))
+                assert len(refs) == 1
+
+            async with session_factory() as mutate_source:
+                source = await mutate_source.get(AgentRun, source_run.id)
+                assert source is not None
+                source.action_hash = "b" * 64
+                await mutate_source.commit()
+
+            async with session_factory() as runtime:
+                run = await runtime.get(AgentRun, source_run.id)
+                assert run is not None
+                with pytest.raises(HTTPException) as exc:
+                    await build_memory_context(
+                        runtime,
+                        run,
+                        {
+                            "title": "Evidence-backed memory",
+                            "description": "Use the verified source action only",
+                            "acceptance_criteria": [],
+                        },
+                    )
+                assert exc.value.status_code == 409
+                retrieved_events = await runtime.scalar(
+                    select(func.count(AuditEvent.id)).where(
+                        AuditEvent.organization_id == organization_id,
+                        AuditEvent.action == "memory.context_retrieved",
+                        AuditEvent.aggregate_id == memory_id,
+                    )
+                )
+                assert retrieved_events == 0
+        finally:
+            current_actor_context.reset(token)
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryEvidenceRef).where(
+                    MemoryEvidenceRef.organization_id == organization_id
+                )
+            )
             await cleanup.execute(
                 delete(MemoryAccessGrant).where(
                     MemoryAccessGrant.organization_id == organization_id
