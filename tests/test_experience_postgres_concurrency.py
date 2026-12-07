@@ -3583,3 +3583,240 @@ async def test_postgres_memory_evidence_source_mutation_fails_runtime_context_cl
             await cleanup.commit()
         await engine.dispose()
 
+
+
+@pytest.mark.asyncio
+async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_immutability(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api import experience_candidate_service as candidate_service
+    from orgos_api.candidate_evaluation_service import (
+        _lease_owned,
+        _persist_result,
+        _retry_or_finish,
+        claim_candidate_evaluation,
+        create_candidate_evaluation,
+    )
+    from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
+    from orgos_api.candidate_evaluation_suite import (
+        SUITE_DEFINITION,
+        build_evaluation_projection,
+        build_synthetic_fixtures,
+        digest,
+        evaluate_candidate_payload,
+    )
+    from orgos_api.models import SkillCandidateEvaluation, SkillCandidateEvaluationCheck
+
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id, assessment_id, agent_id, owner_subject_id = (
+        await _seed_candidate_creation_context(session_factory, organization_id, job_ids[0])
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "load_assessment_snapshot",
+        AsyncMock(return_value={
+            "experience_version": 1,
+            "content_hash": "f" * 64,
+            "expected_outcome": "completed",
+            "occurrences": [{"id": "occurrence-1"}, {"id": "occurrence-2"}],
+            "evidence": [{"id": "evidence-1", "verification_status": "verified"}],
+        }),
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "evaluate_experience_quality",
+        lambda **_: {
+            **_assessment_result(),
+            "signals_json": {"contradictions": [], "occurrence_count": 2},
+        },
+    )
+    actor_token = current_actor_context.set({
+        "iss": "orgos",
+        "sub": owner_subject_id,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [str(agent_id)],
+        "permissions": ["experience.candidate.create"],
+    })
+    candidate_id = None
+    evaluation_id = None
+    try:
+        async with session_factory() as session:
+            candidate = await candidate_service.create_skill_candidate(
+                session,
+                organization_id,
+                experience_id,
+                _candidate_creation_payload(
+                    assessment_id, f"candidate-evaluation-{uuid4().hex}"
+                ),
+            )
+            candidate_id = candidate.id
+            revision = await session.scalar(
+                select(SkillCandidateRevision).where(
+                    SkillCandidateRevision.organization_id == organization_id,
+                    SkillCandidateRevision.candidate_id == candidate.id,
+                    SkillCandidateRevision.revision == 1,
+                )
+            )
+            assert revision is not None
+            session.add(SkillCandidateDecision(
+                organization_id=organization_id,
+                candidate_id=candidate.id,
+                revision_id=revision.id,
+                expected_revision=1,
+                decision_type="approved_for_evaluation",
+                reason="Approved for isolated synthetic evaluation.",
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate.id)
+                .values(status="approved_for_evaluation")
+            )
+            await session.commit()
+
+        request = CandidateEvaluationCreate(
+            idempotency_key=f"candidate-evaluation-{uuid4().hex}",
+            expected_revision=1,
+        )
+
+        async def queue_evaluation():
+            async with session_factory() as session:
+                return await create_candidate_evaluation(
+                    session, organization_id, candidate_id, request
+                )
+
+        first, replay = await asyncio.gather(queue_evaluation(), queue_evaluation())
+        assert first.id == replay.id
+        evaluation_id = first.id
+        assert first.status == "queued"
+        assert first.suite_version == "candidate-contract-v1"
+
+        async def claim(worker_name):
+            async with session_factory() as session:
+                return worker_name, await claim_candidate_evaluation(session, worker_name)
+
+        concurrent_claims = await asyncio.gather(
+            claim("candidate-worker-a"),
+            claim("candidate-worker-b"),
+        )
+        claimed = [(worker, value) for worker, value in concurrent_claims if value is not None]
+        assert len(claimed) == 1
+        first_worker, (claimed_id, first_generation) = claimed[0]
+        assert claimed_id == evaluation_id
+
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidateEvaluation)
+                .where(SkillCandidateEvaluation.id == evaluation_id)
+                .values(lease_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+            )
+            await session.commit()
+
+        async with session_factory() as session:
+            recovered = await claim_candidate_evaluation(session, "candidate-worker-recovered")
+        assert recovered == (evaluation_id, first_generation + 1)
+
+        async with session_factory() as session:
+            stale = await _lease_owned(
+                session, evaluation_id, first_worker, first_generation
+            )
+            assert stale is None
+            await session.rollback()
+
+        await _retry_or_finish(
+            session_factory,
+            evaluation_id,
+            "candidate-worker-recovered",
+            first_generation + 1,
+            "sandbox_transient_failure",
+        )
+        async with session_factory() as session:
+            retry_wait = await session.get(SkillCandidateEvaluation, evaluation_id)
+            assert retry_wait is not None
+            assert retry_wait.status == "retry_wait"
+            assert retry_wait.lease_owner is None
+            await session.execute(
+                update(SkillCandidateEvaluation)
+                .where(SkillCandidateEvaluation.id == evaluation_id)
+                .values(next_attempt_at=datetime.now(UTC) - timedelta(seconds=1))
+            )
+            await session.commit()
+
+        async with session_factory() as session:
+            final_claim = await claim_candidate_evaluation(session, "candidate-worker-final")
+        assert final_claim == (evaluation_id, first_generation + 2)
+
+        async with session_factory() as session:
+            revision = await session.scalar(
+                select(SkillCandidateRevision).where(
+                    SkillCandidateRevision.organization_id == organization_id,
+                    SkillCandidateRevision.candidate_id == candidate_id,
+                    SkillCandidateRevision.revision == 1,
+                )
+            )
+            assert revision is not None
+            projection = build_evaluation_projection(revision.proposal_json)
+            evaluation_result = evaluate_candidate_payload({
+                "proposal": projection,
+                "suite": SUITE_DEFINITION,
+            })
+            assert evaluation_result["status"] == "passed"
+            assert evaluation_result["fixture_set_hash"] == digest(
+                build_synthetic_fixtures(projection)
+            )
+
+        await _persist_result(
+            session_factory,
+            evaluation_id,
+            "candidate-worker-final",
+            final_claim[1],
+            evaluation_result,
+        )
+
+        async with session_factory() as verify:
+            persisted = await verify.get(SkillCandidateEvaluation, evaluation_id)
+            assert persisted is not None
+            assert persisted.status == "passed"
+            assert persisted.attempt_count == 3
+            assert persisted.result_hash
+            assert await verify.scalar(
+                select(func.count()).select_from(SkillCandidateEvaluationCheck).where(
+                    SkillCandidateEvaluationCheck.evaluation_id == evaluation_id
+                )
+            ) == len(SUITE_DEFINITION["mandatory_checks"])
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillCandidateEvaluation)
+                    .where(SkillCandidateEvaluation.id == evaluation_id)
+                    .values(result_json={"status": "rewritten"})
+                )
+            await verify.rollback()
+
+        async with session_factory() as verify:
+            check = await verify.scalar(
+                select(SkillCandidateEvaluationCheck).where(
+                    SkillCandidateEvaluationCheck.evaluation_id == evaluation_id
+                )
+            )
+            assert check is not None
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillCandidateEvaluationCheck)
+                    .where(SkillCandidateEvaluationCheck.id == check.id)
+                    .values(status="failed")
+                )
+            await verify.rollback()
+    finally:
+        current_actor_context.reset(actor_token)
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
