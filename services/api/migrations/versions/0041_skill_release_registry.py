@@ -180,7 +180,7 @@ def upgrade() -> None:
                 OLD.report_id, OLD.review_id, OLD.release_version,
                 OLD.manifest_schema_version, OLD.manifest_json, OLD.manifest_hash,
                 OLD.package_hash, OLD.package_bytes, OLD.package_size,
-                OLD.candidate_content_hash, OLD.evaluation_result_hash, OLD.report_hash,
+                OLD.idempotency_key, OLD.request_hash, OLD.candidate_content_hash, OLD.evaluation_result_hash, OLD.report_hash,
                 OLD.prepared_by_issuer, OLD.prepared_by_subject_id, OLD.created_at
             ) IS DISTINCT FROM ROW(
                 NEW.id, NEW.organization_id, NEW.skill_id, NEW.candidate_id,
@@ -188,7 +188,7 @@ def upgrade() -> None:
                 NEW.report_id, NEW.review_id, NEW.release_version,
                 NEW.manifest_schema_version, NEW.manifest_json, NEW.manifest_hash,
                 NEW.package_hash, NEW.package_bytes, NEW.package_size,
-                NEW.candidate_content_hash, NEW.evaluation_result_hash, NEW.report_hash,
+                NEW.idempotency_key, NEW.request_hash, NEW.candidate_content_hash, NEW.evaluation_result_hash, NEW.report_hash,
                 NEW.prepared_by_issuer, NEW.prepared_by_subject_id, NEW.created_at
             ) THEN
                 RAISE EXCEPTION 'Skill Release package and provenance are immutable';
