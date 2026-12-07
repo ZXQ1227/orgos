@@ -104,15 +104,24 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
     inputs = proposal.get("required_inputs", [])
     output = proposal.get("expected_output", {})
     output_fields = output.get("fields", []) if isinstance(output, dict) else []
-    input_names = [field.get("name") for field in inputs if isinstance(field, dict)]
-    output_names = [field.get("name") for field in output_fields if isinstance(field, dict)]
-    input_types_valid = all(
-        isinstance(field, dict) and field.get("data_type") in _ALLOWED_DATA_TYPES
-        for field in inputs
+    inputs_valid = isinstance(inputs, list) and all(isinstance(field, dict) for field in inputs)
+    output_fields_valid = (
+        isinstance(output_fields, list)
+        and all(isinstance(field, dict) for field in output_fields)
     )
-    output_types_valid = all(
-        isinstance(field, dict) and field.get("data_type") in _ALLOWED_DATA_TYPES
-        for field in output_fields
+    input_names = [
+        field.get("name") for field in inputs
+        if isinstance(field, dict) and isinstance(field.get("name"), str)
+    ] if isinstance(inputs, list) else []
+    output_names = [
+        field.get("name") for field in output_fields
+        if isinstance(field, dict) and isinstance(field.get("name"), str)
+    ] if isinstance(output_fields, list) else []
+    input_types_valid = inputs_valid and all(
+        field.get("data_type") in _ALLOWED_DATA_TYPES for field in inputs
+    )
+    output_types_valid = output_fields_valid and all(
+        field.get("data_type") in _ALLOWED_DATA_TYPES for field in output_fields
     )
     output_format = output.get("format") if isinstance(output, dict) else None
     output_contract_valid = (
@@ -145,7 +154,11 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         and all(isinstance(code, str) and code for code in allowed_tools)
         and all(isinstance(code, str) and code in allowed_tools for code in tool_refs)
     )
-    fixtures = build_synthetic_fixtures(proposal) if keys_valid else []
+    fixtures = (
+        build_synthetic_fixtures(proposal)
+        if keys_valid and inputs_valid and output_fields_valid
+        else []
+    )
     checks = [
         _check(
             "correctness.input_contract",
