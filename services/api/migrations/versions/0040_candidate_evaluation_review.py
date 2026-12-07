@@ -152,8 +152,8 @@ def upgrade() -> None:
 
     op.execute(
         """
-        CREATE FUNCTION prevent_candidate_evaluation_review_mutation()
-        RETURNS trigger AS $$
+        CREATE FUNCTION prevent_candidate_evaluation_review_update()
+        RETURNS trigger AS $
         BEGIN
             RAISE EXCEPTION 'Candidate Evaluation report and review records are immutable';
         END;
@@ -165,8 +165,8 @@ def upgrade() -> None:
         ("skill_candidate_evaluation_reviews", "trg_candidate_evaluation_reviews_immutable"),
     ):
         op.execute(
-            f"CREATE TRIGGER {trigger} BEFORE UPDATE OR DELETE ON {table} "
-            "FOR EACH ROW EXECUTE FUNCTION prevent_candidate_evaluation_review_mutation()"
+            f"CREATE TRIGGER {trigger} BEFORE UPDATE ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION prevent_candidate_evaluation_review_update()"
         )
 
 
@@ -188,7 +188,7 @@ def downgrade() -> None:
         "DROP TRIGGER IF EXISTS trg_candidate_evaluation_reports_immutable "
         "ON skill_candidate_evaluation_reports"
     )
-    op.execute("DROP FUNCTION IF EXISTS prevent_candidate_evaluation_review_mutation()")
+    op.execute("DROP FUNCTION IF EXISTS prevent_candidate_evaluation_review_update()")
     op.drop_index(
         "ix_candidate_evaluation_reviews_candidate_history",
         table_name="skill_candidate_evaluation_reviews",
