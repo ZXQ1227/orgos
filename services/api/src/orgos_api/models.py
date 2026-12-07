@@ -660,7 +660,7 @@ class MemoryRecord(TimestampMixin, Base):
         CheckConstraint(
             "scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"
         ),
-        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired')"),
+        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired', 'deleted')"),
         CheckConstraint("version > 0"),
         CheckConstraint("length(content_hash) = 64"),
         CheckConstraint(
@@ -701,6 +701,10 @@ class MemoryRecord(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by_type: Mapped[str | None] = mapped_column(String(24))
+    deleted_by_id: Mapped[str | None] = mapped_column(String(200))
+    deletion_reason: Mapped[str | None] = mapped_column(Text)
     created_by_type: Mapped[str] = mapped_column(String(24), nullable=False)
     created_by_id: Mapped[str] = mapped_column(String(200), nullable=False)
 
