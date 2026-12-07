@@ -155,6 +155,7 @@ async def get_or_create_evaluation_report(
             "suite_hash": evaluation.suite_hash,
             "fixture_set_hash": evaluation.fixture_set_hash,
             "attempt_count": evaluation.attempt_count,
+            "result": evaluation.result_json,
             "created_at": evaluation.created_at.isoformat(),
             "completed_at": evaluation.completed_at.isoformat() if evaluation.completed_at else None,
         },
