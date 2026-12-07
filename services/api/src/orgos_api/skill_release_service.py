@@ -265,6 +265,7 @@ async def create_skill_release(
             "report_hash": report.report_hash,
         },
         "release": {
+            "notes": data.release_notes,
             "version": release_version,
             "release_schema_version": 1,
             "created_by_issuer": issuer,
