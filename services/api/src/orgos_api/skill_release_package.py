@@ -215,7 +215,11 @@ def _markdown_inline(value: str) -> str:
 
 
 def build_skill_markdown(
-    proposal: dict[str, Any], skill_id: UUID, release_id: UUID, version: str
+    proposal: dict[str, Any],
+    skill_id: UUID,
+    release_id: UUID,
+    version: str,
+    provenance: dict[str, Any],
 ) -> str:
     validate_candidate_for_package(proposal)
     lines = [
@@ -226,6 +230,12 @@ def build_skill_markdown(
         f"skill_id: {_yaml_scalar(str(skill_id))}",
         f"release_id: {_yaml_scalar(str(release_id))}",
         'compatibility: {"runtime_api": "orgos-runtime/v1", "package_schema": 1}',
+        f"trigger_conditions: {canonical_json(proposal['trigger_conditions'])}",
+        f"prerequisites: {canonical_json(proposal['required_inputs'])}",
+        f"steps: {canonical_json(proposal['steps'])}",
+        f"failure_modes: {canonical_json(proposal['failure_modes'])}",
+        f"expected_outputs: {canonical_json(proposal['expected_output'])}",
+        f"provenance: {canonical_json(provenance)}",
         "---",
         "",
         f"# {_markdown_inline(proposal['display_name'])}",
@@ -315,7 +325,20 @@ def build_release_package(
     )
     if any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in hashes):
         raise ValueError("All source hashes must be canonical SHA-256 digests.")
-    skill_md = build_skill_markdown(proposal, skill_id, release_id, release_version)
+    provenance = {
+        "candidate_id": str(candidate_id),
+        "revision_id": str(revision_id),
+        "candidate_revision": candidate_revision,
+        "candidate_content_hash": candidate_content_hash,
+        "evaluation_id": str(evaluation_id),
+        "evaluation_result_hash": evaluation_result_hash,
+        "report_id": str(report_id),
+        "report_hash": report_hash,
+        "review_id": str(review_id),
+    }
+    skill_md = build_skill_markdown(
+        proposal, skill_id, release_id, release_version, provenance
+    )
     manifest = {
         "package_schema_version": PACKAGE_SCHEMA_VERSION,
         "skill_id": str(skill_id),
