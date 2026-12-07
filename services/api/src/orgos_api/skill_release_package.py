@@ -7,7 +7,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -119,7 +119,10 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
     def validate_fields(items: list[Any], field_name: str) -> None:
         names = []
         for item in items:
-            if not isinstance(item, dict) or not {"name", "data_type", "required", "description"} <= set(item):
+            if (
+                not isinstance(item, dict)
+                or not {"name", "data_type", "required", "description"} <= set(item)
+            ):
                 raise ValueError(f"{field_name} entries must match the declared field schema.")
             if set(item) - ALLOWED_FIELD_KEYS:
                 raise ValueError(f"{field_name} contains unsupported nested fields.")
@@ -343,7 +346,7 @@ def build_release_package(
             "issuer": prepared_by_issuer,
             "subject_id": prepared_by_subject_id,
         },
-        "prepared_at": prepared_at.astimezone(timezone.utc).isoformat(),
+        "prepared_at": prepared_at.astimezone(UTC).isoformat(),
         "compatibility": {"runtime_api": "orgos-runtime/v1"},
         "artifact_files": ["SKILL.md", "manifest.json"],
         "execution_policy": {
