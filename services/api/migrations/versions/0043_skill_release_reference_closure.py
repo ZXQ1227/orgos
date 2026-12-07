@@ -76,6 +76,15 @@ def upgrade() -> None:
         ondelete="RESTRICT",
     )
     op.create_foreign_key(
+        "fk_skill_release_approvals_target_release",
+        "skill_release_publication_approvals",
+        "skill_releases",
+        ["target_release_id", "organization_id"],
+        ["id", "organization_id"],
+        ondelete="RESTRICT",
+    )
+
+    op.create_foreign_key(
         "fk_skill_release_lifecycle_events_approval",
         "skill_release_lifecycle_events",
         "skill_release_publication_approvals",
@@ -99,6 +108,11 @@ def downgrade() -> None:
             "Cannot downgrade Release reference closure while governance records exist."
         )
 
+    op.drop_constraint(
+        "fk_skill_release_approvals_target_release",
+        "skill_release_publication_approvals",
+        type_="foreignkey",
+    )
     op.drop_constraint(
         "fk_skill_release_lifecycle_events_approval",
         "skill_release_lifecycle_events",
