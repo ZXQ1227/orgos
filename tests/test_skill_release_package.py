@@ -83,6 +83,9 @@ def test_skill_package_is_deterministic_and_contains_only_allowlisted_files():
         assert archive.testzip() is None
         markdown = archive.read("SKILL.md").decode()
         assert 'version: "1.0.0"' in markdown
+        assert "trigger_conditions:" in markdown
+        assert "prerequisites:" in markdown
+        assert "provenance:" in markdown
         assert "case.search" in markdown
         assert "grants no Tool access" in markdown
         assert archive.read("manifest.json").decode() == json.dumps(
