@@ -129,6 +129,7 @@ jobs:
       TOOL_LEASE_SECONDS: 5
       TOOL_LEASE_HEARTBEAT_SECONDS: 1
       SANDBOX_EXECUTION_TIMEOUT_SECONDS: 20
+      SANDBOX_PYTHON_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
