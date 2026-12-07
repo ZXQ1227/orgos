@@ -73,7 +73,7 @@ class SkillReleasePublicationApproval(Base):
     __tablename__ = "skill_release_publication_approvals"
     __table_args__ = (
         CheckConstraint("action IN ('publish', 'rollback')", name="ck_skill_release_approvals_action"),
-        CheckConstraint("length(release_hash) = 64 AND length(idempotency_key) BETWEEN 8 AND 160",
+        CheckConstraint("length(release_hash) = 64 AND length(request_hash) = 64 AND length(idempotency_key) BETWEEN 8 AND 160",
                         name="ck_skill_release_approvals_hash_key"),
         ForeignKeyConstraint(
             ["release_id", "organization_id"],
