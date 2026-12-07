@@ -78,3 +78,46 @@ def test_candidate_read_projection_fails_closed_on_revision_hash_mismatch() -> N
     with pytest.raises(HTTPException) as error:
         _list_item(candidate, revision)
     assert error.value.status_code == 409
+
+
+def test_candidate_query_is_scoped_to_human_owner_organization_and_agent() -> None:
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.experience_candidate_read_routes import _candidate_query
+
+    organization_id = uuid4()
+    agent_id = uuid4()
+    token = current_actor_context.set({
+        "iss": "orgos",
+        "sub": "human:alice",
+        "actor_type": "human",
+        "agent_ids": [str(agent_id)],
+    })
+    try:
+        statement = _candidate_query(organization_id)
+    finally:
+        current_actor_context.reset(token)
+
+    sql = str(statement)
+    assert "skill_candidates.organization_id" in sql
+    assert "skill_candidates.owner_issuer" in sql
+    assert "skill_candidates.owner_subject_id" in sql
+    assert "skill_candidates.owner_actor_type" in sql
+    assert "skill_candidates.source_agent_id" in sql
+
+
+def test_candidate_query_rejects_non_human_owner() -> None:
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.experience_candidate_read_routes import _candidate_query
+
+    token = current_actor_context.set({
+        "iss": "orgos",
+        "sub": "agent:writer",
+        "actor_type": "agent",
+        "agent_ids": ["*"],
+    })
+    try:
+        with pytest.raises(HTTPException) as error:
+            _candidate_query(uuid4())
+    finally:
+        current_actor_context.reset(token)
+    assert error.value.status_code == 403
