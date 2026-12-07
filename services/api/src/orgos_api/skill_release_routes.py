@@ -10,10 +10,12 @@ from orgos_api.skill_release_governance_models import SkillReleaseChannel
 from orgos_api.skill_release_governance_service import (
     approve_release_publication,
     create_release_grant,
+    deprecate_skill_release,
     list_release_grants,
     list_release_lifecycle_events,
     publish_skill_release,
     revoke_release_grant,
+    revoke_skill_release,
 )
 from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
@@ -22,6 +24,8 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseGrantCreate,
     SkillReleaseGrantRead,
     SkillReleaseLifecycleEventRead,
+    SkillReleaseLifecycleCommand,
+    SkillReleaseLifecycleCommandResult,
     SkillReleasePrepare,
     SkillReleasePublish,
     SkillReleasePublishResult,
@@ -163,6 +167,38 @@ async def post_publish_skill_release(
     return SkillReleasePublishResult(
         event_id=event.id, release_id=event.release_id, release_hash=event.release_hash,
         event_type="published", channel=channel, approval_id=event.approval_id,
+    )
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/deprecate",
+    response_model=SkillReleaseLifecycleCommandResult,
+)
+async def post_deprecate_skill_release(
+    organization_id: UUID, release_id: UUID, data: SkillReleaseLifecycleCommand,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    event, channels = await deprecate_skill_release(session, organization_id, release_id, data)
+    return SkillReleaseLifecycleCommandResult(
+        event_id=event.id, release_id=release_id,
+        lifecycle_state="deprecated", affected_channels=channels,
+    )
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/revoke",
+    response_model=SkillReleaseLifecycleCommandResult,
+)
+async def post_revoke_skill_release(
+    organization_id: UUID, release_id: UUID, data: SkillReleaseLifecycleCommand,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    event, channels = await revoke_skill_release(session, organization_id, release_id, data)
+    return SkillReleaseLifecycleCommandResult(
+        event_id=event.id, release_id=release_id,
+        lifecycle_state="revoked", affected_channels=channels,
     )
 
 
