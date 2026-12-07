@@ -146,7 +146,7 @@ async def list_skill_candidates(
             & (SkillCandidateRevision.organization_id == organization_id)
             & (SkillCandidateRevision.revision == SkillCandidate.current_revision),
         )
-        .where(SkillCandidate.id.in_(select(statement.with_only_columns(SkillCandidate.id).subquery())))
+        .where(SkillCandidate.id.in_(statement.with_only_columns(SkillCandidate.id).order_by(None)))
         .order_by(SkillCandidate.created_at.desc(), SkillCandidate.id.desc())
         .offset(offset)
         .limit(limit)
