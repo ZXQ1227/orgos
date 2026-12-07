@@ -36,7 +36,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skills_candidate_owner",
         ),
         sa.PrimaryKeyConstraint("id"),
