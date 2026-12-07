@@ -668,7 +668,8 @@ class MemoryRecord(TimestampMixin, Base):
             "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
             "AND owner_issuer IS NOT NULL AND owner_subject_id IS NOT NULL) OR "
             "(scope = 'org_shared' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
-            "(scope = 'task_session' AND owner_agent_id IS NOT NULL AND task_id IS NOT NULL AND expires_at IS NOT NULL)"
+            "(scope = 'task_session' AND owner_agent_id IS NOT NULL "
+            "AND task_id IS NOT NULL AND expires_at IS NOT NULL)"
         ),
         ForeignKeyConstraint(
             ["owner_agent_id", "organization_id"],
@@ -778,7 +779,10 @@ class ExperienceExtractionJob(TimestampMixin, Base):
         UniqueConstraint("organization_id", "source_run_id", "extractor_version"),
         CheckConstraint("status IN ('queued', 'running', 'completed', 'failed', 'cancelled')"),
         CheckConstraint("attempt_count >= 0 AND max_attempts > 0"),
-        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')", name="ck_experience_extraction_jobs_owner_model"),
+        CheckConstraint(
+            "owner_model IN ('legacy_human', 'user_agent')",
+            name="ck_experience_extraction_jobs_owner_model",
+        ),
         CheckConstraint(
             "(owner_model = 'legacy_human' AND owner_agent_id IS NULL) OR "
             "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)",
@@ -807,7 +811,9 @@ class ExperienceExtractionJob(TimestampMixin, Base):
     owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
-    owner_model: Mapped[str] = mapped_column(String(24), default="legacy_human", server_default="legacy_human", nullable=False)
+    owner_model: Mapped[str] = mapped_column(
+        String(24), default="legacy_human", server_default="legacy_human", nullable=False
+    )
     owner_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
     extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
