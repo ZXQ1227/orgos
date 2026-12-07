@@ -18,6 +18,7 @@ from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
 from orgos_api.candidate_evaluation_suite import (
     SUITE_DEFINITION,
     SUITE_VERSION,
+    build_evaluation_projection,
     build_synthetic_fixtures,
     digest,
 )
@@ -84,7 +85,8 @@ async def create_candidate_evaluation(
         raise HTTPException(409, "Candidate revision integrity verification failed.")
 
     suite_hash = digest(SUITE_DEFINITION)
-    fixtures = build_synthetic_fixtures(revision.proposal_json)
+    projection = build_evaluation_projection(revision.proposal_json)
+    fixtures = build_synthetic_fixtures(projection)
     fixture_set_hash = digest(fixtures)
     request_hash = digest({
         "organization_id": str(organization_id),
@@ -473,7 +475,7 @@ async def run_candidate_evaluation(
             )
             return
         payload = {
-            "proposal": revision.proposal_json,
+            "proposal": build_evaluation_projection(revision.proposal_json),
             "suite": SUITE_DEFINITION,
         }
         evaluation_context = SimpleNamespace(
