@@ -116,3 +116,15 @@ async def test_runtime_memory_context_is_bounded_and_audited(monkeypatch):
     assert result[0]["memory_id"] == str(memory.id)
     assert session.events[0].action == "memory.context_retrieved"
     assert "tool_input" not in result[0]
+
+
+def test_identity_grants_are_never_a_general_bypass_for_private_agent_or_task_memory():
+    actor = {
+        "iss": "orgos", "sub": "human:bob", "actor_type": "human", "agent_ids": [],
+    }
+    sql = str(_authorized_memory_statement(uuid4(), actor, agent_id=None, task_id=None))
+    assert "memory_records.scope IN" in sql
+    assert "user_private" in sql
+    assert "org_shared" in sql
+    assert "agent_private" not in sql
+    assert "task_session" not in sql
