@@ -62,7 +62,7 @@ def _validate_tree(value: Any, path: str = "$") -> None:
             if any(
                 marker in normalized
                 for marker in (
-                    "credential", "password", "secret", "private_key", "api_key", "script_path"
+                    "credential", "password", "secret", "token", "private_key", "api_key", "script_path"
                 )
             ):
                 raise ValueError(f"Forbidden sensitive field at {path}.{key}")
