@@ -50,7 +50,8 @@ export default function CapabilityEvolutionPage() {
   const [tab, setTab] = useState<"experiences" | "candidates">("experiences");
   const [experienceStatusFilter, setExperienceStatusFilter] = useState("all");
   const [candidateStatusFilter, setCandidateStatusFilter] = useState("all");
-  const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);\n  const [selectedExperienceId, setSelectedExperienceId] = useState("");
+  const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);
+  const [selectedExperienceId, setSelectedExperienceId] = useState("");
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
