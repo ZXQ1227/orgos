@@ -11,14 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.candidate_evaluation_service import _visible_candidate_query
 from orgos_api.candidate_evaluation_suite import digest
+from orgos_api.candidate_review_models import (
+    SkillCandidateEvaluationReport,
+    SkillCandidateEvaluationReview,
+)
 from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
 from orgos_api.experience_candidate_service import _verify_candidate_source
 from orgos_api.models import (
-    AuditEvent, SkillCandidate, SkillCandidateEvaluation,
-    SkillCandidateEvaluationCheck, SkillCandidateRevision, SkillCandidateReviewGrant,
-)
-from orgos_api.candidate_review_models import (
-    SkillCandidateEvaluationReport, SkillCandidateEvaluationReview,
+    AuditEvent,
+    SkillCandidate,
+    SkillCandidateEvaluation,
+    SkillCandidateEvaluationCheck,
+    SkillCandidateRevision,
+    SkillCandidateReviewGrant,
 )
 
 
