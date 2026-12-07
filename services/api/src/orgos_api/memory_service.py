@@ -103,8 +103,10 @@ async def create_memory(
         if data.expires_at <= datetime.now(UTC):
             raise HTTPException(422, "Task-session Memory expiry must be in the future.")
 
-    content, content_hash = _canonical_content(data.content.model_dump(mode="json"))
     now = datetime.now(UTC)
+    if data.expires_at is not None and data.expires_at <= now:
+        raise HTTPException(422, "Memory expiry must be in the future.")
+    content, content_hash = _canonical_content(data.content.model_dump(mode="json"))
     item = MemoryRecord(
         id=uuid4(),
         organization_id=organization_id,
@@ -255,8 +257,12 @@ async def search_memories(
         organization_id, actor, agent_id=agent_id, task_id=task_id
     )
     # Authorization and lifecycle predicates are in SQL before records are ranked.
-    rows = await session.scalars(statement)
+    rows = await session.scalars(statement.order_by(MemoryRecord.updated_at.desc()).limit(2000))
     authorized = list(rows.all())
+    for item in authorized:
+        _, computed_hash = _canonical_content(item.content_json)
+        if computed_hash != item.content_hash:
+            raise HTTPException(409, "Memory content integrity check failed.")
     ranked = sorted(
         ((item, _rank(item, query)) for item in authorized),
         key=lambda pair: (pair[1], pair[0].updated_at),
@@ -270,10 +276,10 @@ async def mutate_memory(
     expected_version: int, reason: str, target_status: str,
 ):
     actor = _actor()
-    rows = await session.scalars(_authorized_memory_statement(
+    statement = _authorized_memory_statement(
         organization_id, actor, agent_id=None, task_id=None
-    ))
-    item = next((row for row in rows.all() if row.id == memory_id), None)
+    ).where(MemoryRecord.id == memory_id).with_for_update()
+    item = await session.scalar(statement)
     if item is None:
         raise HTTPException(404, "Memory not found.")
     if item.created_by_id != actor["sub"] and actor.get("actor_type") != "agent":
@@ -314,6 +320,8 @@ async def create_memory_grant(
     ))
     if item is None:
         raise HTTPException(404, "Memory not found.")
+    if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
+        raise HTTPException(422, "Memory grant expiry must be in the future.")
     if data.grantee_agent_id is not None:
         agent = await session.scalar(select(AgentInstance).where(
             AgentInstance.id == data.grantee_agent_id,
