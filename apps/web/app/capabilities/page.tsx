@@ -240,7 +240,7 @@ export default function CapabilityEvolutionPage() {
                       <p>{item.revision.proposal_json.purpose}</p>
                       <div className="record-meta"><span>来源经验 {item.experience_id.slice(0, 8)}</span><span>策略 {item.candidate_policy_version}</span><span>Agent {item.source_agent_id.slice(0, 8)}</span></div>
                       <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>
-                      <Link className="source-link" href={`/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`}>查看来源经验 →</Link>
+                      <button className="source-link" onClick={() => { setSelectedExperienceId(item.experience_id); window.history.pushState(null, "", `/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`); }}>查看来源经验 →</button>
                     </article>
                   ))}
                 </div>
@@ -298,7 +298,7 @@ export default function CapabilityEvolutionPage() {
         .status.accepted,.status.approved_for_evaluation{background:#eff7f0;color:#477151}
         .status.rejected{background:#fff1ef;color:#b34f43}
         .hash{display:block;margin-top:9px;color:#9aa59d;font-size:9px}
-        .source-link{display:inline-block;margin-top:10px;font-size:10px;color:#426b4c;text-decoration:none}
+        .source-link{display:inline-block;margin-top:10px;font-size:10px;color:#426b4c;text-decoration:none;border:0;background:transparent;padding:0}
         .empty{padding:42px 10px;text-align:center;color:#8b978e;font-size:12px}
         .error{background:#fff4f1;color:#a34c3f;padding:10px 12px;border-radius:8px;font-size:11px;margin:12px 0}
         .detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
