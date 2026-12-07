@@ -188,14 +188,17 @@ def _authorized_memory_statement(
             MemoryRecord.owner_issuer == issuer,
             MemoryRecord.owner_subject_id == subject,
         ))
-        predicates.append(exists(select(1).where(
-            MemoryAccessGrant.organization_id == organization_id,
-            MemoryAccessGrant.memory_id == MemoryRecord.id,
-            MemoryAccessGrant.grantee_issuer == issuer,
+        predicates.append(and_(
+            MemoryRecord.scope.in_(["user_private", "org_shared"]),
+            exists(select(1).where(
+                MemoryAccessGrant.organization_id == organization_id,
+                MemoryAccessGrant.memory_id == MemoryRecord.id,
+                MemoryAccessGrant.grantee_issuer == issuer,
             MemoryAccessGrant.grantee_subject_id == subject,
             MemoryAccessGrant.revoked_at.is_(None),
             or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
-        )))
+            )),
+        ))
     if (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) and agent_ids:
         predicates.append(and_(
             MemoryRecord.scope == "agent_private",
@@ -226,13 +229,16 @@ def _authorized_memory_statement(
                 MemoryRecord.scope == "org_shared",
                 MemoryRecord.owner_agent_id.in_(agent_ids),
             ),
-            exists(select(1).where(
-                MemoryAccessGrant.organization_id == organization_id,
-                MemoryAccessGrant.memory_id == MemoryRecord.id,
-                MemoryAccessGrant.grantee_agent_id.in_(agent_ids),
-                MemoryAccessGrant.revoked_at.is_(None),
-                or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
-            )),
+            and_(
+                MemoryRecord.scope == "org_shared",
+                exists(select(1).where(
+                    MemoryAccessGrant.organization_id == organization_id,
+                    MemoryAccessGrant.memory_id == MemoryRecord.id,
+                    MemoryAccessGrant.grantee_agent_id.in_(agent_ids),
+                    MemoryAccessGrant.revoked_at.is_(None),
+                    or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
+                )),
+            ),
         ))
         if task_id is not None:
             predicates.append(and_(
