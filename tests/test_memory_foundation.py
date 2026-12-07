@@ -190,11 +190,11 @@ def test_memory_hash_covers_title_summary_and_structured_content():
     assert baseline != changed_title
     assert baseline != changed_summary
 
+
 @pytest.mark.asyncio
 async def test_active_user_binding_is_locked_for_memory_write_authorization():
-    from sqlalchemy.dialects import postgresql
-
     from orgos_api.memory_service import _active_user_binding
+    from sqlalchemy.dialects import postgresql
 
     organization_id = uuid4()
     agent_id = uuid4()
@@ -216,6 +216,7 @@ async def test_active_user_binding_is_locked_for_memory_write_authorization():
     assert "experience_owner_bindings.owner_subject_id" in sql
     assert "experience_owner_bindings.user_agent_id" in sql
     assert "experience_owner_bindings.status" in sql
+
 
 def test_memory_owner_mutations_require_exact_issuer_and_subject():
     from types import SimpleNamespace
