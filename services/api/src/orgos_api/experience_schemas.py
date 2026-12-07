@@ -246,6 +246,16 @@ class SkillCandidateRevise(SkillCandidateCommand):
     proposal: SkillCandidateProposal
 
 
+class SkillCandidateReview(SkillCandidateCommand):
+    decision: Literal["approve_for_evaluation", "reject"]
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self):
+        if self.decision == "reject" and not (self.reason or "").strip():
+            raise ValueError("A rejection reason is required.")
+        return self
+
+
 class SkillCandidateSupersede(SkillCandidateCommand):
     successor_candidate_id: UUID
 
