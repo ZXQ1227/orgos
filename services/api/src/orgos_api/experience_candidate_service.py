@@ -774,12 +774,11 @@ async def grant_candidate_reviewer(
             SkillCandidateReviewGrant.candidate_id == candidate.id,
             SkillCandidateReviewGrant.reviewer_issuer == reviewer_issuer,
             SkillCandidateReviewGrant.reviewer_subject_id == reviewer_subject_id,
+            SkillCandidateReviewGrant.status == "active",
         )
     )
     if existing is not None:
-        if existing.status == "active":
-            return existing
-        raise HTTPException(409, "A revoked reviewer delegation cannot be silently reactivated.")
+        return existing
     grant = SkillCandidateReviewGrant(
         organization_id=organization_id,
         candidate_id=candidate.id,
