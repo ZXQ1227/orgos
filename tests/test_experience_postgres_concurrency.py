@@ -2989,6 +2989,7 @@ async def test_postgres_memory_owner_binding_revocation_waits_for_active_writer(
             await cleanup.commit()
         await engine.dispose()
 
+
 @pytest.mark.asyncio
 async def test_postgres_memory_grant_revocation_removes_record_from_subsequent_reads(
     test_database_url: str,
