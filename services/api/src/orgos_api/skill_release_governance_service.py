@@ -29,6 +29,7 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
     SkillReleaseGrantCreate,
     SkillReleasePublish,
+    SkillReleaseLifecycleCommand,
 )
 from orgos_api.skill_release_service import verify_skill_release_integrity
 
@@ -92,7 +93,7 @@ async def create_release_grant(
 ) -> SkillReleaseGovernanceGrant:
     issuer, subject = _human()
     release = await _require_release(session, organization_id, release_id)
-    if release.status != "prepared":
+    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
         raise HTTPException(409, "Governance grants can only be issued for a prepared Release.")
     if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
         raise HTTPException(403, "A principal cannot grant itself Release authority.")
@@ -233,7 +234,7 @@ async def approve_release_publication(
             raise HTTPException(409, "Approval idempotency key was reused with a different request.")
         return existing
 
-    if release.status != "prepared":
+    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
         raise HTTPException(409, "Only a prepared Release can be approved for publication.")
     review = await session.scalar(
         select(SkillCandidateEvaluationReview).where(
@@ -330,7 +331,7 @@ async def publish_skill_release(
             raise HTTPException(503, "Published Channel projection is missing.")
         return replay, channel
 
-    if release.status != "prepared":
+    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
         raise HTTPException(409, "Release is not in the prepared state.")
     await _require_grant(
         session, organization_id, release_id, "publish_skill_release", issuer, subject
@@ -416,6 +417,258 @@ async def publish_skill_release(
     await session.commit()
     await session.refresh(channel)
     return event, channel
+
+
+async def get_release_lifecycle_state(
+    session: AsyncSession, organization_id: UUID, release_id: UUID
+) -> str:
+    """Resolve effective state from immutable lifecycle events, never Release.status."""
+    events = await session.scalars(
+        select(SkillReleaseLifecycleEvent).where(
+            SkillReleaseLifecycleEvent.organization_id == organization_id,
+            SkillReleaseLifecycleEvent.release_id == release_id,
+            SkillReleaseLifecycleEvent.event_type.in_(("published", "deprecated", "revoked", "rollback")),
+        ).order_by(
+            SkillReleaseLifecycleEvent.created_at.desc(),
+            SkillReleaseLifecycleEvent.id.desc(),
+        )
+    )
+    latest = events.first()
+    return latest.to_state if latest is not None else "prepared"
+
+
+async def _require_independent_lifecycle_actor(
+    session: AsyncSession, organization_id: UUID, release: SkillRelease,
+    issuer: str, subject: str,
+) -> None:
+    skill = await session.scalar(
+        select(Skill).where(
+            Skill.id == release.skill_id,
+            Skill.organization_id == organization_id,
+        )
+    )
+    review = await session.scalar(
+        select(SkillCandidateEvaluationReview).where(
+            SkillCandidateEvaluationReview.id == release.review_id,
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+        )
+    )
+    if skill is None or review is None:
+        raise HTTPException(503, "Release ownership or review provenance is unavailable.")
+    if (issuer, subject) in {
+        (release.prepared_by_issuer, release.prepared_by_subject_id),
+        (skill.owner_issuer, skill.owner_subject_id),
+        (review.reviewer_issuer, review.reviewer_subject_id),
+    }:
+        raise HTTPException(
+            403, "Release preparer, Skill owner and Candidate reviewer cannot change lifecycle state."
+        )
+
+
+async def _invalidate_pending_publication_approvals(
+    session: AsyncSession, organization_id: UUID, release_id: UUID,
+    issuer: str, subject: str, reason: str, now: datetime,
+) -> None:
+    rows = await session.scalars(
+        select(SkillReleasePublicationApproval).where(
+            SkillReleasePublicationApproval.organization_id == organization_id,
+            SkillReleasePublicationApproval.release_id == release_id,
+            SkillReleasePublicationApproval.consumed_at.is_(None),
+            SkillReleasePublicationApproval.invalidated_at.is_(None),
+        ).with_for_update()
+    )
+    for approval in rows.all():
+        approval.invalidated_at = now
+        approval.invalidated_by_issuer = issuer
+        approval.invalidated_by_subject_id = subject
+        approval.invalidation_reason = reason
+
+
+async def _revoke_active_release_grants(
+    session: AsyncSession, organization_id: UUID, release_id: UUID,
+    issuer: str, subject: str, now: datetime, permissions: tuple[str, ...] | None = None,
+) -> None:
+    query = select(SkillReleaseGovernanceGrant).where(
+        SkillReleaseGovernanceGrant.organization_id == organization_id,
+        SkillReleaseGovernanceGrant.release_id == release_id,
+        SkillReleaseGovernanceGrant.status == "active",
+    )
+    if permissions is not None:
+        query = query.where(SkillReleaseGovernanceGrant.permission.in_(permissions))
+    rows = await session.scalars(query.with_for_update())
+    for grant in rows.all():
+        grant.status = "revoked"
+        grant.revoked_at = now
+        grant.revoked_by_issuer = issuer
+        grant.revoked_by_subject_id = subject
+
+
+async def deprecate_skill_release(
+    session: AsyncSession, organization_id: UUID, release_id: UUID,
+    data: SkillReleaseLifecycleCommand,
+) -> tuple[SkillReleaseLifecycleEvent, list[str]]:
+    issuer, subject = _human()
+    release = await _require_release(session, organization_id, release_id)
+    request_hash = digest({
+        "action": "deprecate", "release_id": str(release_id),
+        "release_hash": release.package_hash, "expected_state": data.expected_state,
+        "reason": data.reason, "actor_issuer": issuer, "actor_subject_id": subject,
+    })
+    replay = await session.scalar(
+        select(SkillReleaseLifecycleEvent).where(
+            SkillReleaseLifecycleEvent.organization_id == organization_id,
+            SkillReleaseLifecycleEvent.idempotency_key == data.idempotency_key,
+        )
+    )
+    if replay is not None:
+        if (
+            replay.request_hash != request_hash or replay.event_type != "deprecated"
+            or replay.release_id != release_id
+        ):
+            raise HTTPException(409, "Lifecycle idempotency key was reused with a different request.")
+        return replay, []
+
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    if state != data.expected_state or state != "published":
+        raise HTTPException(409, "Only the expected published Release can be deprecated.")
+    await _require_grant(
+        session, organization_id, release_id, "manage_skill_release_lifecycle", issuer, subject
+    )
+    await _require_independent_lifecycle_actor(
+        session, organization_id, release, issuer, subject
+    )
+    now = datetime.now(UTC)
+    await _invalidate_pending_publication_approvals(
+        session, organization_id, release_id, issuer, subject,
+        "Release deprecated: " + data.reason, now,
+    )
+    await _revoke_active_release_grants(
+        session, organization_id, release_id, issuer, subject, now,
+        permissions=("publish_skill_release",),
+    )
+    event = SkillReleaseLifecycleEvent(
+        id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
+        release_id=release_id, event_type="deprecated", from_state="published",
+        to_state="deprecated", release_hash=release.package_hash,
+        channel="all", expected_channel_version=0, resulting_channel_version=0,
+        actor_issuer=issuer, actor_subject_hash=_actor_hash(issuer, subject),
+        reason=data.reason, idempotency_key=data.idempotency_key,
+        request_hash=request_hash,
+    )
+    session.add(event)
+    session.add(AuditEvent(
+        organization_id=organization_id, actor_type="human",
+        actor_id=_actor_hash(issuer, subject), action="skill_release.deprecated",
+        aggregate_type="skill_release", aggregate_id=release_id,
+        payload={"release_hash": release.package_hash, "reason": data.reason},
+    ))
+    await session.commit()
+    await session.refresh(event)
+    return event, []
+
+
+async def revoke_skill_release(
+    session: AsyncSession, organization_id: UUID, release_id: UUID,
+    data: SkillReleaseLifecycleCommand,
+) -> tuple[SkillReleaseLifecycleEvent, list[str]]:
+    issuer, subject = _human()
+    release = await _require_release(session, organization_id, release_id)
+    request_hash = digest({
+        "action": "revoke", "release_id": str(release_id),
+        "release_hash": release.package_hash, "expected_state": data.expected_state,
+        "reason": data.reason, "actor_issuer": issuer, "actor_subject_id": subject,
+    })
+    replay = await session.scalar(
+        select(SkillReleaseLifecycleEvent).where(
+            SkillReleaseLifecycleEvent.organization_id == organization_id,
+            SkillReleaseLifecycleEvent.idempotency_key == data.idempotency_key,
+        )
+    )
+    if replay is not None:
+        if (
+            replay.request_hash != request_hash or replay.event_type != "revoked"
+            or replay.release_id != release_id or replay.channel != "all"
+        ):
+            raise HTTPException(409, "Lifecycle idempotency key was reused with a different request.")
+        channel_rows = await session.scalars(
+            select(SkillReleaseLifecycleEvent).where(
+                SkillReleaseLifecycleEvent.organization_id == organization_id,
+                SkillReleaseLifecycleEvent.release_id == release_id,
+                SkillReleaseLifecycleEvent.event_type == "revoked",
+                SkillReleaseLifecycleEvent.channel != "all",
+            ).order_by(SkillReleaseLifecycleEvent.channel)
+        )
+        return replay, [row.channel for row in channel_rows.all()]
+
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    if state != data.expected_state or state == "revoked":
+        raise HTTPException(409, "Release lifecycle state changed; refresh before revoking.")
+    await _require_grant(
+        session, organization_id, release_id, "revoke_skill_release", issuer, subject
+    )
+    await _require_independent_lifecycle_actor(
+        session, organization_id, release, issuer, subject
+    )
+    now = datetime.now(UTC)
+    await _invalidate_pending_publication_approvals(
+        session, organization_id, release_id, issuer, subject,
+        "Release revoked: " + data.reason, now,
+    )
+    await _revoke_active_release_grants(
+        session, organization_id, release_id, issuer, subject, now
+    )
+    channels = await session.scalars(
+        select(SkillReleaseChannel).where(
+            SkillReleaseChannel.organization_id == organization_id,
+            SkillReleaseChannel.skill_id == release.skill_id,
+            SkillReleaseChannel.current_release_id == release_id,
+        ).order_by(SkillReleaseChannel.channel).with_for_update()
+    )
+    channel_rows = list(channels.all())
+    event = SkillReleaseLifecycleEvent(
+        id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
+        release_id=release_id, event_type="revoked", from_state=state,
+        to_state="revoked", release_hash=release.package_hash,
+        channel="all", expected_channel_version=0, resulting_channel_version=0,
+        actor_issuer=issuer, actor_subject_hash=_actor_hash(issuer, subject),
+        reason=data.reason, idempotency_key=data.idempotency_key,
+        request_hash=request_hash,
+    )
+    session.add(event)
+    for channel in channel_rows:
+        channel_hash = sha256(channel.channel.encode()).hexdigest()[:16]
+        session.add(SkillReleaseLifecycleEvent(
+            id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
+            release_id=release_id, event_type="revoked", from_state=state,
+            to_state="revoked", release_hash=release.package_hash,
+            previous_release_id=None, replacement_release_id=None,
+            channel=channel.channel, expected_channel_version=channel.version,
+            resulting_channel_version=channel.version + 1,
+            actor_issuer=issuer, actor_subject_hash=_actor_hash(issuer, subject),
+            reason=data.reason,
+            idempotency_key=f"channel-revoke:{sha256(data.idempotency_key.encode()).hexdigest()[:32]}:{channel_hash}",
+            request_hash=digest({
+                "command": request_hash, "channel": channel.channel,
+                "expected_channel_version": channel.version,
+            }),
+        ))
+    await session.flush()
+    for channel in channel_rows:
+        channel.current_release_id = None
+        channel.version += 1
+        channel.updated_at = now
+    session.add(AuditEvent(
+        organization_id=organization_id, actor_type="human",
+        actor_id=_actor_hash(issuer, subject), action="skill_release.revoked",
+        aggregate_type="skill_release", aggregate_id=release_id,
+        payload={
+            "release_hash": release.package_hash, "reason": data.reason,
+            "affected_channels": [row.channel for row in channel_rows],
+        },
+    ))
+    await session.commit()
+    await session.refresh(event)
+    return event, [row.channel for row in channel_rows]
 
 
 async def list_release_grants(
