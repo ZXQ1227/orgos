@@ -93,8 +93,6 @@ async def create_release_grant(
 ) -> SkillReleaseGovernanceGrant:
     issuer, subject = _human()
     await _require_release(session, organization_id, release_id)
-    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
-        raise HTTPException(409, "Governance grants can only be issued for a prepared Release.")
     if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
         raise HTTPException(403, "A principal cannot grant itself Release authority.")
     existing = await session.scalar(
@@ -112,6 +110,13 @@ async def create_release_grant(
         ):
             raise HTTPException(409, "Grant idempotency key was reused with a different request.")
         return existing
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    if state == "revoked" or (
+        data.permission == "publish_skill_release" and state != "prepared"
+    ):
+        raise HTTPException(
+            409, "This Release lifecycle state does not permit the requested governance grant."
+        )
     active = await session.scalar(
         select(SkillReleaseGovernanceGrant).where(
             SkillReleaseGovernanceGrant.organization_id == organization_id,
