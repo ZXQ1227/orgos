@@ -415,3 +415,35 @@ async def get_skill_release(
     )
     verify_skill_release_integrity(release)
     return release
+
+
+async def list_skill_releases(
+    session: AsyncSession,
+    organization_id: UUID,
+    candidate_id: UUID,
+    limit: int = 50,
+) -> list[SkillRelease]:
+    from orgos_api.candidate_evaluation_service import _visible_candidate_query
+
+    candidate = await session.scalar(
+        _visible_candidate_query(organization_id, candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    rows = await session.scalars(
+        select(SkillRelease)
+        .where(
+            SkillRelease.organization_id == organization_id,
+            SkillRelease.candidate_id == candidate_id,
+        )
+        .order_by(
+            SkillRelease.candidate_revision.desc(),
+            SkillRelease.created_at.desc(),
+        )
+        .limit(max(1, min(limit, 100)))
+    )
+    releases = list(rows.all())
+    for release in releases:
+        verify_skill_release_integrity(release)
+    return releases
