@@ -12,6 +12,7 @@ from orgos_api.api_authorization import current_actor_context, require_current_a
 from orgos_api.candidate_evaluation_service import _visible_candidate_query
 from orgos_api.candidate_evaluation_suite import digest
 from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
+from orgos_api.experience_candidate_service import _verify_candidate_source
 from orgos_api.models import (
     AuditEvent, SkillCandidate, SkillCandidateEvaluation,
     SkillCandidateEvaluationCheck, SkillCandidateRevision, SkillCandidateReviewGrant,
@@ -215,17 +216,6 @@ async def create_evaluation_review(
             SkillCandidateEvaluationReview.evaluation_id == evaluation_id,
         )
     )
-    request_hash = digest({
-        "decision": data.decision,
-        "reason": data.reason,
-        "expected_revision": data.expected_revision,
-        "expected_report_hash": data.expected_report_hash,
-    })
-    if existing is not None:
-        if existing.idempotency_key == data.idempotency_key and existing.request_hash == request_hash:
-            return existing
-        raise HTTPException(409, "This Evaluation already has a final human decision.")
-
     grant = await session.scalar(
         select(SkillCandidateReviewGrant).where(
             SkillCandidateReviewGrant.organization_id == organization_id,
@@ -239,6 +229,23 @@ async def create_evaluation_review(
         raise HTTPException(403, "An active, explicit review grant is required.")
     if (issuer, subject) == (candidate.owner_issuer, candidate.owner_subject_id):
         raise HTTPException(403, "Candidate author and final reviewer must be different humans.")
+    request_hash = digest({
+        "decision": data.decision,
+        "reason": data.reason,
+        "expected_revision": data.expected_revision,
+        "expected_report_hash": data.expected_report_hash,
+        "reviewer_issuer": issuer,
+        "reviewer_subject_id": subject,
+    })
+    if existing is not None:
+        if (
+            existing.reviewer_issuer == issuer
+            and existing.reviewer_subject_id == subject
+            and existing.idempotency_key == data.idempotency_key
+            and existing.request_hash == request_hash
+        ):
+            return existing
+        raise HTTPException(409, "This Evaluation already has a final human decision.")
     if evaluation.status not in {"passed", "failed", "inconclusive"}:
         raise HTTPException(409, "This Evaluation outcome is not eligible for final review.")
     if data.expected_revision != evaluation.candidate_revision:
@@ -252,8 +259,20 @@ async def create_evaluation_review(
             SkillCandidateEvaluationReport.report_hash == data.expected_report_hash,
         )
     )
-    if report is None or report.evaluation_result_hash != evaluation.result_hash:
+    if (
+        report is None
+        or report.evaluation_result_hash != evaluation.result_hash
+        or report.revision_id != evaluation.revision_id
+        or report.candidate_content_hash != evaluation.candidate_content_hash
+        or digest(report.report_json) != report.report_hash
+    ):
         raise HTTPException(409, "Evaluation report snapshot is stale or unavailable.")
+    try:
+        await _verify_candidate_source(session, candidate)
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            raise HTTPException(503, "Candidate source verification is temporarily unavailable.") from exc
+        raise HTTPException(409, "Candidate source is no longer eligible for final review.") from exc
     if data.decision == "approved_for_release":
         if evaluation.status != "passed":
             raise HTTPException(409, "Only a passed Evaluation can be approved for P3.5 Release preparation.")
