@@ -219,15 +219,7 @@ async def create_evaluation_review(
     data: CandidateEvaluationReviewCreate,
 ) -> SkillCandidateEvaluationReview:
     issuer, subject = _human_identity()
-    candidate = await session.scalar(
-        select(SkillCandidate).where(
-            SkillCandidate.id == candidate_id,
-            SkillCandidate.organization_id == organization_id,
-        ).with_for_update()
-    )
-    if candidate is None:
-        raise HTTPException(404, "Skill Candidate not found.")
-    require_current_agent_scope(str(candidate.source_agent_id))
+    # Keep lock order aligned with the Evaluation worker: Evaluation, then Candidate.
     evaluation = await session.scalar(
         select(SkillCandidateEvaluation).where(
             SkillCandidateEvaluation.id == evaluation_id,
@@ -237,6 +229,15 @@ async def create_evaluation_review(
     )
     if evaluation is None:
         raise HTTPException(404, "Candidate Evaluation not found.")
+    candidate = await session.scalar(
+        select(SkillCandidate).where(
+            SkillCandidate.id == candidate_id,
+            SkillCandidate.organization_id == organization_id,
+        ).with_for_update()
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
     existing = await session.scalar(
         select(SkillCandidateEvaluationReview).where(
             SkillCandidateEvaluationReview.organization_id == organization_id,
