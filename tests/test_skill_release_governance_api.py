@@ -1,18 +1,16 @@
 import pytest
-
 from orgos_api.main import app
 from orgos_api.skill_release_governance_models import (
     SkillReleaseChannel,
     SkillReleaseGovernanceGrant,
-    SkillReleasePublicationApproval,
     SkillReleaseLifecycleEvent,
+    SkillReleasePublicationApproval,
 )
 from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
     SkillReleaseGrantCreate,
     SkillReleasePublish,
 )
-
 from pydantic import ValidationError
 
 
