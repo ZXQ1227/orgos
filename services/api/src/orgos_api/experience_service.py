@@ -48,7 +48,17 @@ def _experience_owner_filter(model, organization_id: UUID, actor: dict):
         agent_ids = [UUID(value) for value in actor.get("agent_ids", []) if value != "*"]
         if not agent_ids:
             raise HTTPException(403, "Agent scope is required for user_agent-owned Experience.")
-        return and_(model.owner_model == "user_agent", model.owner_agent_id.in_(agent_ids))
+        return and_(
+            model.owner_model == "user_agent",
+            model.owner_agent_id.in_(agent_ids),
+            exists(select(1).where(
+                ExperienceOwnerBinding.organization_id == organization_id,
+                ExperienceOwnerBinding.owner_issuer == model.owner_issuer,
+                ExperienceOwnerBinding.owner_subject_id == model.owner_subject_id,
+                ExperienceOwnerBinding.user_agent_id == model.owner_agent_id,
+                ExperienceOwnerBinding.status == "active",
+            )),
+        )
     issuer, subject = actor.get("iss", "orgos"), actor["sub"]
     return or_(
         and_(
@@ -60,13 +70,6 @@ def _experience_owner_filter(model, organization_id: UUID, actor: dict):
             model.owner_model == "user_agent",
             model.owner_issuer == issuer,
             model.owner_subject_id == subject,
-            exists(select(1).where(
-                ExperienceOwnerBinding.organization_id == organization_id,
-                ExperienceOwnerBinding.owner_issuer == issuer,
-                ExperienceOwnerBinding.owner_subject_id == subject,
-                ExperienceOwnerBinding.user_agent_id == model.owner_agent_id,
-                ExperienceOwnerBinding.status == "active",
-            )),
         ),
     )
 
