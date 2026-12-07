@@ -45,7 +45,7 @@ const experienceStatus: Record<string, string> = {
 };
 const candidateStatus: Record<string, string> = {
   draft: "草稿", in_review: "待评审", approved_for_evaluation: "已批准评估",
-  rejected: "已拒绝", superseded: "已被新版本替代",
+  rejected: "已拒绝", superseded: "已被新版本替代", withdrawn: "已撤回",
 };
 const typeLabel: Record<string, string> = {
   execution_pattern: "执行模式", tool_usage_pattern: "工具使用模式",
