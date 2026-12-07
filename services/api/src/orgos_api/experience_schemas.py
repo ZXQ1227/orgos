@@ -346,5 +346,6 @@ class SkillCandidateRead(BaseModel):
         pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded|withdrawn)$"
     )
     current_revision: int = Field(ge=1)
+    created_by_actor_type: str = Field(pattern="^human$")
     created_at: datetime
     updated_at: datetime
