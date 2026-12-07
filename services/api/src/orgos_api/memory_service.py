@@ -30,11 +30,18 @@ def _actor() -> dict:
     return actor
 
 
-def _canonical_content(content: dict) -> tuple[dict, str]:
+def _canonical_content(
+    content: dict, *, title: str | None = None, summary: str | None = None
+) -> tuple[dict, str]:
     allowed = {"facts", "preferences", "constraints", "tags"}
     if set(content) - allowed:
         raise HTTPException(422, "Memory content contains unsupported fields.")
-    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    payload = {"content": content}
+    if title is not None:
+        payload["title"] = title.strip()
+    if summary is not None:
+        payload["summary"] = summary.strip()
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return content, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -108,7 +115,13 @@ async def create_memory(
     now = datetime.now(UTC)
     if data.expires_at is not None and data.expires_at <= now:
         raise HTTPException(422, "Memory expiry must be in the future.")
-    content, content_hash = _canonical_content(data.content.model_dump(mode="json"))
+    if not data.title.strip() or not data.summary.strip():
+        raise HTTPException(422, "Memory title and summary must be non-empty.")
+    content, content_hash = _canonical_content(
+        data.content.model_dump(mode="json"),
+        title=data.title,
+        summary=data.summary,
+    )
     item = MemoryRecord(
         id=uuid4(),
         organization_id=organization_id,
@@ -327,7 +340,9 @@ async def search_memories(
     rows = await session.scalars(statement.order_by(MemoryRecord.updated_at.desc()).limit(2000))
     authorized = list(rows.all())
     for item in authorized:
-        _, computed_hash = _canonical_content(item.content_json)
+        _, computed_hash = _canonical_content(
+            item.content_json, title=item.title, summary=item.summary
+        )
         if computed_hash != item.content_hash:
             raise HTTPException(409, "Memory content integrity check failed.")
     ranked = sorted(
