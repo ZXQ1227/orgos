@@ -11,6 +11,7 @@ from orgos_api.database import close_database
 from orgos_api.dispatch_routes import router as dispatch_router
 from orgos_api.execution_routes import router as execution_router
 from orgos_api.experience_candidate_policy_routes import router as experience_candidate_policy_router
+from orgos_api.experience_candidate_read_routes import router as experience_candidate_read_router
 from orgos_api.experience_routes import router as experience_router
 from orgos_api.health import router as health_router
 from orgos_api.identity_revocation_routes import global_router as global_identity_revocation_router
@@ -49,6 +50,7 @@ app.include_router(operations_router, dependencies=[Depends(authorize_api_reques
 app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(execution_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(experience_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(experience_candidate_read_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(
     experience_candidate_policy_router, dependencies=[Depends(authorize_api_request)]
 )
