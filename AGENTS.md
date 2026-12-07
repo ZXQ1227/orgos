@@ -69,12 +69,27 @@ These instructions apply to the entire repository. Treat the code and current ar
 - Fail closed when authorization, approval, schema validation, evidence verification or execution ownership cannot be established.
 - Keep dependencies minimal and pin or constrain them consistently with the repository's existing dependency management.
 
-## 9. Documentation and working method
+## 9. UI, Workbench and design standards
+
+- Follow the canonical design system and Workbench UX contracts under `docs/design/` for all new and modified UI in `apps/web/` and `desktop/macos/`.
+- Use `--orgos-*` semantic design tokens rather than introducing new hardcoded hex colors, unloaded font families (such as `Manrope`), minified single-line CSS, or duplicated per-page styling rules.
+- Keep readable typography at or above the v1 baseline (`13px–14px` body, `>= 12px` metadata/table/badges; `11px` reserved strictly for uppercase eyebrows). Use `tabular-nums` for counts, costs, scores, and versions, and monospace for IDs, hashes, and code/JSON.
+- Preserve OrgOS truthfulness in UI presentation: never fabricate live heartbeats, complete totals on truncated queries (`summary.is_complete === false`), zero costs for unpriced runs, or imply that diagnostic scores/Candidates grant permissions or release Skills.
+- Enforce multi-tenant safety on organization switches: immediately clear prior organization state, guard async updates with monotonic request sequencing or abort controllers, and allowlist relative `returnTo` paths.
+- Handle governance mutations explicitly: validate required reasons without wiping user drafts on error, surface HTTP `409` optimistic-concurrency conflicts with reload guidance, and treat `unknown_outcome` as a warning-state verification flow rather than a one-click retry.
+- Maintain WCAG 2.1 AA contrast, semantic landmarks, native interactive elements, and visible `:focus-visible` states; keep `desktop/macos` Launcher aligned with the brand palette (`#285C43`) while respecting native macOS HIG.
+
+## 10. Documentation and working method
 
 - Before changing an area, read the relevant implementation, tests and architecture decision/specification. Do not infer implementation details from a phase title alone.
 - Keep documentation aligned with the code. Mark planned, experimental and partially protected capabilities accurately.
 - Update the closest existing architecture document when changing a contract, state machine, trust boundary, recovery rule or cross-component responsibility.
 - Engineering requirements and maturity status are defined in `docs/engineering/engineering-standards-v1.md` and `docs/engineering/current-system-status.md`; update both when a control's implementation or enforcement state changes.
+- UI, Workbench UX and visual token standards are defined in `docs/design/README.md` and its companion specs:
+  - `docs/design/design-system-v1.md`
+  - `docs/design/components-and-layout.md`
+  - `docs/design/orgos-governance-ux.md`
+  - `docs/design/frontend-engineering-guidelines.md`
 - Relevant architecture references:
   - `docs/architecture/agent-role-skill-spec.md`
   - `docs/architecture/phase-2-3-agent-execution-runtime.md`
@@ -87,6 +102,6 @@ These instructions apply to the entire repository. Treat the code and current ar
   - `tests/test_architecture_boundaries.py`
 - For repository changes, summarize scope, design decisions, compatibility/security implications, tests run and known limitations. Do not broaden a focused task without a clear reason.
 
-## 10. Completion criteria
+## 11. Completion criteria
 
 A change is complete only when its implementation, tests and documentation agree; relevant checks have been run and accurately reported; security and failure paths have been considered; and no unrelated files or generated artifacts have been included.

@@ -237,7 +237,7 @@ pytest
 
 The GitHub Actions CI pipeline also builds the web console and runs a Docker Compose smoke test. See [CI workflow](.github/workflows/ci.yml).
 
-Contributions should follow the repository's [Engineering Standards](docs/engineering/engineering-standards-v1.md). In particular, changes to execution, authorization, recovery, and sandbox boundaries should include negative tests and explicit evidence for the guarantees they claim.
+Contributions should follow the repository's [Engineering Standards](docs/engineering/engineering-standards-v1.md) and [Design System & Workbench UX Standards](docs/design/README.md). In particular, changes to execution, authorization, recovery, and sandbox boundaries should include negative tests and explicit evidence for the guarantees they claim.
 
 ## Documentation
 
@@ -246,6 +246,7 @@ Contributions should follow the repository's [Engineering Standards](docs/engine
 - [Visual system architecture & execution lifecycle](docs/architecture/orgos-visual-architecture.md)
 - [Current system status and security boundaries](docs/engineering/current-system-status.md)
 - [Engineering Standards v1](docs/engineering/engineering-standards-v1.md)
+- [Design System & Workbench UX Standards](docs/design/README.md)
 - [Agent, Role & Skill specification](docs/architecture/agent-role-skill-spec.md)
 - [Agent Execution Runtime](docs/architecture/phase-2-3-agent-execution-runtime.md)
 - [Execution Console and Runtime Governance](docs/architecture/phase-2-3-1-execution-control-plane.md)
