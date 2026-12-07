@@ -1228,6 +1228,10 @@ class SkillCandidate(TimestampMixin, Base):
             name="ck_skill_candidates_idempotency",
         ),
         UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
+        UniqueConstraint(
+            "id", "organization_id", "owner_issuer", "owner_subject_id",
+            name="uq_skill_candidates_id_org_owner",
+        ),
         ForeignKeyConstraint(
             ["superseded_by_candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
@@ -1427,10 +1431,13 @@ class SkillCandidateReviewGrant(Base):
             name="ck_skill_candidate_review_grants_revocation",
         ),
         ForeignKeyConstraint(
-            ["candidate_id", "organization_id"],
-            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ["candidate_id", "organization_id", "owner_issuer", "owner_subject_id"],
+            [
+                "skill_candidates.id", "skill_candidates.organization_id",
+                "skill_candidates.owner_issuer", "skill_candidates.owner_subject_id",
+            ],
             ondelete="CASCADE",
-            name="fk_skill_candidate_review_grants_candidate",
+            name="fk_skill_candidate_review_grants_candidate_owner",
         ),
         Index(
             "uq_skill_candidate_review_grants_active_reviewer",
