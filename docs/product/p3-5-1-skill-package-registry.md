@@ -38,6 +38,8 @@ The manifest binds:
 
 The ZIP bytes are stored in PostgreSQL as the initial artifact-storage boundary. This deliberately keeps the MVP single-deployment and transactional. A future object-store adapter may move bytes without changing the content-addressed API contract.
 
+An immutable audit-bound attestation stores the package hash, manifest hash, preparer identity, preparation time and corresponding audit-event ID. Its canonical SHA-256 digest is persisted with the immutable Release row. This is a database-backed integrity attestation, not a public-key signature; external distribution across trust boundaries will require a separately governed KMS/signing-key integration.
+
 ## Versioning
 
 One Skill identity is created per Candidate lineage. Candidate revision N maps deterministically to Release version `1.(N-1).0`. One Evaluation can produce at most one Release; one Candidate revision can produce at most one Release in v1. A changed Candidate must use a new immutable revision and a new Evaluation.
