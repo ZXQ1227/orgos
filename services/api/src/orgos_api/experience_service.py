@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +28,7 @@ from orgos_api.models import (
     ExperienceEvidenceRef,
     ExperienceExtractionJob,
     ExperienceOccurrence,
+    ExperienceOwnerBinding,
     Task,
 )
 from orgos_api.worker_identity import (
@@ -38,6 +39,36 @@ from orgos_api.worker_identity import (
 
 EXTRACTOR_VERSION = "ce1-deterministic-v2"
 TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "rejected"}
+
+
+
+
+def _experience_owner_filter(model, organization_id: UUID, actor: dict):
+    if actor.get("delegation") is not None or actor.get("actor_type") == "agent":
+        agent_ids = [UUID(value) for value in actor.get("agent_ids", []) if value != "*"]
+        if not agent_ids:
+            raise HTTPException(403, "Agent scope is required for user_agent-owned Experience.")
+        return and_(model.owner_model == "user_agent", model.owner_agent_id.in_(agent_ids))
+    issuer, subject = actor.get("iss", "orgos"), actor["sub"]
+    return or_(
+        and_(
+            model.owner_model == "legacy_human",
+            model.owner_issuer == issuer,
+            model.owner_subject_id == subject,
+        ),
+        and_(
+            model.owner_model == "user_agent",
+            model.owner_issuer == issuer,
+            model.owner_subject_id == subject,
+            exists(select(1).where(
+                ExperienceOwnerBinding.organization_id == organization_id,
+                ExperienceOwnerBinding.owner_issuer == issuer,
+                ExperienceOwnerBinding.owner_subject_id == subject,
+                ExperienceOwnerBinding.user_agent_id == model.owner_agent_id,
+                ExperienceOwnerBinding.status == "active",
+            )),
+        ),
+    )
 
 
 def _current_human() -> dict:
@@ -79,6 +110,15 @@ async def create_extraction_job(
         raise HTTPException(404, "Execution run not found.")
     await assert_identity_active(provenance, session, organization_id)
 
+    binding = await session.scalar(select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.owner_issuer == provenance["iss"],
+        ExperienceOwnerBinding.owner_subject_id == provenance["sub"],
+        ExperienceOwnerBinding.status == "active",
+    ))
+    if binding is None:
+        raise HTTPException(409, "Bind an active user_agent before extracting Experience.")
+
     existing = await session.scalar(
         select(ExperienceExtractionJob).where(
             ExperienceExtractionJob.organization_id == organization_id,
@@ -114,6 +154,8 @@ async def create_extraction_job(
         owner_issuer=provenance["iss"],
         owner_subject_id=provenance["sub"],
         owner_actor_type="human",
+        owner_model="user_agent",
+        owner_agent_id=binding.user_agent_id,
         requested_by=actor["sub"],
         extractor_version=EXTRACTOR_VERSION,
         idempotency_key=idempotency_key,
@@ -174,8 +216,7 @@ async def get_owned_job(
     job = await session.scalar(select(ExperienceExtractionJob).where(
         ExperienceExtractionJob.id == job_id,
         ExperienceExtractionJob.organization_id == organization_id,
-        ExperienceExtractionJob.owner_issuer == actor.get("iss", "orgos"),
-        ExperienceExtractionJob.owner_subject_id == actor["sub"],
+        _experience_owner_filter(ExperienceExtractionJob, organization_id, actor),
     ))
     if job is None:
         raise HTTPException(404, "Experience extraction job not found.")
@@ -195,8 +236,7 @@ async def list_owned_experiences(
     actor = _current_human()
     query = select(Experience).where(
         Experience.organization_id == organization_id,
-        Experience.owner_issuer == actor.get("iss", "orgos"),
-        Experience.owner_subject_id == actor["sub"],
+        _experience_owner_filter(Experience, organization_id, actor),
     )
     allowed_agent_ids = current_actor_agent_ids()
     if allowed_agent_ids is not None:
@@ -219,8 +259,7 @@ async def get_owned_experience(
     item = await session.scalar(select(Experience).where(
         Experience.id == experience_id,
         Experience.organization_id == organization_id,
-        Experience.owner_issuer == actor.get("iss", "orgos"),
-        Experience.owner_subject_id == actor["sub"],
+        _experience_owner_filter(Experience, organization_id, actor),
     ))
     if item is None:
         raise HTTPException(404, "Experience not found.")
@@ -240,8 +279,7 @@ async def decide_experience(
     item = await session.scalar(select(Experience).where(
         Experience.id == experience_id,
         Experience.organization_id == organization_id,
-        Experience.owner_issuer == actor.get("iss", "orgos"),
-        Experience.owner_subject_id == actor["sub"],
+        _experience_owner_filter(Experience, organization_id, actor),
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Experience not found.")
@@ -595,6 +633,8 @@ async def process_extraction_job(
             owner_issuer=job.owner_issuer,
             owner_subject_id=job.owner_subject_id,
             owner_actor_type=job.owner_actor_type,
+            owner_model=job.owner_model,
+            owner_agent_id=job.owner_agent_id,
             experience_type=record["experience_type"],
             title=record["title"],
             summary=record["summary"],
@@ -609,6 +649,8 @@ async def process_extraction_job(
         ).on_conflict_do_nothing(
             index_elements=[
                 Experience.organization_id,
+                Experience.owner_model,
+                Experience.owner_agent_id,
                 Experience.owner_issuer,
                 Experience.owner_subject_id,
                 Experience.owner_actor_type,
