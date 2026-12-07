@@ -9,6 +9,7 @@ from orgos_api.candidate_review_schemas import (
     CandidateEvaluationReviewCreate,
     CandidateEvaluationReviewRead,
 )
+from orgos_api.candidate_evaluation_service import get_candidate_evaluation
 from orgos_api.candidate_review_service import (
     create_evaluation_review,
     get_or_create_evaluation_report,
@@ -24,7 +25,10 @@ router = APIRouter(tags=["capability-evolution"])
 
 
 @router.post(
-    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/evaluations/{evaluation_id}/report",
+    (
+        "/api/v1/organizations/{organization_id}/skill-candidates/"
+        "{candidate_id}/evaluations/{evaluation_id}/report"
+    ),
     response_model=CandidateEvaluationReportRead,
     status_code=status.HTTP_201_CREATED,
 )
@@ -63,13 +67,15 @@ async def get_candidate_evaluation_report(
             session, organization_id, candidate_id, evaluation_id
         )
     # Re-check owner/delegate visibility on every read, not only when the snapshot was created.
-    from orgos_api.candidate_evaluation_service import get_candidate_evaluation
     await get_candidate_evaluation(session, organization_id, candidate_id, evaluation_id)
     return report
 
 
 @router.post(
-    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/evaluations/{evaluation_id}/review",
+    (
+        "/api/v1/organizations/{organization_id}/skill-candidates/"
+        "{candidate_id}/evaluations/{evaluation_id}/review"
+    ),
     response_model=CandidateEvaluationReviewRead,
     status_code=status.HTTP_201_CREATED,
 )
