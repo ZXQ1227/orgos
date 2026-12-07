@@ -176,6 +176,14 @@ jobs:
           docker compose ps
           docker compose logs candidate-evaluation-worker sandbox postgres
           exit 1
+      - name: Verify isolated Candidate Evaluation Sandbox and replay boundary
+        run: |
+          sandbox_id=$(docker compose ps -q sandbox)
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$sandbox_id")" = "none"
+          docker compose exec -T candidate-evaluation-worker python -m orgos_api.candidate_evaluation_e2e || {
+            docker compose logs --tail=200 candidate-evaluation-worker sandbox
+            exit 1
+          }
       - name: Verify migrated tool registry
         run: |
           token=$(python - <<'PY'
