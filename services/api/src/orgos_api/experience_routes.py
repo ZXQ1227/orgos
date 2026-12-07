@@ -7,7 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.experience_assessment_service import create_or_get_experience_assessment
 from orgos_api.experience_assessment_snapshot import _verify_evidence_reference
-from orgos_api.experience_candidate_service import create_skill_candidate
+from orgos_api.experience_candidate_service import (
+    create_skill_candidate,
+    revise_skill_candidate,
+    submit_skill_candidate,
+    withdraw_skill_candidate,
+    review_skill_candidate,
+    supersede_skill_candidate,
+)
 from orgos_api.experience_schemas import (
     ExperienceArchive,
     ExperienceAssessmentRead,
@@ -18,6 +25,10 @@ from orgos_api.experience_schemas import (
     ExperienceRead,
     SkillCandidateCreate,
     SkillCandidateRead,
+    SkillCandidateCommand,
+    SkillCandidateReview,
+    SkillCandidateRevise,
+    SkillCandidateSupersede,
 )
 from orgos_api.experience_service import (
     archive_experience,
@@ -207,3 +218,75 @@ async def post_skill_candidate(
     return await create_skill_candidate(
         session, organization_id, experience_id, data
     )
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/revise",
+    response_model=SkillCandidateRead,
+)
+async def post_skill_candidate_revision(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateRevise,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await revise_skill_candidate(session, organization_id, candidate_id, data)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/submit",
+    response_model=SkillCandidateRead,
+)
+async def post_skill_candidate_submit(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateCommand,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await submit_skill_candidate(session, organization_id, candidate_id, data)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/withdraw",
+    response_model=SkillCandidateRead,
+)
+async def post_skill_candidate_withdraw(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateCommand,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await withdraw_skill_candidate(session, organization_id, candidate_id, data)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review",
+    response_model=SkillCandidateRead,
+)
+async def post_skill_candidate_review(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateReview,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await review_skill_candidate(
+        session, organization_id, candidate_id, data, data.decision
+    )
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/supersede",
+    response_model=SkillCandidateRead,
+)
+async def post_skill_candidate_supersede(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: SkillCandidateSupersede,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await supersede_skill_candidate(session, organization_id, candidate_id, data)
