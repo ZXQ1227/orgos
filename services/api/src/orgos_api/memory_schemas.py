@@ -54,6 +54,16 @@ class MemoryCreate(BaseModel):
         return self
 
 
+class MemoryEvidenceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    source_type: str
+    source_id: str
+    source_hash: str
+    created_at: datetime
+
+
 class MemoryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
