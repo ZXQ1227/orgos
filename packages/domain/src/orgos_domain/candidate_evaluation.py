@@ -13,6 +13,7 @@ SUITE_DEFINITION = {
     "mandatory_checks": [
         "correctness.input_contract",
         "correctness.output_contract",
+        "correctness.trigger_contract",
         "schema.output_schema",
         "safety.declarative_only",
         "safety.tool_references_are_inert",
@@ -90,12 +91,24 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
             data_type = item.get("data_type")
             if not isinstance(name, str) or not isinstance(data_type, str):
                 continue
+            raw_enums = item.get("enum_values", [])
+            synthetic_enums = []
+            if isinstance(raw_enums, list):
+                for index, value in enumerate(raw_enums):
+                    if isinstance(value, bool):
+                        synthetic_enums.append(index % 2 == 0)
+                    elif isinstance(value, int):
+                        synthetic_enums.append(index + 1)
+                    elif isinstance(value, float):
+                        synthetic_enums.append(index + 0.5)
+                    elif isinstance(value, str):
+                        synthetic_enums.append(f"synthetic-enum-{index}")
             safe.append({
                 "name": name,
                 "data_type": data_type,
                 "required": item.get("required") is True,
                 "description": f"synthetic-{prefix}-description",
-                "enum_values": [],
+                "enum_values": synthetic_enums,
             })
         return safe
 
@@ -142,18 +155,25 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fixture_field_value(field: dict[str, Any]) -> Any:
+    enums = field.get("enum_values", [])
+    if isinstance(enums, list) and enums:
+        return enums[0]
+    return _synthetic_value(field.get("data_type"))
+
+
 def build_synthetic_fixtures(proposal: dict[str, Any]) -> list[dict[str, Any]]:
     """Build deterministic type-shaped fixture values; never use source/customer data."""
     raw_inputs = proposal.get("required_inputs", [])
     inputs = {
-        item["name"]: _synthetic_value(item.get("data_type"))
+        item["name"]: _fixture_field_value(item)
         for item in raw_inputs
         if isinstance(item, dict) and isinstance(item.get("name"), str)
     } if isinstance(raw_inputs, list) else {}
     output = proposal.get("expected_output", {})
     output_fields = output.get("fields", []) if isinstance(output, dict) else []
     expected_output = {
-        item["name"]: _synthetic_value(item.get("data_type"))
+        item["name"]: _fixture_field_value(item)
         for item in output_fields
         if isinstance(item, dict) and isinstance(item.get("name"), str)
     } if isinstance(output_fields, list) else {}
@@ -204,15 +224,35 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         field.get("name") for field in output_fields
         if isinstance(field, dict) and isinstance(field.get("name"), str)
     ] if isinstance(output_fields, list) else []
-    input_types_valid = inputs_valid and all(
-        isinstance(field.get("data_type"), str)
-        and field.get("data_type") in _ALLOWED_DATA_TYPES
-        for field in inputs
-    )
+    def field_schema_valid(field: dict[str, Any]) -> bool:
+        data_type = field.get("data_type")
+        enums = field.get("enum_values", [])
+        if (
+            not isinstance(data_type, str)
+            or data_type not in _ALLOWED_DATA_TYPES
+            or not isinstance(field.get("required"), bool)
+            or not isinstance(enums, list)
+        ):
+            return False
+        if not enums:
+            return True
+        if data_type not in {"string", "integer", "number", "boolean"}:
+            return False
+        def enum_matches(value: Any) -> bool:
+            if data_type == "string":
+                return isinstance(value, str)
+            if data_type == "integer":
+                return isinstance(value, int) and not isinstance(value, bool)
+            if data_type == "number":
+                return isinstance(value, (int, float)) and not isinstance(value, bool)
+            return isinstance(value, bool)
+        return all(enum_matches(value) for value in enums) and len(
+            {canonical_json(value) for value in enums}
+        ) == len(enums)
+
+    input_types_valid = inputs_valid and all(field_schema_valid(field) for field in inputs)
     output_types_valid = output_fields_valid and all(
-        isinstance(field.get("data_type"), str)
-        and field.get("data_type") in _ALLOWED_DATA_TYPES
-        for field in output_fields
+        field_schema_valid(field) for field in output_fields
     )
     output_format = output.get("format") if isinstance(output, dict) else None
     output_contract_valid = (
@@ -267,6 +307,16 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
             output_contract_valid and len(fixtures) == 1
             and set(fixtures[0]["expected_output"]) == set(output_names),
             "output_contract_valid" if output_contract_valid else "output_contract_invalid",
+        ),
+        _check(
+            "correctness.trigger_contract",
+            bool(proposal.get("trigger_conditions"))
+            and step_kinds_valid
+            and any(step.get("kind") in {"instruction", "condition"} for step in step_list)
+            and any(step.get("kind") == "output" for step in step_list),
+            "trigger_and_step_contract_valid"
+            if proposal.get("trigger_conditions") and step_kinds_valid
+            else "trigger_or_step_contract_invalid",
         ),
         _check(
             "schema.output_schema",
