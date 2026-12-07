@@ -31,6 +31,7 @@ from orgos_api.models import (
     SkillCandidate,
     SkillCandidateDecision,
     SkillCandidateRevision,
+    SkillCandidateReviewGrant,
 )
 
 
@@ -644,8 +645,19 @@ async def review_skill_candidate(
     )
     if replay is not None:
         return replay
-    if (issuer, subject) == (candidate.created_by_issuer, candidate.created_by_subject_id):
-        raise HTTPException(403, "Candidate author cannot review or approve their own Candidate.")
+    grant = await session.scalar(
+        select(SkillCandidateReviewGrant).where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
+            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
+            SkillCandidateReviewGrant.reviewer_issuer == issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == subject,
+            SkillCandidateReviewGrant.status == "active",
+        )
+    )
+    if grant is None:
+        raise HTTPException(403, "This human reviewer has no active owner-issued review delegation.")
     if candidate.current_revision != data.expected_revision:
         raise HTTPException(409, "Candidate revision is stale.")
     if decision == "reject" and not (data.reason or "").strip():
@@ -721,3 +733,87 @@ async def supersede_skill_candidate(
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(409, "Candidate supersede conflicted with another command.") from exc
+
+
+async def grant_candidate_reviewer(
+    session: AsyncSession, organization_id, candidate_id, reviewer_issuer: str,
+    reviewer_subject_id: str,
+) -> SkillCandidateReviewGrant:
+    candidate, issuer, subject, actor_type = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    if (issuer, subject) == (reviewer_issuer, reviewer_subject_id):
+        raise HTTPException(422, "Candidate author cannot delegate review to themselves.")
+    existing = await session.scalar(
+        select(SkillCandidateReviewGrant).where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.reviewer_issuer == reviewer_issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == reviewer_subject_id,
+        )
+    )
+    if existing is not None:
+        if existing.status == "active":
+            return existing
+        raise HTTPException(409, "A revoked reviewer delegation cannot be silently reactivated.")
+    grant = SkillCandidateReviewGrant(
+        organization_id=organization_id,
+        candidate_id=candidate.id,
+        owner_issuer=issuer,
+        owner_subject_id=subject,
+        reviewer_issuer=reviewer_issuer,
+        reviewer_subject_id=reviewer_subject_id,
+        status="active",
+    )
+    session.add(grant)
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=sha256(f"{issuer}\\0{subject}".encode()).hexdigest(),
+        action="skill_candidate.reviewer_granted",
+        aggregate_type="skill_candidate",
+        aggregate_id=candidate.id,
+        payload={"reviewer_issuer": reviewer_issuer, "reviewer_subject_id": reviewer_subject_id},
+    ))
+    await session.commit()
+    await session.refresh(grant)
+    return grant
+
+
+async def revoke_candidate_reviewer(
+    session: AsyncSession, organization_id, candidate_id, grant_id
+) -> SkillCandidateReviewGrant:
+    candidate, issuer, subject, _ = await _locked_candidate(
+        session, organization_id, candidate_id
+    )
+    grant = await session.scalar(
+        select(SkillCandidateReviewGrant)
+        .where(
+            SkillCandidateReviewGrant.id == grant_id,
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.owner_issuer == issuer,
+            SkillCandidateReviewGrant.owner_subject_id == subject,
+        )
+        .with_for_update()
+    )
+    if grant is None:
+        raise HTTPException(404, "Reviewer delegation not found.")
+    if grant.status == "revoked":
+        return grant
+    grant.status = "revoked"
+    grant.revoked_at = datetime.now(UTC)
+    grant.revoked_by_issuer = issuer
+    grant.revoked_by_subject_id = subject
+    session.add(AuditEvent(
+        organization_id=organization_id,
+        actor_type="human",
+        actor_id=sha256(f"{issuer}\\0{subject}".encode()).hexdigest(),
+        action="skill_candidate.reviewer_revoked",
+        aggregate_type="skill_candidate",
+        aggregate_id=candidate.id,
+        payload={"grant_id": str(grant.id)},
+    ))
+    await session.commit()
+    await session.refresh(grant)
+    return grant
