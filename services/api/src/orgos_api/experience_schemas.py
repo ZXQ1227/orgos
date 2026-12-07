@@ -256,6 +256,22 @@ class SkillCandidateReview(SkillCandidateCommand):
         return self
 
 
+class SkillCandidateReviewGrantCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_issuer: str = Field(min_length=1, max_length=120)
+    reviewer_subject_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_reviewer(self):
+        if (
+            self.reviewer_issuer.strip() != self.reviewer_issuer
+            or self.reviewer_subject_id.strip() != self.reviewer_subject_id
+        ):
+            raise ValueError("Reviewer identity must be canonical.")
+        return self
+
+
 class SkillCandidateSupersede(SkillCandidateCommand):
     successor_candidate_id: UUID
 
