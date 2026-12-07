@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from orgos_api.candidate_evaluation_service import get_candidate_evaluation
 from orgos_api.candidate_review_schemas import (
     CandidateEvaluationReportRead,
     CandidateEvaluationReviewCreate,
     CandidateEvaluationReviewRead,
 )
-from orgos_api.candidate_evaluation_service import get_candidate_evaluation
 from orgos_api.candidate_review_service import (
     create_evaluation_review,
     get_or_create_evaluation_report,
