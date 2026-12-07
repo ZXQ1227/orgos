@@ -43,7 +43,7 @@ def upgrade() -> None:
         "uq_experiences_canonical_identity_v2",
         "experiences",
         [
-            "organization_id", "owner_model", "owner_agent_id", "owner_issuer",
+            "organization_id", "owner_model", "owner_issuer",
             "owner_subject_id", "owner_actor_type", "source_agent_id",
             "experience_type", "fingerprint_version", "fingerprint",
         ],
