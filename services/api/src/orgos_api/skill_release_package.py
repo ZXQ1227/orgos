@@ -122,7 +122,7 @@ def _html_json(value: Any) -> str:
 
 
 def _markdown_inline(value: str) -> str:
-    safe = html.escape(value, quote=True).replace("\\r", " ").replace("\\n", " ")
+    safe = html.escape(value, quote=True).replace("\r", " ").replace("\n", " ")
     for character, entity in (
         ("`", "&#96;"),
         ("*", "&#42;"),
