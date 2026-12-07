@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 from orgos_api.skill_release_governance_models import SkillReleaseLifecycleEvent
-from orgos_api.skill_release_schemas import SkillReleaseGrantCreate, SkillReleaseLifecycleCommand
 from orgos_api.skill_release_governance_service import (
     create_release_grant,
     deprecate_skill_release,
     revoke_skill_release,
 )
+from orgos_api.skill_release_schemas import SkillReleaseGrantCreate, SkillReleaseLifecycleCommand
 
 
 class ScalarRows:
