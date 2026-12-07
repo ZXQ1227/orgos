@@ -7,18 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.dependencies import get_session
 from orgos_api.services import require_organization
 from orgos_api.skill_release_governance_models import SkillReleaseChannel
-from orgos_api.skill_release_schemas import (
-    SkillReleaseApprovalCreate,
-    SkillReleaseApprovalRead,
-    SkillReleaseChannelRead,
-    SkillReleaseGrantCreate,
-    SkillReleaseGrantRead,
-    SkillReleaseLifecycleEventRead,
-    SkillReleasePublish,
-    SkillReleasePublishResult,
-    SkillReleasePrepare,
-    SkillReleaseRead,
-)
 from orgos_api.skill_release_governance_service import (
     approve_release_publication,
     create_release_grant,
@@ -26,6 +14,18 @@ from orgos_api.skill_release_governance_service import (
     list_release_lifecycle_events,
     publish_skill_release,
     revoke_release_grant,
+)
+from orgos_api.skill_release_schemas import (
+    SkillReleaseApprovalCreate,
+    SkillReleaseApprovalRead,
+    SkillReleaseChannelRead,
+    SkillReleaseGrantCreate,
+    SkillReleaseGrantRead,
+    SkillReleaseLifecycleEventRead,
+    SkillReleasePrepare,
+    SkillReleasePublish,
+    SkillReleasePublishResult,
+    SkillReleaseRead,
 )
 from orgos_api.skill_release_service import (
     get_skill_release,
