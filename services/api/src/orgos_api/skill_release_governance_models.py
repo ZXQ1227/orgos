@@ -96,7 +96,9 @@ class SkillReleasePublicationApproval(Base):
         CheckConstraint("length(request_hash) = 64", name="ck_skill_release_approvals_request_hash"),
         CheckConstraint(
             "(consumed_at IS NULL AND consumed_by_issuer IS NULL AND consumed_by_subject_id IS NULL) "
-            "OR (consumed_at IS NOT NULL AND length(trim(consumed_by_issuer)) > 0 "
+            "OR (consumed_at IS NOT NULL AND consumed_by_issuer IS NOT NULL "
+            "AND consumed_by_subject_id IS NOT NULL "
+            "AND length(trim(consumed_by_issuer)) > 0 "
             "AND length(trim(consumed_by_subject_id)) > 0)",
             name="ck_skill_release_approvals_consumption_identity",
         ),
