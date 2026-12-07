@@ -39,7 +39,9 @@ TEXT_FIELDS = {
 
 
 def canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
 
 
 def sha256_hex(value: bytes) -> str:
@@ -52,7 +54,9 @@ def _validate_tree(value: Any, path: str = "$") -> None:
             normalized = str(key).lower()
             if any(
                 marker in normalized
-                for marker in ("credential", "password", "secret", "private_key", "api_key", "script_path")
+                for marker in (
+                    "credential", "password", "secret", "private_key", "api_key", "script_path"
+                )
             ):
                 raise ValueError(f"Forbidden sensitive field at {path}.{key}")
             _validate_tree(child, f"{path}.{key}")
@@ -85,6 +89,9 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             raise ValueError(f"{field} must be a list.")
         if any(not isinstance(item, str) or not item.strip() for item in value):
             raise ValueError(f"{field} must contain non-empty strings only.")
+    for code in proposal["allowed_tool_codes"]:
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", code):
+            raise ValueError("Tool reference contains unsupported characters.")
     for field in ("required_inputs", "steps"):
         if not isinstance(proposal[field], list):
             raise ValueError(f"{field} must be a list.")
@@ -129,7 +136,9 @@ def build_skill_markdown(
         "",
     ]
     lines.extend(f"- {html.escape(item)}" for item in proposal["trigger_conditions"])
-    lines.extend(["", "## Required inputs", "", _html_json(proposal["required_inputs"]), "", "## Procedure", ""])
+    lines.extend(
+        ["", "## Required inputs", "", _html_json(proposal["required_inputs"]), "", "## Procedure", ""]
+    )
     for index, step in enumerate(proposal["steps"], start=1):
         lines.extend([f"{index}. {_html_json(step)}", ""])
     lines.extend(["## Expected output", "", _html_json(proposal["expected_output"]), ""])
@@ -153,7 +162,7 @@ def build_skill_markdown(
             "",
         ]
     )
-    lines.extend(f"- `{re.sub(r'[^A-Za-z0-9_.:-]', '', code)}`" for code in proposal["allowed_tool_codes"])
+    lines.extend(f"- `{code}`" for code in proposal["allowed_tool_codes"])
     if not proposal["allowed_tool_codes"]:
         lines.append("- None")
     lines.extend(
