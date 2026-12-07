@@ -15,6 +15,7 @@ from orgos_api.api_authorization import current_actor_context, require_current_a
 from orgos_api.experience_assessment import evaluate_experience_quality
 from orgos_api.experience_assessment_snapshot import load_assessment_snapshot
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
 from orgos_api.experience_candidate_policy import evaluate_candidate_eligibility
 from orgos_api.experience_candidate_policy_registry import get_approved_candidate_policy
 from orgos_api.experience_schemas import (
@@ -569,8 +570,23 @@ async def revise_skill_candidate(
         return replay
     if candidate.current_revision != data.expected_revision:
         raise HTTPException(409, "Candidate revision is stale.")
-    if candidate.status not in {"draft", "rejected"}:
-        raise HTTPException(409, "Only draft or rejected Candidates can be revised.")
+    prior_final_review = await session.scalar(
+        select(SkillCandidateEvaluationReview).where(
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+            SkillCandidateEvaluationReview.candidate_id == candidate.id,
+            SkillCandidateEvaluationReview.candidate_revision == candidate.current_revision,
+            SkillCandidateEvaluationReview.decision.in_({"changes_requested", "rejected"}),
+        ).limit(1)
+    )
+    review_allows_revision = (
+        candidate.status == "approved_for_evaluation" and prior_final_review is not None
+    )
+    if candidate.status not in {"draft", "rejected"} and not review_allows_revision:
+        raise HTTPException(
+            409,
+            "Only draft/rejected Candidates or revisions with a final changes-requested/rejected "
+            "decision can be revised.",
+        )
     try:
         await _verify_candidate_source(session, candidate)
         next_revision = candidate.current_revision + 1
