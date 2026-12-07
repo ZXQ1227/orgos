@@ -13,6 +13,9 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Subsequent Release migration IDs exceed Alembic's default VARCHAR(32) version column.
+    op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(64)")
+
     op.create_unique_constraint(
         "uq_skill_releases_id_org_skill",
         "skill_releases",
