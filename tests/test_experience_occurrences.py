@@ -61,6 +61,7 @@ def test_v2_canonical_identity_has_a_partial_unique_namespace() -> None:
     assert index.unique is True
     assert tuple(column.name for column in index.columns) == (
         "organization_id",
+        "owner_model",
         "owner_issuer",
         "owner_subject_id",
         "owner_actor_type",
