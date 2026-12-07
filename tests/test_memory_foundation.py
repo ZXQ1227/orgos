@@ -237,3 +237,48 @@ def test_memory_owner_mutations_require_exact_issuer_and_subject():
     assert _is_human_memory_owner(item, actor)
     assert not _is_human_memory_owner(item, {**actor, "iss": "issuer-b"})
     assert not _is_human_memory_owner(item, {**actor, "sub": "human:bob"})
+
+@pytest.mark.asyncio
+async def test_grant_revocation_locks_memory_then_grant_and_is_idempotent():
+    from types import SimpleNamespace
+
+    from orgos_api.api_authorization import current_actor_context
+    from orgos_api.memory_service import revoke_memory_grant
+    from sqlalchemy.dialects import postgresql
+
+    memory_id, grant_id, organization_id = uuid4(), uuid4(), uuid4()
+    actor = {
+        "iss": "issuer-a", "sub": "human:alice", "actor_type": "human",
+        "delegation": None,
+    }
+    memory = SimpleNamespace(id=memory_id)
+    grant = SimpleNamespace(id=grant_id, revoked_at=datetime.now(UTC))
+    statements = []
+
+    class Session:
+        def __init__(self):
+            self.results = [memory, grant]
+            self.events = []
+        async def scalar(self, statement):
+            statements.append(str(statement.compile(dialect=postgresql.dialect())))
+            return self.results.pop(0)
+        def add(self, event):
+            self.events.append(event)
+        async def flush(self):
+            return None
+
+    token = current_actor_context.set(actor)
+    try:
+        session = Session()
+        result = await revoke_memory_grant(
+            session, organization_id, memory_id, grant_id, "Access no longer required"
+        )
+        assert result is grant
+        assert "FOR UPDATE" in statements[0]
+        assert "memory_records.owner_issuer" in statements[0]
+        assert "FOR UPDATE" in statements[1]
+        # Already-revoked grants remain idempotent and do not emit duplicate audit events.
+        assert session.events == []
+    finally:
+        current_actor_context.reset(token)
+
