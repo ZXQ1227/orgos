@@ -5,7 +5,6 @@ from uuid import UUID
 from zipfile import ZipFile
 
 import pytest
-
 from orgos_api.skill_release_package import (
     build_release_package,
     validate_candidate_for_package,
