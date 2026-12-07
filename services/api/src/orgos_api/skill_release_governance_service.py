@@ -92,30 +92,6 @@ async def create_release_grant(
 ) -> SkillReleaseGovernanceGrant:
     issuer, subject = _human()
     release = await _require_release(session, organization_id, release_id)
-    replay = await session.scalar(
-        select(SkillReleaseLifecycleEvent).where(
-            SkillReleaseLifecycleEvent.organization_id == organization_id,
-            SkillReleaseLifecycleEvent.idempotency_key == data.idempotency_key,
-        )
-    )
-    if replay is not None:
-        if (
-            replay.request_hash != request_hash
-            or replay.event_type != "published"
-            or replay.release_id != release_id
-        ):
-            raise HTTPException(409, "Publish idempotency key was reused with a different request.")
-        channel = await session.scalar(
-            select(SkillReleaseChannel).where(
-                SkillReleaseChannel.organization_id == organization_id,
-                SkillReleaseChannel.skill_id == replay.skill_id,
-                SkillReleaseChannel.channel == replay.channel,
-            )
-        )
-        if channel is None:
-            raise HTTPException(503, "Published Channel projection is missing.")
-        return replay, channel
-
     if release.status != "prepared":
         raise HTTPException(409, "Governance grants can only be issued for a prepared Release.")
     if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
@@ -329,6 +305,30 @@ async def publish_skill_release(
         "publisher_issuer": issuer, "publisher_subject_id": subject,
     })
     release = await _require_release(session, organization_id, release_id)
+    replay = await session.scalar(
+        select(SkillReleaseLifecycleEvent).where(
+            SkillReleaseLifecycleEvent.organization_id == organization_id,
+            SkillReleaseLifecycleEvent.idempotency_key == data.idempotency_key,
+        )
+    )
+    if replay is not None:
+        if (
+            replay.request_hash != request_hash
+            or replay.event_type != "published"
+            or replay.release_id != release_id
+        ):
+            raise HTTPException(409, "Publish idempotency key was reused with a different request.")
+        channel = await session.scalar(
+            select(SkillReleaseChannel).where(
+                SkillReleaseChannel.organization_id == organization_id,
+                SkillReleaseChannel.skill_id == replay.skill_id,
+                SkillReleaseChannel.channel == replay.channel,
+            )
+        )
+        if channel is None:
+            raise HTTPException(503, "Published Channel projection is missing.")
+        return replay, channel
+
     if release.status != "prepared":
         raise HTTPException(409, "Release is not in the prepared state.")
     await _require_grant(
