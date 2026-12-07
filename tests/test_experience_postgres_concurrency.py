@@ -3138,3 +3138,159 @@ async def test_postgres_memory_grant_revocation_removes_record_from_subsequent_r
             await cleanup.commit()
         await engine.dispose()
 
+@pytest.mark.asyncio
+async def test_postgres_agent_memory_visibility_ends_after_owner_binding_revocation(
+    test_database_url: str,
+) -> None:
+    """An Agent loses user-private Memory visibility after its owner binding is revoked."""
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, _ = await _seed_jobs(session_factory, count=1)
+    memory_id = uuid4()
+    owner_subject = f"human:memory-binding-{uuid4().hex}"
+
+    try:
+        async with session_factory() as setup:
+            agent = await setup.scalar(
+                select(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            assert agent is not None
+            setup.add(ExperienceOwnerBinding(
+                organization_id=organization_id,
+                owner_issuer="orgos",
+                owner_subject_id=owner_subject,
+                user_agent_id=agent.id,
+                status="active",
+                adopt_legacy_experiences=False,
+                version=1,
+                created_by=owner_subject,
+            ))
+            content = {
+                "facts": ["visible while the owner binding is active"],
+                "preferences": [],
+                "constraints": [],
+                "tags": ["binding-revocation"],
+            }
+            _, content_hash = _canonical_content(
+                content, title="Bound memory", summary="Agent access follows the binding"
+            )
+            setup.add(MemoryRecord(
+                id=memory_id,
+                organization_id=organization_id,
+                scope="user_private",
+                owner_agent_id=agent.id,
+                owner_issuer="orgos",
+                owner_subject_id=owner_subject,
+                memory_type="preference",
+                title="Bound memory",
+                summary="Agent access follows the binding",
+                content_json=content,
+                content_hash=content_hash,
+                status="active",
+                version=1,
+                created_by_type="human",
+                created_by_id=owner_subject,
+            ))
+            await setup.commit()
+
+        agent_actor = {
+            "iss": "orgos",
+            "sub": f"agent:{agent.id}",
+            "actor_type": "agent",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(agent.id)],
+            "permissions": ["org.read"],
+        }
+        agent_token = current_actor_context.set(agent_actor)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="owner binding", limit=10
+                )
+                assert [item.id for item, _ in visible] == [memory_id]
+        finally:
+            current_actor_context.reset(agent_token)
+
+        owner_actor = {
+            "iss": "orgos",
+            "sub": owner_subject,
+            "actor_type": "human",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(agent.id)],
+            "permissions": ["org.read", "org.write"],
+        }
+        owner_token = current_actor_context.set(owner_actor)
+        try:
+            async with session_factory() as revoker:
+                binding = await revoke_experience_owner_binding(
+                    revoker,
+                    organization_id,
+                    expected_version=1,
+                    reason="PostgreSQL Memory authorization test",
+                )
+                assert binding.status == "revoked"
+                await revoker.commit()
+        finally:
+            current_actor_context.reset(owner_token)
+
+        agent_token = current_actor_context.set(agent_actor)
+        try:
+            async with session_factory() as reader:
+                visible, _ = await search_memories(
+                    reader, organization_id, query="owner binding", limit=10
+                )
+                assert visible == []
+        finally:
+            current_actor_context.reset(agent_token)
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryAccessGrant).where(
+                    MemoryAccessGrant.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryRecord).where(
+                    MemoryRecord.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceOwnerBinding).where(
+                    ExperienceOwnerBinding.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
