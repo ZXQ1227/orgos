@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.candidate_evaluation_suite import digest
 from orgos_api.models import AuditEvent
+from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
 from orgos_api.skill_release_governance_models import (
     SkillReleaseChannel,
     SkillReleaseGovernanceGrant,
@@ -209,9 +210,17 @@ async def approve_release_publication(
     release = await _require_release(session, organization_id, release_id)
     if release.status != "prepared":
         raise HTTPException(409, "Only a prepared Release can be approved for publication.")
+    review = await session.scalar(
+        select(SkillCandidateEvaluationReview).where(
+            SkillCandidateEvaluationReview.id == release.review_id,
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+        )
+    )
+    if review is None:
+        raise HTTPException(503, "Release review provenance is unavailable.")
     if (issuer, subject) in {
         (release.prepared_by_issuer, release.prepared_by_subject_id),
-        (release.manifest_json.get("reviewer", {}).get("issuer"), release.manifest_json.get("reviewer", {}).get("subject_id")),
+        (review.reviewer_issuer, review.reviewer_subject_id),
     }:
         raise HTTPException(403, "Preparer or Candidate reviewer cannot approve publication.")
     await _require_grant(
@@ -369,3 +378,16 @@ async def publish_skill_release(
     await session.commit()
     await session.refresh(channel)
     return event, channel
+
+
+async def list_release_grants(
+    session: AsyncSession, organization_id: UUID, release_id: UUID
+) -> list[SkillReleaseGovernanceGrant]:
+    await _require_release(session, organization_id, release_id)
+    rows = await session.scalars(
+        select(SkillReleaseGovernanceGrant).where(
+            SkillReleaseGovernanceGrant.organization_id == organization_id,
+            SkillReleaseGovernanceGrant.release_id == release_id,
+        ).order_by(SkillReleaseGovernanceGrant.created_at.desc())
+    )
+    return list(rows.all())
