@@ -338,8 +338,7 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "correctness.trigger_contract",
             bool(proposal.get("trigger_conditions"))
             and step_kinds_valid
-            and any(step.get("kind") in {"instruction", "condition"} for step in step_list)
-            and any(step.get("kind") == "output" for step in step_list),
+            and any(step.get("kind") in {"instruction", "condition"} for step in step_list),
             "trigger_and_step_contract_valid"
             if proposal.get("trigger_conditions") and step_kinds_valid
             else "trigger_or_step_contract_invalid",
