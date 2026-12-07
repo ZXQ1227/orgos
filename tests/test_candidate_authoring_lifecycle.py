@@ -92,7 +92,7 @@ def test_candidate_models_enforce_withdrawal_delegation_and_command_idempotency(
     ]
     assert any(
         isinstance(item, ForeignKeyConstraint)
-        and item.name == "fk_skill_candidate_review_grants_candidate"
+        and item.name == "fk_skill_candidate_review_grants_candidate_owner"
         for item in SkillCandidateReviewGrant.__table__.constraints
     )
     assert any(
