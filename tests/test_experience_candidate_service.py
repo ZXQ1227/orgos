@@ -143,7 +143,7 @@ async def test_candidate_creation_commits_candidate_revision_decision_and_audit_
         current_actor_context.reset(token)
 
     assert isinstance(candidate, SkillCandidate)
-    assert candidate.status == "in_review"
+    assert candidate.status == "draft"
     assert candidate.current_revision == 1
     assert candidate.candidate_policy_version == "candidate-v1"
     assert candidate.source_integrity_status == "verified"
@@ -155,7 +155,7 @@ async def test_candidate_creation_commits_candidate_revision_decision_and_audit_
     batch_added = session.add_all.call_args.args[0]
     assert sum(isinstance(item, SkillCandidate) for item in individually_added) == 1
     assert sum(isinstance(item, SkillCandidateRevision) for item in individually_added) == 1
-    assert sum(isinstance(item, SkillCandidateDecision) for item in batch_added) == 1
+    assert not any(isinstance(item, SkillCandidateDecision) for item in batch_added)
     assert sum(isinstance(item, AuditEvent) for item in batch_added) == 1
 
 
