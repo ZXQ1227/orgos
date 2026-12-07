@@ -776,7 +776,7 @@ async def grant_candidate_reviewer(
     session: AsyncSession, organization_id, candidate_id, reviewer_issuer: str,
     reviewer_subject_id: str,
 ) -> SkillCandidateReviewGrant:
-    candidate, issuer, subject, actor_type = await _locked_candidate(
+    candidate, issuer, subject, _ = await _locked_candidate(
         session, organization_id, candidate_id
     )
     if (issuer, subject) == (reviewer_issuer, reviewer_subject_id):
