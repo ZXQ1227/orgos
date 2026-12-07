@@ -662,6 +662,7 @@ class MemoryRecord(TimestampMixin, Base):
         ),
         CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired')"),
         CheckConstraint("version > 0"),
+        CheckConstraint("length(content_hash) = 64"),
         CheckConstraint(
             "(scope = 'agent_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
             "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
