@@ -24,7 +24,7 @@ The deterministic ZIP contains exactly:
 - `manifest.json`: canonical JSON manifest;
 - `SKILL.md`: generated from the allowlisted declarative Candidate fields.
 
-No scripts, executable code, dynamic references, credentials, secrets, customer payloads or copied Experience evidence are packaged in v1. Candidate Tool codes are rendered as inert references and explicitly do not grant access. Package size is capped at 256 KiB. ZIP entry ordering, timestamps, permissions and compression mode are fixed so identical source snapshots produce identical bytes.
+No scripts, executable code, dynamic references, customer payloads or copied Experience evidence are packaged in v1. The builder rejects sensitive field names and high-confidence credential patterns; this is a bounded schema guard, not a general-purpose DLP guarantee. Candidate Tool codes are rendered as inert references and explicitly do not grant access. Package size is capped at 256 KiB. ZIP entry ordering, timestamps, permissions and compression mode are fixed so identical source snapshots produce identical bytes.
 
 The manifest binds:
 - package schema version and stable Skill / Release IDs;
