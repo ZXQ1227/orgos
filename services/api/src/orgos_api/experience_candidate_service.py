@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from hashlib import sha256
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -18,10 +18,10 @@ from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_policy import evaluate_candidate_eligibility
 from orgos_api.experience_candidate_policy_registry import get_approved_candidate_policy
 from orgos_api.experience_schemas import (
+    SkillCandidateCommand,
     SkillCandidateCreate,
     SkillCandidateProposal,
     SkillCandidateRevise,
-    SkillCandidateCommand,
     SkillCandidateSupersede,
 )
 from orgos_api.models import (
