@@ -28,6 +28,12 @@ class ExperienceDecision(BaseModel):
     reason: str | None = Field(default=None, max_length=2000)
     expected_version: int = Field(ge=1)
 
+    @model_validator(mode="after")
+    def require_rejection_reason(self):
+        if self.decision == "reject" and not (self.reason or "").strip():
+            raise ValueError("A rejection reason is required.")
+        return self
+
 
 class ExperienceEvidenceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
