@@ -12,6 +12,7 @@ from orgos_api.skill_release_service import prepare_skill_release, verify_skill_
 def test_release_integrity_verifier_rejects_modified_package_bytes():
     release = SimpleNamespace(
         package_bytes=b"not-a-zip",
+        package_size=len(b"not-a-zip"),
         package_hash="0" * 64,
         manifest_json={},
         manifest_hash="0" * 64,
