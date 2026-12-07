@@ -147,3 +147,27 @@ Until that migration is implemented and tested, the existing CE-1 ownership beha
 - P3.7: measured feedback loop, audit and quality operations.
 
 Do not mark P3 complete based only on the dashboard or on existing backend foundations. P3 acceptance requires a real end-to-end loop from completed Run through verified Experience, Candidate review/evaluation, immutable Skill Release, authorized Runtime use and outcome feedback.
+
+
+## P3.2 — Experience review and evidence workspace
+
+The Capability Evolution Center now exposes the existing authoritative Experience lifecycle operations:
+
+- Pending Experience can be accepted or rejected by its authorized human owner.
+- Rejection requires a non-empty reason at both request-schema and service boundaries; acceptance may include an optional reason.
+- Every decision uses `expected_version`; stale versions fail with HTTP 409 and do not overwrite newer state.
+- Accepted Experience can generate or retrieve an immutable deterministic assessment snapshot.
+- Assessment views show score, integrity status, assessment timestamp and dimension scores.
+- Accepted or rejected Experience can be archived with a required reason and expected version. Archive preserves evidence and historical assessments.
+- Evidence is displayed as source references and hashes only. API detail reads verify that the referenced source still belongs to the source Run and matches the recorded hash; invalid references fail closed.
+
+The Workbench remains a presentation and interaction layer. Authorization, ownership, state transitions, version checks, audit events and immutable assessment persistence remain server-authoritative.
+
+### P3.2 acceptance checks
+
+- Accept/reject only from `pending_review`.
+- Reject requires a reason; blank reasons are rejected by both API schema and service.
+- Stale decision/archive versions return 409.
+- Assessment only follows accepted Experience and remains bound to its exact version/content/evidence snapshot.
+- Archive is not deletion and does not erase evidence or assessments.
+- Browser acceptance must verify action permissions, mutation errors, stale-version conflicts, and that org switching does not leak prior organization data.
