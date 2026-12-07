@@ -14,6 +14,13 @@ from uuid import UUID
 PACKAGE_SCHEMA_VERSION = 1
 MAX_CANDIDATE_BYTES = 65536
 MAX_PACKAGE_BYTES = 262144
+SECRET_VALUE_PATTERNS = (
+    re.compile(r"(?i)\\bsk-[A-Za-z0-9_-]{20,}\\b"),
+    re.compile(r"(?i)\\bgh[pousr]_[A-Za-z0-9]{20,}\\b"),
+    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}"),
+)
 ALLOWED_FIELDS = {
     "display_name",
     "purpose",
@@ -66,6 +73,8 @@ def _validate_tree(value: Any, path: str = "$") -> None:
     elif isinstance(value, str):
         if len(value) > 4000:
             raise ValueError(f"String exceeds package field limit at {path}")
+        if any(pattern.search(value) for pattern in SECRET_VALUE_PATTERNS):
+            raise ValueError(f"Potential credential material at {path}")
     elif value is None or isinstance(value, (bool, int, float)):
         if isinstance(value, float) and not (float("-inf") < value < float("inf")):
             raise ValueError(f"Non-finite number at {path}")
@@ -112,6 +121,20 @@ def _html_json(value: Any) -> str:
     return f"<pre>{html.escape(encoded)}</pre>"
 
 
+def _markdown_inline(value: str) -> str:
+    safe = html.escape(value, quote=True).replace("\\r", " ").replace("\\n", " ")
+    for character, entity in (
+        ("`", "&#96;"),
+        ("*", "&#42;"),
+        ("_", "&#95;"),
+        ("[", "&#91;"),
+        ("]", "&#93;"),
+        ("!", "&#33;"),
+    ):
+        safe = safe.replace(character, entity)
+    return safe
+
+
 def build_skill_markdown(
     proposal: dict[str, Any], skill_id: UUID, release_id: UUID, version: str
 ) -> str:
@@ -126,16 +149,16 @@ def build_skill_markdown(
         'compatibility: {"runtime_api": "orgos-runtime/v1", "package_schema": 1}',
         "---",
         "",
-        f"# {html.escape(proposal['display_name'])}",
+        f"# {_markdown_inline(proposal['display_name'])}",
         "",
         "## Purpose",
         "",
-        html.escape(proposal["purpose"]),
+        _html_json(proposal["purpose"]),
         "",
         "## Trigger conditions",
         "",
     ]
-    lines.extend(f"- {html.escape(item)}" for item in proposal["trigger_conditions"])
+    lines.extend(f"- {_markdown_inline(item)}" for item in proposal["trigger_conditions"])
     lines.extend(
         ["", "## Required inputs", "", _html_json(proposal["required_inputs"]), "", "## Procedure", ""]
     )
@@ -150,7 +173,7 @@ def build_skill_markdown(
         ("Excluded scenarios", "excluded_scenarios"),
     ):
         lines.extend([f"## {title}", ""])
-        lines.extend(f"- {html.escape(item)}" for item in proposal[field])
+        lines.extend(f"- {_markdown_inline(item)}" for item in proposal[field])
         if not proposal[field]:
             lines.append("- None declared")
         lines.append("")
