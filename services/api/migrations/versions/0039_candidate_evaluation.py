@@ -188,6 +188,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    has_evaluation_history = bind.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM skill_candidate_evaluations)")
+    ).scalar_one()
+    if has_evaluation_history:
+        raise RuntimeError(
+            "Cannot downgrade Candidate Evaluation while immutable evaluation history exists."
+        )
+
     op.execute(
         "DROP TRIGGER IF EXISTS trg_candidate_evaluation_terminal_immutable "
         "ON skill_candidate_evaluations"
