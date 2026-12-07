@@ -13,6 +13,7 @@ const homeSections = [
 
 const operations = [
   { href: "/operations", label: "运营待办", icon: "◉" },
+  { href: "/capabilities", label: "能力进化中心", icon: "✧" },
   { href: "/planning", label: "AI 计划审批", icon: "✳" },
   { href: "/tasks", label: "任务工作台", icon: "☷" },
   { href: "/dispatch", label: "任务调度", icon: "☷" },

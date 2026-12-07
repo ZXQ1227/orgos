@@ -74,6 +74,12 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/candidate-policies/id/decisions"
     ) == "org.read"
     assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/skill-candidates"
+    ) == "org.read"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/skill-candidates/id"
+    ) == "org.read"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/candidates"
     ) == "experience.candidate.create"
     assert permission_for_request(
@@ -262,6 +268,7 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "dispatch_router",
         "execution_router",
         "experience_router",
+        "experience_candidate_read_router",
         "experience_candidate_policy_router",
         "runtime_router",
         "tool_router",
