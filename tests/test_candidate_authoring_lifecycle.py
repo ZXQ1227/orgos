@@ -4,8 +4,6 @@ from orgos_api.experience_schemas import (
     SkillCandidateCommand,
     SkillCandidateReview,
     SkillCandidateReviewGrantCreate,
-    SkillCandidateRevise,
-    SkillCandidateSupersede,
 )
 from orgos_api.models import (
     SkillCandidate,
