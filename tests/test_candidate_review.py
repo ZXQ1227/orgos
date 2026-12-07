@@ -1,8 +1,7 @@
 import pytest
-from pydantic import ValidationError
-
 from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
 from orgos_api.candidate_review_service import _json_diff
+from pydantic import ValidationError
 
 
 def test_revision_diff_is_deterministic_and_path_addressed():
