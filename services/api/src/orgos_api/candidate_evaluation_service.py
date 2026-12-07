@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +29,7 @@ from orgos_api.models import (
     SkillCandidate,
     SkillCandidateEvaluation,
     SkillCandidateEvaluationCheck,
+    SkillCandidateReviewGrant,
     SkillCandidateRevision,
 )
 
@@ -171,10 +172,35 @@ async def create_candidate_evaluation(
         raise HTTPException(409, "Evaluation creation conflicted with another request.") from exc
 
 
+def _visible_candidate_query(organization_id: UUID, candidate_id: UUID):
+    issuer, subject = _human_identity()
+    delegated_review = exists(
+        select(SkillCandidateReviewGrant.id).where(
+            SkillCandidateReviewGrant.organization_id == SkillCandidate.organization_id,
+            SkillCandidateReviewGrant.candidate_id == SkillCandidate.id,
+            SkillCandidateReviewGrant.reviewer_issuer == issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == subject,
+            SkillCandidateReviewGrant.status == "active",
+        )
+    )
+    return select(SkillCandidate).where(
+        SkillCandidate.id == candidate_id,
+        SkillCandidate.organization_id == organization_id,
+        or_(
+            (
+                (SkillCandidate.owner_issuer == issuer)
+                & (SkillCandidate.owner_subject_id == subject)
+                & (SkillCandidate.owner_actor_type == "human")
+            ),
+            delegated_review,
+        ),
+    )
+
+
 async def get_candidate_evaluation(
     session: AsyncSession, organization_id: UUID, candidate_id: UUID, evaluation_id: UUID
 ) -> SkillCandidateEvaluation:
-    candidate = await session.scalar(_owner_candidate_query(organization_id, candidate_id))
+    candidate = await session.scalar(_visible_candidate_query(organization_id, candidate_id))
     if candidate is None:
         raise HTTPException(404, "Skill Candidate not found.")
     require_current_agent_scope(str(candidate.source_agent_id))
@@ -193,7 +219,7 @@ async def get_candidate_evaluation(
 async def list_candidate_evaluations(
     session: AsyncSession, organization_id: UUID, candidate_id: UUID, limit: int = 20
 ) -> list[SkillCandidateEvaluation]:
-    candidate = await session.scalar(_owner_candidate_query(organization_id, candidate_id))
+    candidate = await session.scalar(_visible_candidate_query(organization_id, candidate_id))
     if candidate is None:
         raise HTTPException(404, "Skill Candidate not found.")
     require_current_agent_scope(str(candidate.source_agent_id))
