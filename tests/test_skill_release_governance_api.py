@@ -119,3 +119,28 @@ def test_approval_model_has_mutually_exclusive_consumption_and_invalidation_guar
     assert "ck_skill_release_approvals_consumption_or_invalidation" in approval_constraints
     approval_columns = SkillReleasePublicationApproval.__table__.columns
     assert approval_columns["invalidated_at"].nullable
+
+
+
+def test_release_and_channel_read_contracts_expose_effective_lifecycle_state():
+    from orgos_api.skill_release_schemas import SkillReleaseChannelRead, SkillReleaseRead
+
+    assert SkillReleaseRead.model_fields["lifecycle_state"].default == "prepared"
+    assert SkillReleaseChannelRead.model_fields["current_release_lifecycle_state"].default is None
+
+
+@pytest.mark.asyncio
+async def test_effective_release_state_is_derived_from_lifecycle_events():
+    from types import SimpleNamespace
+
+    from orgos_api.skill_release_governance_service import get_release_lifecycle_state
+
+    class ScalarRows:
+        def first(self):
+            return SimpleNamespace(to_state="deprecated")
+
+    class Session:
+        async def scalars(self, statement):
+            return ScalarRows()
+
+    assert await get_release_lifecycle_state(Session(), __import__("uuid").uuid4(), __import__("uuid").uuid4()) == "deprecated"
