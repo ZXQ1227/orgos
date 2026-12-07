@@ -430,7 +430,7 @@ async def create_memory_grant(
         MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
         MemoryRecord.owner_subject_id == actor["sub"],
         MemoryRecord.status == "active",
-    ))
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Memory not found.")
     if item.scope == "user_private":
