@@ -2,6 +2,7 @@
 
 from orgos_domain.candidate_evaluation import (
     SUITE_DEFINITION,
+    build_evaluation_projection,
     SUITE_VERSION,
     build_evaluation_projection,
     build_synthetic_fixtures,
@@ -12,6 +13,7 @@ from orgos_domain.candidate_evaluation import (
 
 __all__ = [
     "SUITE_DEFINITION",
+    "build_evaluation_projection",
     "SUITE_VERSION",
     "build_evaluation_projection",
     "build_synthetic_fixtures",
