@@ -363,6 +363,8 @@ async def mutate_memory(
     expected_version: int, reason: str, target_status: str,
 ):
     actor = _actor()
+    if not reason.strip():
+        raise HTTPException(422, "A lifecycle reason is required.")
     statement = _authorized_memory_statement(
         organization_id, actor, agent_id=None, task_id=None
     ).where(MemoryRecord.id == memory_id).with_for_update()
@@ -538,6 +540,8 @@ async def revoke_memory_grant(
     session: AsyncSession, organization_id: UUID, memory_id: UUID, grant_id: UUID, reason: str
 ):
     actor = _actor()
+    if not reason.strip():
+        raise HTTPException(422, "A grant revocation reason is required.")
     if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only the human owner can revoke a Memory grant.")
     item = await session.scalar(select(MemoryRecord).where(
