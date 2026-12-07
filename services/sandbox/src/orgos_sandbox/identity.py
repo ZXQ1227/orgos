@@ -184,6 +184,11 @@ def verify_and_consume_evaluation(
         "invocation_id", "nonce", "iat", "exp", "input_hash", "permissions",
         "network_access", "side_effects",
     }
+    required_strings = (
+        "iss", "aud", "sub", "organization_id", "evaluation_id", "candidate_id",
+        "candidate_content_hash", "suite_version", "suite_hash", "invocation_id",
+        "nonce", "input_hash",
+    )
     if (
         set(claims) != required
         or claims.get("iss") != ISSUER
@@ -192,12 +197,14 @@ def verify_and_consume_evaluation(
         or claims.get("permissions") != []
         or claims.get("network_access") is not False
         or claims.get("side_effects") is not False
-        or any(not isinstance(claims.get(key), str) or not claims[key] for key in required)
+        or any(not isinstance(claims.get(key), str) or not claims[key] for key in required_strings)
         or not isinstance(claims.get("candidate_revision"), int)
         or isinstance(claims.get("candidate_revision"), bool)
         or claims["candidate_revision"] < 1
         or len(claims["candidate_content_hash"]) != 64
         or any(char not in "0123456789abcdef" for char in claims["candidate_content_hash"])
+        or len(claims["input_hash"]) != 64
+        or any(char not in "0123456789abcdef" for char in claims["input_hash"])
         or len(claims["suite_hash"]) != 64
         or any(char not in "0123456789abcdef" for char in claims["suite_hash"])
         or not isinstance(claims.get("iat"), int)
