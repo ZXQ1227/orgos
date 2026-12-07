@@ -47,6 +47,10 @@ def permission_for_request(method: str, path: str) -> str:
             return "skill_release.approve"
         if "/governance/grants" in normalized and verb == "POST":
             return "skill_release.governance.manage"
+        if normalized.endswith("/deprecate") and verb == "POST":
+            return "skill_release.deprecate"
+        if normalized.endswith("/revoke") and verb == "POST":
+            return "skill_release.revoke"
     if "/release/prepare" in normalized and verb == "POST":
         return "experience.candidate.release"
     if "/candidate-policies" in normalized and verb in {"POST", "PUT", "PATCH", "DELETE"}:
