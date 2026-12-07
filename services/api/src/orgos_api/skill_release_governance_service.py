@@ -247,7 +247,7 @@ async def approve_release_publication(
             or existing.action != data.action or existing.channel != data.channel
             or existing.expected_channel_version != data.expected_channel_version
             or existing.approver_issuer != issuer or existing.approver_subject_id != subject
-            or existing.reason != data.reason
+            or existing.reason != data.reason or existing.request_hash != request_hash
         ):
             raise HTTPException(409, "Approval idempotency key was reused with a different request.")
         return existing
@@ -257,7 +257,7 @@ async def approve_release_publication(
         expected_channel_version=data.expected_channel_version, target_release_id=None,
         reason=data.reason, approver_issuer=issuer, approver_subject_id=subject,
         expires_at=datetime.now(UTC) + timedelta(seconds=data.expires_in_seconds),
-        idempotency_key=data.idempotency_key,
+        idempotency_key=data.idempotency_key, request_hash=request_hash,
     )
     session.add(approval)
     event = SkillReleaseLifecycleEvent(
