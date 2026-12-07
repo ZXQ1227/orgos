@@ -15,7 +15,9 @@ class SkillCandidateEvaluationReport(Base):
     __tablename__ = "skill_candidate_evaluation_reports"
     __table_args__ = (
         CheckConstraint(
-            "report_schema_version > 0 AND length(report_hash) = 64",
+            "report_schema_version > 0 AND length(report_hash) = 64 "
+            "AND length(candidate_content_hash) = 64 "
+            "AND length(evaluation_result_hash) = 64",
             name="ck_candidate_evaluation_reports_version_hash",
         ),
         ForeignKeyConstraint(
