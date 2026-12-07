@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -25,9 +25,8 @@ def test_candidate_read_projection_is_owner_private_and_integrity_checked() -> N
         "excluded_scenarios": [],
     }
     candidate_id = uuid4()
-    organization_id = uuid4()
     revision_id = uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     candidate = SimpleNamespace(
         id=candidate_id,
         experience_id=uuid4(),
