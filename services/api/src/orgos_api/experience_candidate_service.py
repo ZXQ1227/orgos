@@ -635,6 +635,9 @@ async def submit_skill_candidate(
     except ValueError as exc:
         await session.rollback()
         raise HTTPException(409, f"Candidate cannot be submitted: {exc}") from exc
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(409, "Candidate submission conflicted with another command.") from exc
 
 
 async def withdraw_skill_candidate(
@@ -707,6 +710,9 @@ async def review_skill_candidate(
     except ValueError as exc:
         await session.rollback()
         raise HTTPException(409, f"Candidate source could not be verified: {exc}") from exc
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(409, "Candidate review conflicted with another command.") from exc
 
 
 async def supersede_skill_candidate(
