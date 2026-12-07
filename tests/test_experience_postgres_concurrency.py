@@ -3934,6 +3934,8 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         assert prepared_release.status == "prepared"
         assert prepared_release.release_version == "1.0.0"
         assert prepared_release.package_hash
+        assert prepared_release.attestation_hash
+        assert prepared_release.attestation_json["method"] == "orgos.audit-bound-digest.v1"
         assert prepared_release.manifest_json["approval"]["decision"] == "approved_for_release"
         assert prepared_release.manifest_json["execution_policy"]["tool_grants"] == "none"
         verify_skill_release_integrity(prepared_release)
