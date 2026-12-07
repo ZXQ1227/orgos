@@ -4,8 +4,9 @@ from uuid import uuid4
 
 import pytest
 from orgos_api.skill_release_governance_models import SkillReleaseLifecycleEvent
-from orgos_api.skill_release_schemas import SkillReleaseLifecycleCommand
+from orgos_api.skill_release_schemas import SkillReleaseGrantCreate, SkillReleaseLifecycleCommand
 from orgos_api.skill_release_governance_service import (
+    create_release_grant,
     deprecate_skill_release,
     revoke_skill_release,
 )
@@ -184,3 +185,36 @@ async def test_revocation_invalidates_approvals_revokes_all_grants_and_withdraws
     ]
     assert {item.channel for item in channel_events} == {"stable", "beta"}
     assert {item.resulting_channel_version for item in channel_events} == {4, 8}
+
+
+
+@pytest.mark.asyncio
+async def test_deprecated_release_can_still_receive_emergency_revocation_grant(monkeypatch):
+    import orgos_api.skill_release_governance_service as service
+
+    organization_id = uuid4()
+    release = _release_fixture()
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[None, None]),
+        add=MagicMock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
+    monkeypatch.setattr(service, "_human", lambda: ("orgos", "governance-operator"))
+    monkeypatch.setattr(service, "_require_release", AsyncMock(return_value=release))
+    monkeypatch.setattr(service, "get_release_lifecycle_state", AsyncMock(return_value="deprecated"))
+
+    grant = await create_release_grant(
+        session,
+        organization_id,
+        release.id,
+        SkillReleaseGrantCreate(
+            permission="revoke_skill_release",
+            grantee_subject_id="emergency-revoker",
+            idempotency_key="grant-emergency-revoke-001",
+        ),
+    )
+
+    assert grant.permission == "revoke_skill_release"
+    assert grant.status == "active"
+    assert session.commit.await_count == 1
