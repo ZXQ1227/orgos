@@ -17,6 +17,7 @@ from orgos_api.health import router as health_router
 from orgos_api.identity_revocation_routes import global_router as global_identity_revocation_router
 from orgos_api.identity_revocation_routes import router as identity_revocation_router
 from orgos_api.operations_routes import router as operations_router
+from orgos_api.memory_routes import router as memory_router
 from orgos_api.planning_routes import router as planning_router
 from orgos_api.recovery_routes import router as recovery_router
 from orgos_api.routes import router as api_router
@@ -50,6 +51,7 @@ app.include_router(operations_router, dependencies=[Depends(authorize_api_reques
 app.include_router(dispatch_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(execution_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(experience_router, dependencies=[Depends(authorize_api_request)])
+app.include_router(memory_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(experience_candidate_read_router, dependencies=[Depends(authorize_api_request)])
 app.include_router(
     experience_candidate_policy_router, dependencies=[Depends(authorize_api_request)]
