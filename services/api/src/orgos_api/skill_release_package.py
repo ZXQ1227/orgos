@@ -111,7 +111,7 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
     output = proposal["expected_output"]
     if not isinstance(output, dict) or set(output) != {"format", "fields"}:
         raise ValueError("expected_output must contain only format and fields.")
-    if output["format"] not in {"json", "text", "markdown"}:
+    if not isinstance(output["format"], str) or output["format"] not in {"json", "text", "markdown"}:
         raise ValueError("Unsupported expected_output format.")
     if not isinstance(output["fields"], list):
         raise ValueError("expected_output.fields must be a list.")
@@ -126,6 +126,7 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             if (
                 not isinstance(item["name"], str)
                 or not item["name"].strip()
+                or not isinstance(item["data_type"], str)
                 or item["data_type"] not in ALLOWED_DATA_TYPES
                 or not isinstance(item["required"], bool)
                 or not isinstance(item["description"], str)
@@ -168,13 +169,17 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             "kind", "description"
         }
         if (
-            kind not in ALLOWED_STEP_KINDS
+            not isinstance(kind, str)
+            or kind not in ALLOWED_STEP_KINDS
             or set(step) != allowed_step_keys
             or not isinstance(step.get("description"), str)
             or not step["description"].strip()
         ):
             raise ValueError("Skill step does not match the inert declarative step schema.")
-        if kind == "tool_reference" and step.get("tool_code") not in tool_codes:
+        if kind == "tool_reference" and (
+            not isinstance(step.get("tool_code"), str)
+            or step.get("tool_code") not in tool_codes
+        ):
             raise ValueError("Skill step references an undeclared Tool code.")
 
     if len(canonical_json(proposal).encode("utf-8")) > MAX_CANDIDATE_BYTES:
