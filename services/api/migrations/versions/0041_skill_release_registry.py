@@ -28,6 +28,12 @@ def upgrade() -> None:
             name="ck_skills_owner_identity",
         ),
         sa.ForeignKeyConstraint(
+            ["organization_id"],
+            ["organizations.id"],
+            ondelete="CASCADE",
+            name="fk_skills_organization",
+        ),
+        sa.ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
             ondelete="RESTRICT",
@@ -87,6 +93,12 @@ def upgrade() -> None:
             "length(idempotency_key) BETWEEN 8 AND 160 AND idempotency_key = btrim(idempotency_key) "
             "AND length(request_hash) = 64",
             name="ck_skill_releases_idempotency",
+        ),
+        sa.ForeignKeyConstraint(
+            ["organization_id"],
+            ["organizations.id"],
+            ondelete="CASCADE",
+            name="fk_skill_releases_organization",
         ),
         sa.ForeignKeyConstraint(
             ["skill_id", "organization_id"],
@@ -154,6 +166,9 @@ def upgrade() -> None:
         CREATE FUNCTION prevent_skill_identity_mutation()
         RETURNS trigger AS $skill_identity$
         BEGIN
+            IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+                RETURN OLD;
+            END IF;
             RAISE EXCEPTION 'Skill identity records are immutable';
         END;
         $skill_identity$ LANGUAGE plpgsql
@@ -172,6 +187,9 @@ def upgrade() -> None:
         RETURNS trigger AS $skill_release$
         BEGIN
             IF TG_OP = 'DELETE' THEN
+                IF pg_trigger_depth() > 1 THEN
+                    RETURN OLD;
+                END IF;
                 RAISE EXCEPTION 'Skill Release history is immutable';
             END IF;
             IF ROW(
