@@ -125,7 +125,22 @@ def test_identity_grants_are_never_a_general_bypass_for_private_agent_or_task_me
     sql = str(_authorized_memory_statement(uuid4(), actor, agent_id=None, task_id=None))
     assert "memory_records.scope IN" in sql
     assert "memory_access_grants" in sql
+    assert "memory_access_grants.revoked_at IS NULL" in sql
+    assert "memory_access_grants.expires_at IS NULL" in sql
     assert "experience_owner_bindings" in sql
+
+
+def test_agent_grant_query_requires_unrevoked_and_unexpired_grant():
+    agent_id = uuid4()
+    actor = {
+        "iss": "orgos", "sub": "agent:worker", "actor_type": "agent",
+        "agent_ids": [str(agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    sql = str(_authorized_memory_statement(
+        uuid4(), actor, agent_id=agent_id, task_id=None
+    ))
+    assert "memory_access_grants.revoked_at IS NULL" in sql
+    assert "memory_access_grants.expires_at IS NULL" in sql
 
 
 def test_agent_grants_do_not_imply_memory_owner_mutation_authority():
