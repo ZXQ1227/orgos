@@ -5,6 +5,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.candidate_evaluation_service import get_candidate_evaluation
+from orgos_api.candidate_review_models import (
+    SkillCandidateEvaluationReport,
+    SkillCandidateEvaluationReview,
+)
 from orgos_api.candidate_review_schemas import (
     CandidateEvaluationReportRead,
     CandidateEvaluationReviewCreate,
@@ -15,10 +19,6 @@ from orgos_api.candidate_review_service import (
     get_or_create_evaluation_report,
 )
 from orgos_api.dependencies import get_session
-from orgos_api.models import (
-    SkillCandidateEvaluationReport,
-    SkillCandidateEvaluationReview,
-)
 from orgos_api.services import require_organization
 
 router = APIRouter(tags=["capability-evolution"])
