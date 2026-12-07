@@ -60,6 +60,8 @@ def upgrade() -> None:
         sa.Column("manifest_json", sa.JSON(), nullable=False),
         sa.Column("manifest_hash", sa.String(64), nullable=False),
         sa.Column("package_hash", sa.String(64), nullable=False),
+        sa.Column("attestation_json", sa.JSON(), nullable=False),
+        sa.Column("attestation_hash", sa.String(64), nullable=False),
         sa.Column("package_bytes", sa.LargeBinary(), nullable=False),
         sa.Column("package_size", sa.Integer(), nullable=False),
         sa.Column("idempotency_key", sa.String(160), nullable=False),
@@ -82,7 +84,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "length(candidate_content_hash) = 64 AND length(evaluation_result_hash) = 64 "
             "AND length(report_hash) = 64 AND length(manifest_hash) = 64 "
-            "AND length(package_hash) = 64",
+            "AND length(package_hash) = 64 AND length(attestation_hash) = 64",
             name="ck_skill_releases_hashes",
         ),
         sa.CheckConstraint(
@@ -197,7 +199,8 @@ def upgrade() -> None:
                 OLD.revision_id, OLD.candidate_revision, OLD.evaluation_id,
                 OLD.report_id, OLD.review_id, OLD.release_version,
                 OLD.manifest_schema_version, OLD.manifest_json, OLD.manifest_hash,
-                OLD.package_hash, OLD.package_bytes, OLD.package_size,
+                OLD.package_hash, OLD.attestation_json, OLD.attestation_hash,
+                OLD.package_bytes, OLD.package_size,
                 OLD.idempotency_key, OLD.request_hash, OLD.candidate_content_hash, OLD.evaluation_result_hash, OLD.report_hash,
                 OLD.prepared_by_issuer, OLD.prepared_by_subject_id, OLD.created_at
             ) IS DISTINCT FROM ROW(
@@ -205,7 +208,8 @@ def upgrade() -> None:
                 NEW.revision_id, NEW.candidate_revision, NEW.evaluation_id,
                 NEW.report_id, NEW.review_id, NEW.release_version,
                 NEW.manifest_schema_version, NEW.manifest_json, NEW.manifest_hash,
-                NEW.package_hash, NEW.package_bytes, NEW.package_size,
+                NEW.package_hash, NEW.attestation_json, NEW.attestation_hash,
+                NEW.package_bytes, NEW.package_size,
                 NEW.idempotency_key, NEW.request_hash, NEW.candidate_content_hash, NEW.evaluation_result_hash, NEW.report_hash,
                 NEW.prepared_by_issuer, NEW.prepared_by_subject_id, NEW.created_at
             ) THEN
