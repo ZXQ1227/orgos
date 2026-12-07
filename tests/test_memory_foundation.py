@@ -2,7 +2,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-
 from orgos_api.memory_schemas import MemoryContent, MemoryCreate, MemoryGrantCreate
 from orgos_api.memory_service import _authorized_memory_statement, _canonical_content
 from pydantic import ValidationError
