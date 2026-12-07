@@ -3813,6 +3813,10 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
                 )
             await verify.rollback()
 
+        from orgos_api.candidate_review_models import (
+            SkillCandidateEvaluationReport,
+            SkillCandidateEvaluationReview,
+        )
         from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
         from orgos_api.candidate_review_service import (
             create_evaluation_review,
