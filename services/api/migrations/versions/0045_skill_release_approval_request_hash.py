@@ -4,6 +4,7 @@ Revision ID: 0045_skill_release_approval_request_hash
 Revises: 0044_skill_release_grant_idempotency
 """
 import hashlib
+
 import sqlalchemy as sa
 from alembic import op
 
