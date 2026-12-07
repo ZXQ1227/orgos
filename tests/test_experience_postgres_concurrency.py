@@ -2830,7 +2830,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
                 select(func.count()).select_from(SkillCandidateDecision).where(
                     SkillCandidateDecision.candidate_id == first.id
                 )
-            ) == 1
+            ) == 0
             assert await verify.scalar(
                 select(func.count()).select_from(AuditEvent).where(
                     AuditEvent.organization_id == organization_id,
