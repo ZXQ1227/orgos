@@ -1355,6 +1355,13 @@ class SkillCandidateDecision(Base):
             "decision_type != 'rejected' OR length(trim(coalesce(reason, ''))) > 0",
             name="ck_skill_candidate_decisions_rejection_reason",
         ),
+        CheckConstraint(
+            "(command_idempotency_key IS NULL AND command_request_hash IS NULL) OR "
+            "(length(trim(command_idempotency_key)) BETWEEN 8 AND 160 AND "
+            "command_idempotency_key = btrim(command_idempotency_key) AND "
+            "command_request_hash ~ '^[0-9a-f]{64}$')",
+            name="ck_skill_candidate_decisions_idempotency",
+        ),
         ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
@@ -1372,11 +1379,16 @@ class SkillCandidateDecision(Base):
             ondelete="CASCADE",
             name="fk_skill_candidate_decisions_revision_owner",
         ),
-        CheckConstraint(
-            "(command_idempotency_key IS NULL AND command_request_hash IS NULL) OR "
-            "(length(trim(command_idempotency_key)) BETWEEN 8 AND 160 AND "
-            "command_idempotency_key = btrim(command_idempotency_key) AND "
-            "command_request_hash ~ '^[0-9a-f]{64}
+        Index(
+            "uq_skill_candidate_decisions_command_idempotency",
+            "organization_id", "candidate_id", "command_idempotency_key",
+            unique=True,
+            postgresql_where=text("command_idempotency_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_skill_candidate_decisions_history",
+            "organization_id", "candidate_id", "created_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
