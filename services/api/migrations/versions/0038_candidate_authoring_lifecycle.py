@@ -24,6 +24,11 @@ def upgrade() -> None:
         "skill_candidates",
         sa.Column("superseded_by_candidate_id", sa.Uuid(), nullable=True),
     )
+    op.create_check_constraint(
+        "ck_skill_candidates_successor_not_self",
+        "skill_candidates",
+        "superseded_by_candidate_id IS NULL OR superseded_by_candidate_id <> id",
+    )
     op.create_foreign_key(
         "fk_skill_candidates_successor_same_org",
         "skill_candidates",
@@ -184,6 +189,11 @@ def downgrade() -> None:
         "ck_skill_candidate_decisions_type",
         "skill_candidate_decisions",
         "decision_type IN ('submitted', 'approved_for_evaluation', 'rejected', 'superseded')",
+    )
+    op.drop_constraint(
+        "ck_skill_candidates_successor_not_self",
+        "skill_candidates",
+        type_="check",
     )
     op.drop_constraint(
         "fk_skill_candidates_successor_same_org",
