@@ -1,7 +1,5 @@
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index
-
 from orgos_api.experience_schemas import (
     SkillCandidateCommand,
     SkillCandidateReview,
@@ -13,6 +11,7 @@ from orgos_api.models import (
     SkillCandidateDecision,
     SkillCandidateReviewGrant,
 )
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index
 
 
 def test_candidate_authoring_schemas_require_idempotent_versioned_commands():
