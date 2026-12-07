@@ -82,6 +82,10 @@ class MemoryRead(BaseModel):
     status: str
     version: int
     expires_at: datetime | None
+    deleted_at: datetime | None = None
+    deleted_by_type: str | None = None
+    deleted_by_id: str | None = None
+    deletion_reason: str | None = None
     created_at: datetime
     updated_at: datetime
     relevance_score: float | None = None
