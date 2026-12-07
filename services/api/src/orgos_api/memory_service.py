@@ -12,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.models import (
     AgentInstance,
+    AgentRun,
     AuditEvent,
+    Experience,
     ExperienceOwnerBinding,
     MemoryAccessGrant,
     MemoryEvidenceRef,
@@ -116,6 +118,9 @@ async def create_memory(
     )
     session.add(item)
     for evidence in data.evidence:
+        await _validate_evidence_source(
+            session, organization_id, data.owner_agent_id, actor, evidence
+        )
         session.add(MemoryEvidenceRef(
             organization_id=organization_id,
             memory_id=item.id,
@@ -358,6 +363,7 @@ async def create_experience_owner_binding(session: AsyncSession, organization_id
         binding.updated_at = datetime.now(UTC)
     else:
         binding = ExperienceOwnerBinding(
+            id=uuid4(),
             organization_id=organization_id,
             owner_issuer=issuer,
             owner_subject_id=subject,
@@ -442,3 +448,62 @@ async def revoke_memory_grant(
         ))
     await session.flush()
     return grant
+
+
+async def _validate_evidence_source(
+    session: AsyncSession, organization_id: UUID, owner_agent_id: UUID,
+    actor: dict, evidence,
+) -> None:
+    try:
+        source_id = UUID(evidence.source_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Evidence source_id must be a UUID.") from exc
+    if evidence.source_type == "agent_run":
+        source = await session.scalar(select(AgentRun).where(
+            AgentRun.id == source_id,
+            AgentRun.organization_id == organization_id,
+            AgentRun.agent_id == owner_agent_id,
+        ))
+        if source is None or source.action_hash != evidence.source_hash:
+            raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
+        return
+    source = await session.scalar(select(Experience).where(
+        Experience.id == source_id,
+        Experience.organization_id == organization_id,
+    ))
+    if source is None or source.content_hash != evidence.source_hash:
+        raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
+    if actor.get("actor_type", "human") == "human":
+        if source.owner_issuer != actor.get("iss", "orgos") or source.owner_subject_id != actor["sub"]:
+            raise HTTPException(404, "Evidence source not found.")
+    elif source.source_agent_id != owner_agent_id:
+        raise HTTPException(404, "Evidence source not found.")
+
+
+async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> list[MemoryEvidenceRef]:
+    refs = await session.scalars(select(MemoryEvidenceRef).where(
+        MemoryEvidenceRef.memory_id == item.id,
+        MemoryEvidenceRef.organization_id == item.organization_id,
+    ).order_by(MemoryEvidenceRef.created_at, MemoryEvidenceRef.id))
+    rows = list(refs.all())
+    for evidence in rows:
+        try:
+            source_id = UUID(evidence.source_id)
+        except ValueError as exc:
+            raise HTTPException(409, "Memory evidence reference is invalid.") from exc
+        if evidence.source_type == "agent_run":
+            source = await session.scalar(select(AgentRun).where(
+                AgentRun.id == source_id,
+                AgentRun.organization_id == item.organization_id,
+                AgentRun.agent_id == item.owner_agent_id,
+            ))
+            valid = source is not None and source.action_hash == evidence.source_hash
+        else:
+            source = await session.scalar(select(Experience).where(
+                Experience.id == source_id,
+                Experience.organization_id == item.organization_id,
+            ))
+            valid = source is not None and source.content_hash == evidence.source_hash
+        if not valid:
+            raise HTTPException(409, "Memory evidence is unavailable or has changed.")
+    return rows
