@@ -403,7 +403,7 @@ async def mutate_memory(
         elif actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
             statement = statement.where(
                 MemoryRecord.owner_agent_id.in_([
-                    UUID(value) for value in actor.get("agent_ids", [])
+                    UUID(value) for value in actor.get("agent_ids", []) if value != "*"
                 ])
             )
         else:
