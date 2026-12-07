@@ -24,6 +24,7 @@ from orgos_api.models import (
     SkillCandidate,
     SkillCandidateEvaluation,
     SkillCandidateRevision,
+    SkillCandidateReviewGrant,
 )
 from orgos_api.skill_release_models import Skill, SkillRelease
 from orgos_api.skill_release_package import (
@@ -52,11 +53,41 @@ def _actor_hash(issuer: str, subject: str) -> str:
 
 def verify_skill_release_integrity(release: SkillRelease) -> None:
     try:
+        if len(release.package_bytes) != release.package_size:
+            raise ValueError("Package size mismatch.")
         if sha256_hex(release.package_bytes) != release.package_hash:
             raise ValueError("Package hash mismatch.")
         manifest_text = canonical_json(release.manifest_json)
         if sha256_hex(manifest_text.encode("utf-8")) != release.manifest_hash:
             raise ValueError("Manifest hash mismatch.")
+        expected_bindings = {
+            "skill_id": str(release.skill_id),
+            "release_id": str(release.id),
+            "release_version": release.release_version,
+            "organization_id": str(release.organization_id),
+            "candidate": {
+                "id": str(release.candidate_id),
+                "revision_id": str(release.revision_id),
+                "revision": release.candidate_revision,
+                "content_hash": release.candidate_content_hash,
+            },
+            "evaluation": {
+                "id": str(release.evaluation_id),
+                "result_hash": release.evaluation_result_hash,
+            },
+            "report": {"id": str(release.report_id), "report_hash": release.report_hash},
+            "approval": {
+                "review_id": str(release.review_id),
+                "decision": "approved_for_release",
+            },
+        }
+        for key, expected in expected_bindings.items():
+            actual = release.manifest_json.get(key)
+            if isinstance(expected, dict):
+                if any(actual.get(field) != value for field, value in expected.items()):
+                    raise ValueError(f"Manifest {key} binding mismatch.")
+            elif actual != expected:
+                raise ValueError(f"Manifest {key} binding mismatch.")
         with ZipFile(BytesIO(release.package_bytes), "r") as archive:
             if sorted(archive.namelist()) != ["SKILL.md", "manifest.json"]:
                 raise ValueError("Unexpected package entry set.")
@@ -199,9 +230,22 @@ async def prepare_skill_release(
         or (review.owner_issuer, review.owner_subject_id)
         != (candidate.owner_issuer, candidate.owner_subject_id)
         or (review.reviewer_issuer, review.reviewer_subject_id)
-        == (candidate.created_by_issuer, candidate.created_by_subject_id)
+        == (revision.created_by_issuer, revision.created_by_subject_id)
     ):
         raise HTTPException(409, "A valid, independent human approval for this exact revision is required.")
+    active_grant = await session.scalar(
+        select(SkillCandidateReviewGrant).where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate_id,
+            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
+            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
+            SkillCandidateReviewGrant.reviewer_issuer == review.reviewer_issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == review.reviewer_subject_id,
+            SkillCandidateReviewGrant.status == "active",
+        ).with_for_update()
+    )
+    if active_grant is None:
+        raise HTTPException(409, "The approving reviewer's explicit grant is no longer active.")
 
     try:
         await _verify_candidate_source(session, candidate)
