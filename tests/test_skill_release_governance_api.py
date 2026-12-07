@@ -20,6 +20,7 @@ def test_governed_release_routes_are_registered_without_skill_execution_routes()
     assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/governance/grants" in paths
     assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/publication-approvals" in paths
     assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/publish" in paths
+    assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/lifecycle" in paths
     assert not any("/skill-releases/{release_id}/execute" in path for path in paths)
 
 
