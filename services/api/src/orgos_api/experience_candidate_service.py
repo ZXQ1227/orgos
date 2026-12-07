@@ -622,7 +622,7 @@ async def submit_skill_candidate(
         if revision is None or canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
             raise HTTPException(409, "Candidate revision integrity verification failed.")
         SkillCandidateProposal.model_validate(revision.proposal_json)
-        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        await _verify_candidate_source(session, candidate)
         candidate.status = "in_review"
         await _record_command(
             session, candidate, (issuer, subject, actor_type), "submitted",
@@ -689,7 +689,7 @@ async def review_skill_candidate(
     if candidate.status != "in_review":
         raise HTTPException(409, "Only Candidates in review can receive a review decision.")
     try:
-        await _verify_candidate_source(session, candidate, (issuer, subject, actor_type))
+        await _verify_candidate_source(session, candidate)
         candidate.status = (
             "approved_for_evaluation" if decision == "approve_for_evaluation" else "rejected"
         )
