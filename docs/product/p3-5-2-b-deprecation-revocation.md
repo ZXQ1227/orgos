@@ -52,6 +52,8 @@ Request:
 
 For revocation, `expected_state` may be `prepared`, `published`, or `deprecated`.
 
+Release detail/history responses expose `lifecycle_state`. Channel reads expose `current_release_lifecycle_state` for a non-empty pointer, so a deprecated current version is distinguishable without mutating the Channel pointer. After revocation the pointer is empty and the field is `null`.
+
 ## Deprecation propagation
 
 Deprecation is one atomic database transaction:
