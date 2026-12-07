@@ -8,6 +8,7 @@ from orgos_api.skill_release_governance_models import (
 )
 from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
+    SkillReleaseApprovalRead,
     SkillReleaseGrantCreate,
     SkillReleasePublish,
     SkillReleaseLifecycleCommand,
@@ -116,5 +117,4 @@ def test_approval_model_has_mutually_exclusive_consumption_and_invalidation_guar
     }
     assert "ck_skill_release_approvals_consumption_or_invalidation" in approval_constraints
     approval_columns = SkillReleasePublicationApproval.__table__.columns
-    assert not approval_columns["invalidated_at"].nullable
     assert approval_columns["invalidated_at"].nullable
