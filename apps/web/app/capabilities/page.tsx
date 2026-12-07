@@ -50,7 +50,7 @@ export default function CapabilityEvolutionPage() {
   const [tab, setTab] = useState<"experiences" | "candidates">("experiences");
   const [experienceStatusFilter, setExperienceStatusFilter] = useState("all");
   const [candidateStatusFilter, setCandidateStatusFilter] = useState("all");
-  const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);
+  const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);\n  const [selectedExperienceId, setSelectedExperienceId] = useState("");
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -98,10 +98,19 @@ export default function CapabilityEvolutionPage() {
   }, [orgId, refreshKey, load]);
 
   useEffect(() => {
-    const experienceId = new URLSearchParams(window.location.search).get("experienceId");
-    if (!orgId || !experienceId) return;
+    if (!orgId) return;
+    const requested = new URLSearchParams(window.location.search).get("experienceId") || "";
+    setSelectedExperienceId(requested);
+  }, [orgId]);
+
+  useEffect(() => {
+    if (!orgId || !selectedExperienceId) {
+      setSelectedExperience(null);
+      setSelectedAssessment(null);
+      return;
+    }
     let active = true;
-    api<Experience>(`/organizations/${orgId}/experiences/${experienceId}`)
+    api<Experience>(`/organizations/${orgId}/experiences/${selectedExperienceId}`)
       .then(async (item) => {
         if (!active) return;
         setSelectedExperience(item);
@@ -114,7 +123,7 @@ export default function CapabilityEvolutionPage() {
       })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "经验详情读取失败"); });
     return () => { active = false; };
-  }, [orgId, refreshKey]);
+  }, [orgId, selectedExperienceId, refreshKey]);
 
   const currentOrg = organizations.find((item) => item.id === orgId);
   const visibleExperiences = useMemo(() => experiences.filter((item) =>
@@ -193,12 +202,15 @@ export default function CapabilityEvolutionPage() {
               {loading ? <div className="empty">正在读取经验…</div> : visibleExperiences.length ? (
                 <div className="record-list">
                   {visibleExperiences.map((item) => (
-                    <Link className="record" key={item.id} href={`/capabilities?orgId=${orgId}&experienceId=${item.id}`}>
+                    <button className="record" key={item.id} onClick={() => {
+                      setSelectedExperienceId(item.id);
+                      window.history.pushState(null, "", `/capabilities?orgId=${orgId}&experienceId=${item.id}`);
+                    }}>
                       <div className="record-top"><span>{typeLabel[item.experience_type] || item.experience_type}</span><span className={`status ${item.status}`}>{experienceStatus[item.status] || item.status}</span></div>
                       <h3>{item.title}</h3>
                       <p>{item.summary}</p>
                       <div className="record-meta"><span>Agent {item.source_agent_id.slice(0, 8)}</span><span>v{item.version}</span><span>{item.evidence.length} 条证据引用</span><span>{new Date(item.created_at).toLocaleString()}</span></div>
-                    </Link>
+                    </button>
                   ))}
                 </div>
               ) : <div className="empty">当前筛选下没有可见经验。</div>}
@@ -237,7 +249,7 @@ export default function CapabilityEvolutionPage() {
 
         {selectedExperience && (
           <section className="detail">
-            <div className="detail-head"><div><div className="eyebrow">EXPERIENCE DETAIL</div><h2>{selectedExperience.title}</h2></div><Link href={`/capabilities?orgId=${orgId}`}>关闭详情</Link></div>
+            <div className="detail-head"><div><div className="eyebrow">EXPERIENCE DETAIL</div><h2>{selectedExperience.title}</h2></div><button onClick={() => { setSelectedExperienceId(""); setSelectedExperience(null); setSelectedAssessment(null); window.history.pushState(null, "", `/capabilities?orgId=${orgId}`); }}>关闭详情</button></div>
             <p>{selectedExperience.summary}</p>
             <div className="detail-grid">
               <span>状态：{experienceStatus[selectedExperience.status] || selectedExperience.status}</span>
@@ -274,7 +286,7 @@ export default function CapabilityEvolutionPage() {
         .filters label{display:flex;align-items:center;gap:8px;color:#66756a}
         .filters select{border:1px solid #e2e9e2;border-radius:7px;padding:7px 9px;background:#fff;color:#435348;font-size:11px}
         .record-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-        .record{display:block;text-decoration:none;color:inherit;border:1px solid #edf0ed;border-radius:10px;padding:14px;min-width:0}
+        .record{display:block;width:100%;text-align:left;text-decoration:none;color:inherit;border:1px solid #edf0ed;border-radius:10px;padding:14px;min-width:0;background:#fff}
         .record-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:#8c998f}
         .record h3{font-size:14px;margin:10px 0 6px;color:#33463a}
         .record p{font-size:11px;color:#78857b;line-height:1.6;margin:0 0 12px}
@@ -288,7 +300,7 @@ export default function CapabilityEvolutionPage() {
         .error{background:#fff4f1;color:#a34c3f;padding:10px 12px;border-radius:8px;font-size:11px;margin:12px 0}
         .detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
         .detail-head h2{font-size:18px;margin:7px 0}
-        .detail-head a{font-size:11px;color:#426b4c;text-decoration:none}
+        .detail-head button{font-size:11px;color:#426b4c;text-decoration:none;border:0;background:transparent;padding:4px}
         .detail>p{font-size:12px;color:#758279;line-height:1.7}
         .detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:14px 0;color:#758279;font-size:10px}
         .assessment{padding:10px;background:#f2f7f2;border-radius:8px;font-size:11px;color:#426b4c;margin:12px 0}
