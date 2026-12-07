@@ -3905,6 +3905,7 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         from orgos_api.skill_release_models import SkillRelease
         from orgos_api.skill_release_schemas import SkillReleasePrepare
         from orgos_api.skill_release_service import (
+            list_skill_releases,
             prepare_skill_release,
             verify_skill_release_integrity,
         )
@@ -3931,6 +3932,11 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
                 release_request,
             )
         assert release_replay.id == prepared_release.id
+        async with session_factory() as history_session:
+            history = await list_skill_releases(
+                history_session, organization_id, candidate_id
+            )
+        assert [item.id for item in history] == [prepared_release.id]
         assert prepared_release.status == "prepared"
         assert prepared_release.release_version == "1.0.0"
         assert prepared_release.package_hash
