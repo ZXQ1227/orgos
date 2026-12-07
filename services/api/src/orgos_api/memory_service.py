@@ -76,7 +76,10 @@ async def create_memory(
         raise HTTPException(404, "Agent not found.")
 
     if data.scope == "agent_private":
-        if not (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+        is_agent_execution = (
+            actor.get("actor_type") == "agent" or actor.get("delegation") is not None
+        )
+        if not is_agent_execution or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Agent-private Memory can only be written by its owning Agent.")
     elif data.scope == "user_private":
         if actor.get("actor_type", "human") != "human":
@@ -263,7 +266,9 @@ def _authorized_memory_statement(
             try:
                 current_run_id = UUID(delegation.get("run_id", ""))
             except (TypeError, ValueError):
-                raise HTTPException(403, "A valid Agent Run delegation is required for task Memory.")
+                raise HTTPException(
+                    403, "A valid Agent Run delegation is required for task Memory."
+                ) from None
             predicates.append(and_(
                 MemoryRecord.scope == "task_session",
                 MemoryRecord.task_id == task_id,
@@ -432,8 +437,11 @@ async def create_memory_grant(
         action="memory.access_granted",
         aggregate_type="memory",
         aggregate_id=memory_id,
-        payload={"grantee_agent_id": str(data.grantee_agent_id) if data.grantee_agent_id else None,
-                 "grantee_issuer": data.grantee_issuer, "expires_at": data.expires_at.isoformat() if data.expires_at else None},
+        payload={
+            "grantee_agent_id": str(data.grantee_agent_id) if data.grantee_agent_id else None,
+            "grantee_issuer": data.grantee_issuer,
+            "expires_at": data.expires_at.isoformat() if data.expires_at else None,
+        },
     ))
     await session.flush()
     return grant
@@ -516,7 +524,11 @@ async def revoke_experience_owner_binding(
             action="experience.owner_binding.revoked",
             aggregate_type="experience_owner_binding",
             aggregate_id=binding.id,
-            payload={"user_agent_id": str(binding.user_agent_id), "version": binding.version, "reason": reason.strip()},
+            payload={
+                "user_agent_id": str(binding.user_agent_id),
+                "version": binding.version,
+                "reason": reason.strip(),
+            },
         ))
     await session.flush()
     return binding
