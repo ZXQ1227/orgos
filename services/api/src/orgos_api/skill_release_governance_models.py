@@ -75,7 +75,14 @@ class SkillReleasePublicationApproval(Base):
             ondelete="RESTRICT",
             name="fk_skill_release_approvals_release",
         ),
+        ForeignKeyConstraint(
+            ["target_release_id", "organization_id"],
+            ["skill_releases.id", "skill_releases.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_release_approvals_target_release",
+        ),
         UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_approvals_idempotency"),
+        UniqueConstraint("id", "organization_id", name="uq_skill_release_approvals_id_org"),
         Index("ix_skill_release_approvals_scope", "organization_id", "release_id", "action", "consumed_at"),
     )
 
@@ -112,8 +119,8 @@ class SkillReleaseChannel(Base):
             name="fk_skill_release_channels_skill",
         ),
         ForeignKeyConstraint(
-            ["current_release_id", "organization_id"],
-            ["skill_releases.id", "skill_releases.organization_id"],
+            ["current_release_id", "organization_id", "skill_id"],
+            ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
             ondelete="RESTRICT",
             name="fk_skill_release_channels_current_release",
         ),
@@ -142,10 +149,28 @@ class SkillReleaseLifecycleEvent(Base):
         CheckConstraint("resulting_channel_version >= expected_channel_version",
                         name="ck_skill_release_lifecycle_events_channel_version"),
         ForeignKeyConstraint(
-            ["release_id", "organization_id"],
-            ["skill_releases.id", "skill_releases.organization_id"],
+            ["release_id", "organization_id", "skill_id"],
+            ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
             ondelete="RESTRICT",
             name="fk_skill_release_lifecycle_events_release",
+        ),
+        ForeignKeyConstraint(
+            ["previous_release_id", "organization_id", "skill_id"],
+            ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_release_lifecycle_events_previous_release",
+        ),
+        ForeignKeyConstraint(
+            ["replacement_release_id", "organization_id", "skill_id"],
+            ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_release_lifecycle_events_replacement_release",
+        ),
+        ForeignKeyConstraint(
+            ["approval_id", "organization_id"],
+            ["skill_release_publication_approvals.id", "skill_release_publication_approvals.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_release_lifecycle_events_approval",
         ),
         UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_lifecycle_events_idempotency"),
         Index("ix_skill_release_lifecycle_events_history", "organization_id", "release_id", "created_at"),
