@@ -323,12 +323,12 @@ Quality rules:
 ### P3.5 — Skill Release and Runtime integration
 
 **P3.5.1 Package and registry**
-- [ ] Define Skill package manifest schema, canonical hashing, package validation and compatibility rules.
-- [ ] Add immutable Skill, SkillRelease and release provenance records.
-- [ ] Add deterministic package builder from an approved Candidate revision.
-- [ ] Validate `SKILL.md` frontmatter, references, optional scripts, package size and forbidden content.
-- [ ] Sign or attest the exact package hash; store immutable package bytes in the selected artifact storage boundary.
-- [ ] Add release history and integrity verification.
+- [x] Define Skill package manifest schema, canonical hashing, package validation and compatibility rules.
+- [x] Add immutable Skill, SkillRelease and release provenance records.
+- [x] Add deterministic package builder from an approved Candidate revision.
+- [x] Validate `SKILL.md` frontmatter, references, optional scripts, package size and forbidden content.
+- [x] Sign or attest the exact package hash; store immutable package bytes in the selected artifact storage boundary.
+- [x] Add release history and integrity verification.
 
 **P3.5.2 Release governance**
 - [ ] Implement prepare, publish, deprecate and revoke commands.
