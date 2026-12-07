@@ -10,6 +10,7 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
     SkillReleaseGrantCreate,
     SkillReleasePublish,
+    SkillReleaseLifecycleCommand,
 )
 from pydantic import ValidationError
 
@@ -25,6 +26,8 @@ def test_governed_release_routes_are_registered_without_skill_execution_routes()
         in paths
     )
     assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/publish" in paths
+    assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/deprecate" in paths
+    assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/revoke" in paths
     assert "/api/v1/organizations/{organization_id}/skill-releases/{release_id}/lifecycle" in paths
     assert not any("/skill-releases/{release_id}/execute" in path for path in paths)
 
@@ -81,3 +84,37 @@ def test_governance_aggregates_have_required_idempotency_and_channel_constraints
     assert "uq_skill_release_lifecycle_events_idempotency" in {
         item.name for item in SkillReleaseLifecycleEvent.__table__.constraints
     }
+
+
+
+def test_lifecycle_command_requires_expected_state_reason_and_idempotency():
+    command = SkillReleaseLifecycleCommand(
+        expected_state="published",
+        reason="A successor Release replaces this version.",
+        idempotency_key="deprecate-release-001",
+    )
+    assert command.expected_state == "published"
+    with pytest.raises(ValidationError):
+        SkillReleaseLifecycleCommand(
+            expected_state="revoked",
+            reason=" ",
+            idempotency_key="revoke-release-001",
+        )
+
+
+def test_approval_schema_exposes_one_way_invalidation_evidence():
+    fields = SkillReleaseApprovalRead.model_fields
+    assert "invalidated_at" in fields
+    assert "invalidated_by_issuer" in fields
+    assert "invalidated_by_subject_id" in fields
+    assert "invalidation_reason" in fields
+
+
+def test_approval_model_has_mutually_exclusive_consumption_and_invalidation_guard():
+    approval_constraints = {
+        item.name for item in SkillReleasePublicationApproval.__table__.constraints
+    }
+    assert "ck_skill_release_approvals_consumption_or_invalidation" in approval_constraints
+    approval_columns = SkillReleasePublicationApproval.__table__.columns
+    assert not approval_columns["invalidated_at"].nullable
+    assert approval_columns["invalidated_at"].nullable
