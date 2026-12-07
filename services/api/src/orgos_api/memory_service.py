@@ -581,7 +581,7 @@ async def revoke_memory_grant(
         MemoryRecord.created_by_id == actor["sub"],
         MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
         MemoryRecord.owner_subject_id == actor["sub"],
-    ))
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Memory not found.")
     grant = await session.scalar(select(MemoryAccessGrant).where(
