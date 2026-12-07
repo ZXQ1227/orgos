@@ -3498,7 +3498,9 @@ async def test_postgres_memory_evidence_source_mutation_fails_runtime_context_cl
         token = current_actor_context.set(actor)
         try:
             async with session_factory() as reader:
-                refs = await verify_memory_evidence(reader, await reader.get(MemoryRecord, memory_id))
+                memory = await reader.get(MemoryRecord, memory_id)
+                assert memory is not None
+                refs = await verify_memory_evidence(reader, memory)
                 assert len(refs) == 1
 
             async with session_factory() as mutate_source:
