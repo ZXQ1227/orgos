@@ -92,7 +92,7 @@ async def create_release_grant(
     session: AsyncSession, organization_id: UUID, release_id: UUID, data: SkillReleaseGrantCreate
 ) -> SkillReleaseGovernanceGrant:
     issuer, subject = _human()
-    release = await _require_release(session, organization_id, release_id)
+    await _require_release(session, organization_id, release_id)
     if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
         raise HTTPException(409, "Governance grants can only be issued for a prepared Release.")
     if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
