@@ -1145,6 +1145,10 @@ class SkillCandidate(TimestampMixin, Base):
             name="ck_skill_candidates_status",
         ),
         CheckConstraint(
+            "superseded_by_candidate_id IS NULL OR superseded_by_candidate_id <> id",
+            name="ck_skill_candidates_successor_not_self",
+        ),
+        CheckConstraint(
             "length(trim(candidate_policy_version)) > 0 AND "
             "length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0",
             name="ck_skill_candidates_provenance_nonempty",
