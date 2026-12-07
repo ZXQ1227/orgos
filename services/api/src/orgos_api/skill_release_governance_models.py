@@ -3,8 +3,16 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKeyConstraint, Index, Integer, String,
-    Text, UniqueConstraint, Uuid, func,
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -232,7 +240,9 @@ class SkillReleaseLifecycleEvent(Base):
     release_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     previous_release_id: Mapped[UUID | None] = mapped_column(Uuid)
     replacement_release_id: Mapped[UUID | None] = mapped_column(Uuid)
-    channel: Mapped[str] = mapped_column(String(40), nullable=False, default="stable", server_default="stable")
+    channel: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="stable", server_default="stable"
+    )
     expected_channel_version: Mapped[int] = mapped_column(Integer, nullable=False)
     resulting_channel_version: Mapped[int] = mapped_column(Integer, nullable=False)
     actor_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -241,4 +251,6 @@ class SkillReleaseLifecycleEvent(Base):
     approval_id: Mapped[UUID | None] = mapped_column(Uuid)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
