@@ -55,3 +55,28 @@ def test_authorized_query_contains_scope_and_lifecycle_filters():
     assert "memory_records.status" in sql
     assert "memory_records.expires_at" in sql
     assert "memory_records.scope" in sql
+
+
+def test_human_principal_does_not_gain_agent_private_scope_from_agent_membership():
+    actor = {
+        "iss": "orgos", "sub": "human:alice", "actor_type": "human",
+        "agent_ids": [str(uuid4())],
+    }
+    statement = _authorized_memory_statement(uuid4(), actor, agent_id=None, task_id=None)
+    sql = str(statement)
+    assert "memory_records.scope" in sql
+    # The human branch is limited to user_private/org_shared plus explicit grants.
+    assert "agent_private" not in sql
+
+
+def test_delegated_agent_query_is_scoped_to_its_agent_and_active_lifecycle():
+    agent_id = uuid4()
+    actor = {
+        "iss": "orgos", "sub": "human:alice", "actor_type": "human",
+        "agent_ids": [str(agent_id)], "delegation": {"run_id": str(uuid4())},
+    }
+    statement = _authorized_memory_statement(uuid4(), actor, agent_id=agent_id, task_id=None)
+    sql = str(statement)
+    assert "memory_records.owner_agent_id" in sql
+    assert "memory_records.status" in sql
+    assert "memory_records.expires_at" in sql
