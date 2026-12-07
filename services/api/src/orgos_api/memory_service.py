@@ -607,37 +607,108 @@ async def revoke_memory_grant(
     return grant
 
 
-async def _validate_evidence_source(
+class MemoryEvidenceIntegrityError(HTTPException):
+    """Stable, non-disclosing failure for Memory evidence verification."""
+
+    def __init__(self, reason_code: str, status_code: int = 409):
+        self.reason_code = reason_code
+        super().__init__(status_code=status_code, detail="Memory evidence integrity verification failed.")
+
+
+async def _resolve_agent_run_evidence(
     session: AsyncSession, organization_id: UUID, owner_agent_id: UUID,
-    actor: dict, evidence,
-) -> None:
-    try:
-        source_id = UUID(evidence.source_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Evidence source_id must be a UUID.") from exc
-    if evidence.source_type == "agent_run":
-        source = await session.scalar(select(AgentRun).where(
-            AgentRun.id == source_id,
-            AgentRun.organization_id == organization_id,
-            AgentRun.agent_id == owner_agent_id,
-        ))
-        if source is None or source.action_hash != evidence.source_hash:
-            raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
-        return
+    source_id: UUID, source_hash: str,
+):
+    source = await session.scalar(select(AgentRun).where(
+        AgentRun.id == source_id,
+        AgentRun.organization_id == organization_id,
+        AgentRun.agent_id == owner_agent_id,
+    ))
+    if source is None:
+        raise MemoryEvidenceIntegrityError("missing")
+    if source.delegation_revoked_at is not None:
+        raise MemoryEvidenceIntegrityError("revoked")
+    if source.status != "completed":
+        raise MemoryEvidenceIntegrityError("source_not_finalized")
+    if source.action_hash != source_hash:
+        raise MemoryEvidenceIntegrityError("mismatch")
+    return source
+
+
+async def _resolve_experience_evidence(
+    session: AsyncSession, organization_id: UUID, owner_agent_id: UUID | None,
+    owner_issuer: str | None, owner_subject_id: str | None,
+    source_id: UUID, source_hash: str,
+):
     source = await session.scalar(select(Experience).where(
         Experience.id == source_id,
         Experience.organization_id == organization_id,
     ))
-    if source is None or source.content_hash != evidence.source_hash:
-        raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
+    if source is None:
+        raise MemoryEvidenceIntegrityError("missing")
+    if source.status != "accepted":
+        raise MemoryEvidenceIntegrityError("source_not_accepted")
+    if source.content_hash != source_hash:
+        raise MemoryEvidenceIntegrityError("mismatch")
+    if owner_agent_id is not None and source.source_agent_id != owner_agent_id:
+        raise MemoryEvidenceIntegrityError("out_of_scope")
+    if owner_issuer is not None and (
+        source.owner_issuer != owner_issuer or source.owner_subject_id != owner_subject_id
+    ):
+        raise MemoryEvidenceIntegrityError("out_of_scope")
+    return source
+
+
+_MEMORY_EVIDENCE_RESOLVERS = {
+    "agent_run": _resolve_agent_run_evidence,
+    "experience": _resolve_experience_evidence,
+}
+
+
+def _parse_memory_evidence_reference(source_type: str, source_id: str, source_hash: str) -> UUID:
+    if source_type not in _MEMORY_EVIDENCE_RESOLVERS:
+        raise MemoryEvidenceIntegrityError("unsupported_type", status_code=422)
+    if not isinstance(source_hash, str) or re.fullmatch(r"[0-9a-f]{64}", source_hash) is None:
+        raise MemoryEvidenceIntegrityError("malformed_reference", status_code=422)
+    try:
+        return UUID(source_id)
+    except (TypeError, ValueError, AttributeError):
+        raise MemoryEvidenceIntegrityError("malformed_reference", status_code=422) from None
+
+
+async def _validate_evidence_source(
+    session: AsyncSession, organization_id: UUID, owner_agent_id: UUID,
+    actor: dict, evidence,
+) -> None:
+    source_id = _parse_memory_evidence_reference(
+        evidence.source_type, evidence.source_id, evidence.source_hash
+    )
+    resolver = _MEMORY_EVIDENCE_RESOLVERS[evidence.source_type]
+    if evidence.source_type == "agent_run":
+        await resolver(
+            session, organization_id, owner_agent_id, source_id, evidence.source_hash
+        )
+        return
+    await resolver(
+        session, organization_id, owner_agent_id,
+        actor.get("iss", "orgos") if actor.get("actor_type", "human") == "human" else None,
+        actor.get("sub") if actor.get("actor_type", "human") == "human" else None,
+        source_id, evidence.source_hash,
+    )
+    source = await session.scalar(select(Experience).where(
+        Experience.id == source_id,
+        Experience.organization_id == organization_id,
+    ))
     if actor.get("actor_type", "human") == "human":
         if source.owner_issuer != actor.get("iss", "orgos") or source.owner_subject_id != actor["sub"]:
-            raise HTTPException(404, "Evidence source not found.")
+            raise MemoryEvidenceIntegrityError("out_of_scope")
     elif source.source_agent_id != owner_agent_id:
-        raise HTTPException(404, "Evidence source not found.")
+        raise MemoryEvidenceIntegrityError("out_of_scope")
 
 
-async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> list[MemoryEvidenceRef]:
+async def verify_memory_evidence(
+    session: AsyncSession, item: MemoryRecord
+) -> list[MemoryEvidenceRef]:
     actor = _actor()
     owns_memory = (
         actor.get("delegation") is None
@@ -648,42 +719,31 @@ async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> l
         (actor.get("actor_type") == "agent" or actor.get("delegation") is not None)
         and str(item.owner_agent_id) in actor.get("agent_ids", [])
     )
-    # Evidence integrity is a read prerequisite for every authorized principal,
-    # including grantees. Ownership controls disclosure of reference metadata, not
-    # whether the underlying provenance is validated.
-    refs = await session.scalars(select(MemoryEvidenceRef).where(
-        MemoryEvidenceRef.memory_id == item.id,
-        MemoryEvidenceRef.organization_id == item.organization_id,
-    ).order_by(MemoryEvidenceRef.created_at, MemoryEvidenceRef.id))
-    rows = list(refs.all())
-    for evidence in rows:
-        try:
-            source_id = UUID(evidence.source_id)
-        except ValueError as exc:
-            raise HTTPException(409, "Memory evidence reference is invalid.") from exc
-        if evidence.source_type == "agent_run":
-            source = await session.scalar(select(AgentRun).where(
-                AgentRun.id == source_id,
-                AgentRun.organization_id == item.organization_id,
-                AgentRun.agent_id == item.owner_agent_id,
-            ))
-            valid = source is not None and source.action_hash == evidence.source_hash
-        else:
-            source = await session.scalar(select(Experience).where(
-                Experience.id == source_id,
-                Experience.organization_id == item.organization_id,
-            ))
-            valid = (
-                source is not None
-                and source.content_hash == evidence.source_hash
-                and (
-                    (item.owner_issuer is not None
-                     and source.owner_issuer == item.owner_issuer
-                     and source.owner_subject_id == item.owner_subject_id)
-                    or (item.owner_agent_id is not None
-                        and source.source_agent_id == item.owner_agent_id)
-                )
+    try:
+        refs = await session.scalars(select(MemoryEvidenceRef).where(
+            MemoryEvidenceRef.memory_id == item.id,
+            MemoryEvidenceRef.organization_id == item.organization_id,
+        ).order_by(MemoryEvidenceRef.created_at, MemoryEvidenceRef.id))
+        rows = list(refs.all())
+        for evidence in rows:
+            source_id = _parse_memory_evidence_reference(
+                evidence.source_type, evidence.source_id, evidence.source_hash
             )
-        if not valid:
-            raise HTTPException(409, "Memory evidence is unavailable or has changed.")
-    return rows if owns_memory else []
+            resolver = _MEMORY_EVIDENCE_RESOLVERS[evidence.source_type]
+            if evidence.source_type == "agent_run":
+                await resolver(
+                    session, item.organization_id, item.owner_agent_id,
+                    source_id, evidence.source_hash,
+                )
+            else:
+                await resolver(
+                    session, item.organization_id, item.owner_agent_id,
+                    item.owner_issuer, item.owner_subject_id,
+                    source_id, evidence.source_hash,
+                )
+        return rows if owns_memory else []
+    except MemoryEvidenceIntegrityError:
+        raise
+    except Exception as exc:
+        # Resolver/database surprises are never interpreted as a successful verification.
+        raise MemoryEvidenceIntegrityError("resolver_error", status_code=503) from exc
