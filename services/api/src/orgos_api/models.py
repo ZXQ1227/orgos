@@ -1663,7 +1663,7 @@ class SkillCandidateEvaluation(Base):
                 "skill_candidate_revisions.candidate_id",
                 "skill_candidate_revisions.revision",
             ],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skill_candidate_evaluations_revision",
         ),
         UniqueConstraint(
