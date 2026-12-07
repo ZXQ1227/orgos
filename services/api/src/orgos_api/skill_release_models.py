@@ -38,7 +38,7 @@ class Skill(Base):
         ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skills_candidate_owner",
         ),
         UniqueConstraint("organization_id", "candidate_id", name="uq_skills_candidate"),
