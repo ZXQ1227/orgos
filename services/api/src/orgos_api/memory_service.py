@@ -203,17 +203,15 @@ def _authorized_memory_statement(
         ))
         predicates.append(and_(
             MemoryRecord.scope == "user_private",
+            exists(select(1).where(
+                ExperienceOwnerBinding.organization_id == organization_id,
+                ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
+                ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
+                ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
+                ExperienceOwnerBinding.status == "active",
+            )),
             or_(
-                and_(
-                    MemoryRecord.owner_agent_id.in_(agent_ids),
-                    exists(select(1).where(
-                        ExperienceOwnerBinding.organization_id == organization_id,
-                        ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
-                        ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
-                        ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
-                        ExperienceOwnerBinding.status == "active",
-                    )),
-                ),
+                MemoryRecord.owner_agent_id.in_(agent_ids),
                 exists(select(1).where(
                     MemoryAccessGrant.organization_id == organization_id,
                     MemoryAccessGrant.memory_id == MemoryRecord.id,
