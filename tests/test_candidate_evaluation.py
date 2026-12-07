@@ -189,8 +189,8 @@ def test_evaluator_handles_malformed_nested_json_without_running_it():
 
 
 def test_evaluation_models_have_fenced_and_immutable_result_constraints():
-    from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index
     from orgos_api.models import SkillCandidateEvaluation, SkillCandidateEvaluationCheck
+    from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index
 
     evaluation_checks = {
         item.name: str(item.sqltext)
