@@ -99,6 +99,12 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "POST", "/api/v1/organizations/abc/skill-releases/release/publish"
     ) == "skill_release.publish"
     assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/deprecate"
+    ) == "skill_release.deprecate"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/revoke"
+    ) == "skill_release.revoke"
+    assert permission_for_request(
         "GET", "/api/v1/organizations/abc/skill-releases/release/channels/stable"
     ) == "org.read"
     assert permission_for_request(
