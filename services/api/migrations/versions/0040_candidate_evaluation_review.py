@@ -153,11 +153,11 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE FUNCTION prevent_candidate_evaluation_review_update()
-        RETURNS trigger AS $
+        RETURNS trigger AS $candidate_review$
         BEGIN
             RAISE EXCEPTION 'Candidate Evaluation report and review records are immutable';
         END;
-        $$ LANGUAGE plpgsql
+        $candidate_review$ LANGUAGE plpgsql
         """
     )
     for table, trigger in (
