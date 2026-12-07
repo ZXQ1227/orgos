@@ -81,10 +81,14 @@ def verify_skill_release_integrity(release: SkillRelease) -> None:
                 "decision": "approved_for_release",
             },
         }
+        if not isinstance(release.manifest_json, dict):
+            raise ValueError("Manifest must be an object.")
         for key, expected in expected_bindings.items():
             actual = release.manifest_json.get(key)
             if isinstance(expected, dict):
-                if any(actual.get(field) != value for field, value in expected.items()):
+                if not isinstance(actual, dict) or any(
+                    actual.get(field) != value for field, value in expected.items()
+                ):
                     raise ValueError(f"Manifest {key} binding mismatch.")
             elif actual != expected:
                 raise ValueError(f"Manifest {key} binding mismatch.")
@@ -286,8 +290,9 @@ async def prepare_skill_release(
     release_id = uuid4()
     release_version = f"1.{revision.revision - 1}.0"
     prepared_at = datetime.now(UTC)
-    manifest, manifest_hash, package_bytes, package_hash = build_release_package(
-        proposal=revision.proposal_json,
+    try:
+        manifest, manifest_hash, package_bytes, package_hash = build_release_package(
+            proposal=revision.proposal_json,
         skill_id=skill.id,
         release_id=release_id,
         release_version=release_version,
@@ -308,8 +313,10 @@ async def prepare_skill_release(
         reviewer_subject_id=review.reviewer_subject_id,
         prepared_by_issuer=issuer,
         prepared_by_subject_id=subject,
-        prepared_at=prepared_at,
-    )
+            prepared_at=prepared_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "Candidate cannot be packaged under Skill package schema v1.") from exc
     release = SkillRelease(
         id=release_id,
         organization_id=organization_id,
