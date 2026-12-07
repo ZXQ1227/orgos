@@ -103,6 +103,21 @@ class SkillReleasePublicationApproval(Base):
             name="ck_skill_release_approvals_consumption_identity",
         ),
         CheckConstraint("expires_at > created_at", name="ck_skill_release_approvals_expiry"),
+        CheckConstraint(
+            "(consumed_at IS NULL AND consumed_by_issuer IS NULL AND consumed_by_subject_id IS NULL "
+            "AND invalidated_at IS NULL AND invalidated_by_issuer IS NULL "
+            "AND invalidated_by_subject_id IS NULL AND invalidation_reason IS NULL) OR "
+            "(consumed_at IS NOT NULL AND consumed_by_issuer IS NOT NULL "
+            "AND consumed_by_subject_id IS NOT NULL AND invalidated_at IS NULL "
+            "AND invalidated_by_issuer IS NULL AND invalidated_by_subject_id IS NULL "
+            "AND invalidation_reason IS NULL) OR "
+            "(consumed_at IS NULL AND consumed_by_issuer IS NULL AND consumed_by_subject_id IS NULL "
+            "AND invalidated_at IS NOT NULL AND invalidated_by_issuer IS NOT NULL "
+            "AND invalidated_by_subject_id IS NOT NULL AND length(trim(invalidated_by_issuer)) > 0 "
+            "AND length(trim(invalidated_by_subject_id)) > 0 AND invalidation_reason IS NOT NULL "
+            "AND length(trim(invalidation_reason)) > 0)",
+            name="ck_skill_release_approvals_consumption_or_invalidation",
+        ),
         ForeignKeyConstraint(
             ["release_id", "organization_id"],
             ["skill_releases.id", "skill_releases.organization_id"],
@@ -144,6 +159,10 @@ class SkillReleasePublicationApproval(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_by_issuer: Mapped[str | None] = mapped_column(String(120))
     consumed_by_subject_id: Mapped[str | None] = mapped_column(String(200))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_by_issuer: Mapped[str | None] = mapped_column(String(120))
+    invalidated_by_subject_id: Mapped[str | None] = mapped_column(String(200))
+    invalidation_reason: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
 
 
