@@ -11,6 +11,7 @@ from orgos_api.skill_release_governance_service import (
     approve_release_publication,
     create_release_grant,
     deprecate_skill_release,
+    get_release_lifecycle_state,
     list_release_grants,
     list_release_lifecycle_events,
     publish_skill_release,
@@ -66,7 +67,12 @@ async def get_skill_release_history(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await list_skill_releases(session, organization_id, candidate_id, limit)
+    releases = await list_skill_releases(session, organization_id, candidate_id, limit)
+    result = []
+    for release in releases:
+        state = await get_release_lifecycle_state(session, organization_id, release.id)
+        result.append(SkillReleaseRead.model_validate(release).model_copy(update={"lifecycle_state": state}))
+    return result
 
 
 @router.get(
@@ -78,7 +84,9 @@ async def get_skill_release_metadata(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await get_skill_release(session, organization_id, candidate_id, release_id)
+    release = await get_skill_release(session, organization_id, candidate_id, release_id)
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    return SkillReleaseRead.model_validate(release).model_copy(update={"lifecycle_state": state})
 
 
 @router.get(
@@ -166,7 +174,11 @@ async def post_publish_skill_release(
     event, channel = await publish_skill_release(session, organization_id, release_id, data)
     return SkillReleasePublishResult(
         event_id=event.id, release_id=event.release_id, release_hash=event.release_hash,
-        event_type="published", channel=channel, approval_id=event.approval_id,
+        event_type="published",
+        channel=SkillReleaseChannelRead.model_validate(channel).model_copy(
+            update={"current_release_lifecycle_state": "published"}
+        ),
+        approval_id=event.approval_id,
     )
 
 
@@ -222,7 +234,12 @@ async def get_skill_release_channel(
     if row is None:
         from fastapi import HTTPException
         raise HTTPException(404, "Release Channel not found.")
-    return row
+    state = None
+    if row.current_release_id is not None:
+        state = await get_release_lifecycle_state(session, organization_id, row.current_release_id)
+    return SkillReleaseChannelRead.model_validate(row).model_copy(
+        update={"current_release_lifecycle_state": state}
+    )
 
 
 async def get_release_for_channel(session: AsyncSession, organization_id: UUID, release_id: UUID):
