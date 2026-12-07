@@ -63,6 +63,13 @@ class CandidateDecisionView(BaseModel):
 
 
 class CandidateDetail(CandidateListItem):
+    source_experience_version: int
+    source_content_hash: str
+    source_occurrence_set_hash: str
+    source_assessment_hash: str
+    source_assessment_schema_version: int
+    source_scoring_policy_version: str
+    source_integrity_status: str
     decisions: list[CandidateDecisionView]
 
 
@@ -223,6 +230,13 @@ async def get_skill_candidate(
     item = _list_item(candidate, revision)
     return CandidateDetail(
         **item.model_dump(),
+        source_experience_version=candidate.source_experience_version,
+        source_content_hash=candidate.source_content_hash,
+        source_occurrence_set_hash=candidate.source_occurrence_set_hash,
+        source_assessment_hash=candidate.source_assessment_hash,
+        source_assessment_schema_version=candidate.source_assessment_schema_version,
+        source_scoring_policy_version=candidate.source_scoring_policy_version,
+        source_integrity_status=candidate.source_integrity_status,
         decisions=[CandidateDecisionView.model_validate(row) for row in decisions.all()],
     )
 
