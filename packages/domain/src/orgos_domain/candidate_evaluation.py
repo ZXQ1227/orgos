@@ -118,14 +118,14 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(field, dict) and isinstance(field.get("name"), str)
     ] if isinstance(output_fields, list) else []
     input_types_valid = inputs_valid and all(
-        field.get("data_type") in _ALLOWED_DATA_TYPES for field in inputs
+        isinstance(field.get("data_type"), str) and field.get("data_type") in _ALLOWED_DATA_TYPES for field in inputs
     )
     output_types_valid = output_fields_valid and all(
-        field.get("data_type") in _ALLOWED_DATA_TYPES for field in output_fields
+        isinstance(field.get("data_type"), str) and field.get("data_type") in _ALLOWED_DATA_TYPES for field in output_fields
     )
     output_format = output.get("format") if isinstance(output, dict) else None
     output_contract_valid = (
-        output_format in {"json", "text", "markdown"}
+        isinstance(output_format, str) and output_format in {"json", "text", "markdown"}
         and len(output_names) == len(set(output_names))
         and output_types_valid
         and ((output_format == "json" and bool(output_fields)) or
@@ -137,6 +137,7 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         and bool(step_list)
         and all(
             isinstance(step, dict)
+            and isinstance(step.get("kind"), str)
             and step.get("kind") in _ALLOWED_STEP_KINDS
             and isinstance(step.get("description"), str)
             and bool(step["description"].strip())
