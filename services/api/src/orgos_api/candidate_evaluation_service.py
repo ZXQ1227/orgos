@@ -119,6 +119,10 @@ async def create_candidate_evaluation(
         await _verify_candidate_source(session, candidate)
     except HTTPException as exc:
         await session.rollback()
+        if exc.status_code >= 500:
+            raise HTTPException(
+                503, "Candidate source integrity verification is temporarily unavailable."
+            ) from exc
         raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
 
     evaluation = SkillCandidateEvaluation(
@@ -368,6 +372,7 @@ async def _persist_result(
     generation: int,
     result: dict,
 ) -> None:
+    source_unavailable = False
     async with factory() as session:
         evaluation = await _lease_owned(session, evaluation_id, worker_id, generation)
         if evaluation is None:
@@ -403,36 +408,45 @@ async def _persist_result(
             return
         try:
             await _verify_candidate_source(session, candidate)
-        except HTTPException:
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                await session.rollback()
+                source_unavailable = True
+            else:
+                await _terminalize(
+                    session, evaluation, "invalidated",
+                    {"reason_code": "candidate_source_integrity_drift"},
+                )
+                return
+        if not source_unavailable:
+            if (
+                result.get("suite_version") != evaluation.suite_version
+                or result.get("suite_hash") != evaluation.suite_hash
+                or result.get("fixture_set_hash") != evaluation.fixture_set_hash
+                or result.get("status") not in {"passed", "failed"}
+                or not isinstance(result.get("checks"), list)
+            ):
+                await _terminalize(
+                    session, evaluation, "inconclusive",
+                    {"reason_code": "sandbox_result_contract_mismatch"},
+                )
+                return
             await _terminalize(
-                session, evaluation, "invalidated",
-                {"reason_code": "candidate_source_integrity_drift"},
+                session,
+                evaluation,
+                result["status"],
+                {
+                    "suite_version": result["suite_version"],
+                    "suite_hash": result["suite_hash"],
+                    "fixture_set_hash": result["fixture_set_hash"],
+                    "fixture_count": result.get("fixture_count", 0),
+                    "checks": result["checks"],
+                },
+                result["checks"],
             )
-            return
-        if (
-            result.get("suite_version") != evaluation.suite_version
-            or result.get("suite_hash") != evaluation.suite_hash
-            or result.get("fixture_set_hash") != evaluation.fixture_set_hash
-            or result.get("status") not in {"passed", "failed"}
-            or not isinstance(result.get("checks"), list)
-        ):
-            await _terminalize(
-                session, evaluation, "inconclusive",
-                {"reason_code": "sandbox_result_contract_mismatch"},
-            )
-            return
-        await _terminalize(
-            session,
-            evaluation,
-            result["status"],
-            {
-                "suite_version": result["suite_version"],
-                "suite_hash": result["suite_hash"],
-                "fixture_set_hash": result["fixture_set_hash"],
-                "fixture_count": result.get("fixture_count", 0),
-                "checks": result["checks"],
-            },
-            result["checks"],
+    if source_unavailable:
+        await _retry_or_finish(
+            factory, evaluation_id, worker_id, generation, "source_verification_unavailable"
         )
 
 
@@ -472,6 +486,7 @@ async def _retry_or_finish(
 async def run_candidate_evaluation(
     factory, evaluation_id: UUID, worker_id: str, generation: int
 ) -> None:
+    source_unavailable = False
     async with factory() as session:
         evaluation = await _lease_owned(session, evaluation_id, worker_id, generation)
         if evaluation is None:
@@ -506,32 +521,39 @@ async def run_candidate_evaluation(
             return
         try:
             await _verify_candidate_source(session, candidate)
-        except HTTPException:
-            await _terminalize(
-                session, evaluation, "invalidated",
-                {"reason_code": "candidate_source_integrity_drift"},
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                await session.rollback()
+                source_unavailable = True
+            else:
+                await _terminalize(
+                    session, evaluation, "invalidated",
+                    {"reason_code": "candidate_source_integrity_drift"},
+                )
+                return
+        if not source_unavailable:
+            payload = {
+                "proposal": build_evaluation_projection(revision.proposal_json),
+                "suite": SUITE_DEFINITION,
+            }
+            evaluation_context = SimpleNamespace(
+                id=evaluation.id,
+                organization_id=evaluation.organization_id,
+                candidate_id=evaluation.candidate_id,
+                candidate_revision=evaluation.candidate_revision,
+                candidate_content_hash=evaluation.candidate_content_hash,
+                suite_version=evaluation.suite_version,
+                suite_hash=evaluation.suite_hash,
             )
-            return
-        payload = {
-            "proposal": build_evaluation_projection(revision.proposal_json),
-            "suite": SUITE_DEFINITION,
-        }
-        evaluation_context = SimpleNamespace(
-            id=evaluation.id,
-            organization_id=evaluation.organization_id,
-            candidate_id=evaluation.candidate_id,
-            candidate_revision=evaluation.candidate_revision,
-            candidate_content_hash=evaluation.candidate_content_hash,
-            suite_version=evaluation.suite_version,
-            suite_hash=evaluation.suite_hash,
-        )
-        await session.rollback()
+            await session.rollback()
 
-    try:
-        result = await evaluate_in_sandbox(
-            evaluation_context,
-            payload,
+    if source_unavailable:
+        await _retry_or_finish(
+            factory, evaluation_id, worker_id, generation, "source_verification_unavailable"
         )
+        return
+    try:
+        result = await evaluate_in_sandbox(evaluation_context, payload)
     except Exception:
         await _retry_or_finish(
             factory, evaluation_id, worker_id, generation, "sandbox_unavailable_or_invalid"
