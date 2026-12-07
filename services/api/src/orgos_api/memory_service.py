@@ -78,10 +78,10 @@ async def create_memory(
         if binding is None:
             raise HTTPException(409, "An active user_agent ownership binding is required.")
     elif data.scope == "org_shared":
-        if actor.get("actor_type", "human") != "human":
+        if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
             raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
     elif data.scope == "task_session":
-        if actor.get("actor_type") != "agent" or str(data.owner_agent_id) not in actor.get("agent_ids", []):
+        if not (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Task-session Memory requires the executing Agent identity.")
         task = await session.scalar(select(Task).where(
             Task.id == data.task_id, Task.organization_id == organization_id
@@ -90,6 +90,16 @@ async def create_memory(
             raise HTTPException(404, "Task not found.")
         if task.owner_agent_id is not None and task.owner_agent_id != data.owner_agent_id:
             raise HTTPException(404, "Task not found.")
+        delegation = actor.get("delegation")
+        if delegation is not None:
+            run = await session.scalar(select(AgentRun).where(
+                AgentRun.id == UUID(delegation.get("run_id", "")),
+                AgentRun.organization_id == organization_id,
+                AgentRun.task_id == data.task_id,
+                AgentRun.agent_id == data.owner_agent_id,
+            ))
+            if run is None:
+                raise HTTPException(404, "Task execution context not found.")
         if data.expires_at <= datetime.now(UTC):
             raise HTTPException(422, "Task-session Memory expiry must be in the future.")
 
@@ -158,7 +168,7 @@ def _authorized_memory_statement(
         agent_ids = [agent_id]
 
     predicates = []
-    if actor.get("actor_type") == "human":
+    if actor.get("actor_type") == "human" and actor.get("delegation") is None:
         predicates.append(and_(
             MemoryRecord.scope == "user_private",
             MemoryRecord.owner_issuer == issuer,
@@ -387,7 +397,9 @@ async def create_experience_owner_binding(session: AsyncSession, organization_id
     return binding
 
 
-async def revoke_experience_owner_binding(session: AsyncSession, organization_id: UUID):
+async def revoke_experience_owner_binding(
+    session: AsyncSession, organization_id: UUID, expected_version: int, reason: str
+):
     actor = _actor()
     if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Only the human principal can revoke a user_agent binding.")
@@ -398,6 +410,8 @@ async def revoke_experience_owner_binding(session: AsyncSession, organization_id
     ).with_for_update())
     if binding is None:
         raise HTTPException(404, "Ownership binding not found.")
+    if binding.version != expected_version:
+        raise HTTPException(409, "Experience owner binding version conflict.")
     if binding.status != "revoked":
         binding.status = "revoked"
         binding.version += 1
@@ -409,7 +423,7 @@ async def revoke_experience_owner_binding(session: AsyncSession, organization_id
             action="experience.owner_binding.revoked",
             aggregate_type="experience_owner_binding",
             aggregate_id=binding.id,
-            payload={"user_agent_id": str(binding.user_agent_id), "version": binding.version},
+            payload={"user_agent_id": str(binding.user_agent_id), "version": binding.version, "reason": reason.strip()},
         ))
     await session.flush()
     return binding
@@ -483,6 +497,18 @@ async def _validate_evidence_source(
 
 
 async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> list[MemoryEvidenceRef]:
+    actor = _actor()
+    owns_memory = (
+        actor.get("delegation") is None
+        and actor.get("actor_type", "human") == "human"
+        and item.owner_issuer == actor.get("iss", "orgos")
+        and item.owner_subject_id == actor["sub"]
+    ) or (
+        (actor.get("actor_type") == "agent" or actor.get("delegation") is not None)
+        and str(item.owner_agent_id) in actor.get("agent_ids", [])
+    )
+    if not owns_memory:
+        return []
     refs = await session.scalars(select(MemoryEvidenceRef).where(
         MemoryEvidenceRef.memory_id == item.id,
         MemoryEvidenceRef.organization_id == item.organization_id,
@@ -505,7 +531,17 @@ async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> l
                 Experience.id == source_id,
                 Experience.organization_id == item.organization_id,
             ))
-            valid = source is not None and source.content_hash == evidence.source_hash
+            valid = (
+                source is not None
+                and source.content_hash == evidence.source_hash
+                and (
+                    (item.owner_issuer is not None
+                     and source.owner_issuer == item.owner_issuer
+                     and source.owner_subject_id == item.owner_subject_id)
+                    or (item.owner_agent_id is not None
+                        and source.source_agent_id == item.owner_agent_id)
+                )
+            )
         if not valid:
             raise HTTPException(409, "Memory evidence is unavailable or has changed.")
     return rows
