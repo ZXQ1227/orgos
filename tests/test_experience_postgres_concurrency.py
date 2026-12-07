@@ -3812,6 +3812,90 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
                     .values(status="failed")
                 )
             await verify.rollback()
+
+        from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
+        from orgos_api.candidate_review_service import (
+            create_evaluation_review,
+            get_or_create_evaluation_report,
+        )
+        from orgos_api.models import SkillCandidateReviewGrant
+
+        async with session_factory() as report_session:
+            report = await get_or_create_evaluation_report(
+                report_session, organization_id, candidate_id, evaluation_id
+            )
+        assert report.report_hash
+        assert report.report_json["source_provenance"]["experience_version"] == 1
+        assert report.report_json["revision_diff"]["target_revision"] == 1
+
+        reviewer_subject_id = f"human:final-reviewer-{uuid4().hex}"
+        async with session_factory() as grant_session:
+            grant_session.add(SkillCandidateReviewGrant(
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                owner_issuer="orgos",
+                owner_subject_id=owner_subject_id,
+                reviewer_issuer="orgos",
+                reviewer_subject_id=reviewer_subject_id,
+                status="active",
+            ))
+            await grant_session.commit()
+
+        reviewer_token = current_actor_context.set({
+            "iss": "orgos",
+            "sub": reviewer_subject_id,
+            "actor_type": "human",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(agent_id)],
+            "permissions": ["experience.candidate.read"],
+        })
+        try:
+            async with session_factory() as review_session:
+                decision = await create_evaluation_review(
+                    review_session,
+                    organization_id,
+                    candidate_id,
+                    evaluation_id,
+                    CandidateEvaluationReviewCreate(
+                        decision="approved_for_release",
+                        expected_revision=1,
+                        expected_report_hash=report.report_hash,
+                        idempotency_key=f"candidate-final-review-{uuid4().hex}",
+                    ),
+                )
+            assert decision.decision == "approved_for_release"
+            assert decision.report_hash == report.report_hash
+            async with session_factory() as verify:
+                with pytest.raises(DBAPIError):
+                    await verify.execute(
+                        update(SkillCandidateEvaluationReport)
+                        .where(SkillCandidateEvaluationReport.id == report.id)
+                        .values(report_json={"tampered": True})
+                    )
+                await verify.rollback()
+                with pytest.raises(DBAPIError):
+                    await verify.execute(
+                        update(SkillCandidateEvaluationReview)
+                        .where(SkillCandidateEvaluationReview.id == decision.id)
+                        .values(decision="rejected")
+                    )
+                await verify.rollback()
+        finally:
+            current_actor_context.reset(reviewer_token)
+
+        from fastapi import HTTPException
+        async with session_factory() as owner_session:
+            with pytest.raises(HTTPException) as blocked:
+                await create_candidate_evaluation(
+                    owner_session,
+                    organization_id,
+                    candidate_id,
+                    CandidateEvaluationCreate(
+                        idempotency_key=f"candidate-evaluation-after-final-{uuid4().hex}",
+                        expected_revision=1,
+                    ),
+                )
+            assert blocked.value.status_code == 409
     finally:
         current_actor_context.reset(actor_token)
         async with session_factory() as cleanup:
