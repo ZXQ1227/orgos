@@ -159,7 +159,9 @@ class SkillRelease(Base):
     report_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     review_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     release_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    status: Mapped[str] = mapped_column(String(24), default="prepared", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="prepared", server_default="prepared", nullable=False
+    )
     manifest_schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
     manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
