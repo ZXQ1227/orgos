@@ -143,6 +143,7 @@ class SkillRelease(Base):
         UniqueConstraint("candidate_id", "candidate_revision", name="uq_skill_releases_candidate_revision"),
         UniqueConstraint("skill_id", "release_version", name="uq_skill_releases_version"),
         UniqueConstraint("id", "organization_id", name="uq_skill_releases_id_org"),
+        UniqueConstraint("id", "organization_id", "skill_id", name="uq_skill_releases_id_org_skill"),
         Index(
             "ix_skill_releases_org_skill_status",
             "organization_id", "skill_id", "status",
