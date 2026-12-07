@@ -109,10 +109,11 @@ async def test_exhausted_crash_recovery_becomes_inconclusive_with_audit():
 
 
 @pytest.mark.asyncio
-async def test_sandbox_failure_retries_then_ends_inconclusive(monkeypatch):
+async def test_sandbox_failure_retries_then_ends_inconclusive():
     from orgos_api.candidate_evaluation_service import _retry_or_finish
 
     evaluation = _expired_evaluation(attempt_count=2, max_attempts=3)
+    evaluation.lease_expires_at = datetime.now(UTC) + timedelta(seconds=30)
     session = FakeSession(evaluation)
     factory = FakeFactory(session)
 
