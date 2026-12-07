@@ -1,12 +1,19 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CandidateEvaluationCreate(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=160)
     expected_revision: int = Field(ge=1)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def require_canonical_idempotency_key(cls, value: str) -> str:
+        if value.strip() != value:
+            raise ValueError("Idempotency key must not contain surrounding whitespace.")
+        return value
 
 
 class CandidateEvaluationRead(BaseModel):
