@@ -44,6 +44,17 @@ def _json_diff(before, after, path="$"):
             else:
                 changes.extend(_json_diff(before[key], after[key], child))
         return changes
+    if isinstance(before, list) and isinstance(after, list):
+        changes = []
+        for index in range(max(len(before), len(after))):
+            child = f"{path}[{index}]"
+            if index >= len(before):
+                changes.append({"path": child, "change": "added", "after": after[index]})
+            elif index >= len(after):
+                changes.append({"path": child, "change": "removed", "before": before[index]})
+            else:
+                changes.extend(_json_diff(before[index], after[index], child))
+        return changes
     if before != after:
         return [{"path": path, "change": "changed", "before": before, "after": after}]
     return []
@@ -131,6 +142,17 @@ async def get_or_create_evaluation_report(
             "revision_id": str(revision.id),
             "revision": revision.revision,
             "content_hash": revision.content_hash,
+        },
+        "source_provenance": {
+            "experience_id": str(candidate.experience_id),
+            "experience_version": candidate.source_experience_version,
+            "experience_content_hash": candidate.source_content_hash,
+            "occurrence_set_hash": candidate.source_occurrence_set_hash,
+            "assessment_id": str(candidate.assessment_id),
+            "assessment_hash": candidate.source_assessment_hash,
+            "assessment_schema_version": candidate.source_assessment_schema_version,
+            "scoring_policy_version": candidate.source_scoring_policy_version,
+            "candidate_policy_version": candidate.candidate_policy_version,
         },
         "checks": checks,
         "summary": {
