@@ -412,3 +412,16 @@ async def list_release_grants(
         ).order_by(SkillReleaseGovernanceGrant.created_at.desc())
     )
     return list(rows.all())
+
+
+async def list_release_lifecycle_events(
+    session: AsyncSession, organization_id: UUID, release_id: UUID
+) -> list[SkillReleaseLifecycleEvent]:
+    await _require_release(session, organization_id, release_id)
+    rows = await session.scalars(
+        select(SkillReleaseLifecycleEvent).where(
+            SkillReleaseLifecycleEvent.organization_id == organization_id,
+            SkillReleaseLifecycleEvent.release_id == release_id,
+        ).order_by(SkillReleaseLifecycleEvent.created_at.asc(), SkillReleaseLifecycleEvent.id.asc())
+    )
+    return list(rows.all())
