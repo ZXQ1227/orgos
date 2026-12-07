@@ -1767,3 +1767,4 @@ class SkillCandidateEvaluationCheck(Base):
 
 # Import the separately maintained review aggregates after Base and core models exist.
 import orgos_api.candidate_review_models  # noqa: E402, F401
+import orgos_api.skill_release_models  # noqa: E402, F401
