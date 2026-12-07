@@ -135,3 +135,28 @@ class SkillReleasePublishResult(BaseModel):
     event_type: Literal["published"]
     channel: SkillReleaseChannelRead
     approval_id: UUID
+
+
+class SkillReleaseLifecycleEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    skill_id: UUID
+    release_id: UUID
+    event_type: Literal["publication_approved", "published", "deprecated", "revoked", "rollback"]
+    from_state: str | None
+    to_state: str
+    release_hash: str
+    previous_release_id: UUID | None
+    replacement_release_id: UUID | None
+    channel: str
+    expected_channel_version: int
+    resulting_channel_version: int
+    actor_issuer: str
+    actor_subject_hash: str
+    reason: str | None
+    approval_id: UUID | None
+    idempotency_key: str
+    request_hash: str
+    created_at: datetime
