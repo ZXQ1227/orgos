@@ -43,6 +43,10 @@ class SkillReleaseGovernanceGrant(Base):
             ondelete="CASCADE",
             name="fk_skill_release_governance_grants_release",
         ),
+        ForeignKeyConstraint(
+            ["organization_id"], ["organizations.id"], ondelete="CASCADE",
+            name="fk_skill_release_governance_grants_org",
+        ),
         UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_governance_grants_idempotency"),
         Index(
             "ix_skill_release_governance_grants_active",
@@ -73,8 +77,9 @@ class SkillReleasePublicationApproval(Base):
     __tablename__ = "skill_release_publication_approvals"
     __table_args__ = (
         CheckConstraint("action IN ('publish', 'rollback')", name="ck_skill_release_approvals_action"),
-        CheckConstraint("length(release_hash) = 64 AND length(request_hash) = 64 AND length(idempotency_key) BETWEEN 8 AND 160",
+        CheckConstraint("length(release_hash) = 64 AND length(idempotency_key) BETWEEN 8 AND 160",
                         name="ck_skill_release_approvals_hash_key"),
+        CheckConstraint("length(request_hash) = 64", name="ck_skill_release_approvals_request_hash"),
         ForeignKeyConstraint(
             ["release_id", "organization_id"],
             ["skill_releases.id", "skill_releases.organization_id"],
@@ -86,6 +91,10 @@ class SkillReleasePublicationApproval(Base):
             ["skill_releases.id", "skill_releases.organization_id"],
             ondelete="RESTRICT",
             name="fk_skill_release_approvals_target_release",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id"], ["organizations.id"], ondelete="CASCADE",
+            name="fk_skill_release_approvals_org",
         ),
         UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_approvals_idempotency"),
         UniqueConstraint("id", "organization_id", name="uq_skill_release_approvals_id_org"),
@@ -125,6 +134,10 @@ class SkillReleaseChannel(Base):
             name="fk_skill_release_channels_skill",
         ),
         ForeignKeyConstraint(
+            ["organization_id"], ["organizations.id"], ondelete="CASCADE",
+            name="fk_skill_release_channels_org",
+        ),
+        ForeignKeyConstraint(
             ["current_release_id", "organization_id", "skill_id"],
             ["skill_releases.id", "skill_releases.organization_id", "skill_releases.skill_id"],
             ondelete="RESTRICT",
@@ -159,6 +172,10 @@ class SkillReleaseLifecycleEvent(Base):
             ["skills.id", "skills.organization_id"],
             ondelete="RESTRICT",
             name="fk_skill_release_lifecycle_events_skill",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id"], ["organizations.id"], ondelete="CASCADE",
+            name="fk_skill_release_lifecycle_events_org",
         ),
         ForeignKeyConstraint(
             ["release_id", "organization_id", "skill_id"],
