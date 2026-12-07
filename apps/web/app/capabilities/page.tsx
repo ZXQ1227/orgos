@@ -2,6 +2,7 @@
 
 import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
+import { CandidateEvaluationPanel } from "../../components/candidate-evaluation-panel";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -319,6 +320,7 @@ export default function CapabilityEvolutionPage() {
                       <div className="record-meta"><span>来源经验 {item.experience_id.slice(0, 8)}</span><span>策略 {item.candidate_policy_version}</span><span>Agent {item.source_agent_id.slice(0, 8)}</span></div>
                       <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>
                       <button className="source-link" onClick={() => { setSelectedExperienceId(item.experience_id); window.history.pushState(null, "", `/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`); }}>查看来源经验 →</button>
+                      <CandidateEvaluationPanel organizationId={orgId} candidateId={item.id} revision={item.current_revision} candidateStatus={item.status} />
                     </article>
                   ))}
                 </div>
