@@ -1,4 +1,6 @@
 import pytest
+from pydantic import ValidationError
+
 from orgos_api.main import app
 from orgos_api.skill_release_governance_models import (
     SkillReleaseChannel,
@@ -10,10 +12,9 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseApprovalCreate,
     SkillReleaseApprovalRead,
     SkillReleaseGrantCreate,
-    SkillReleasePublish,
     SkillReleaseLifecycleCommand,
+    SkillReleasePublish,
 )
-from pydantic import ValidationError
 
 
 def test_governed_release_routes_are_registered_without_skill_execution_routes():
