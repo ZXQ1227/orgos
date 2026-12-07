@@ -327,8 +327,7 @@ async def archive_experience(
     item = await session.scalar(select(Experience).where(
         Experience.id == experience_id,
         Experience.organization_id == organization_id,
-        Experience.owner_issuer == actor.get("iss", "orgos"),
-        Experience.owner_subject_id == actor["sub"],
+        _experience_owner_filter(Experience, organization_id, actor),
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Experience not found.")
