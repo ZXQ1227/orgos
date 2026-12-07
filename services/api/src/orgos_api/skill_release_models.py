@@ -31,6 +31,12 @@ class Skill(Base):
             name="ck_skills_owner_identity",
         ),
         ForeignKeyConstraint(
+            ["organization_id"],
+            ["organizations.id"],
+            ondelete="CASCADE",
+            name="fk_skills_organization",
+        ),
+        ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
             ["skill_candidates.id", "skill_candidates.organization_id"],
             ondelete="RESTRICT",
@@ -80,6 +86,12 @@ class SkillRelease(Base):
             "length(idempotency_key) BETWEEN 8 AND 160 AND idempotency_key = btrim(idempotency_key) "
             "AND length(request_hash) = 64",
             name="ck_skill_releases_idempotency",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id"],
+            ["organizations.id"],
+            ondelete="CASCADE",
+            name="fk_skill_releases_organization",
         ),
         ForeignKeyConstraint(
             ["skill_id", "organization_id"],
