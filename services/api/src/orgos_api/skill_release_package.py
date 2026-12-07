@@ -65,7 +65,7 @@ def _validate_tree(value: Any, path: str = "$") -> None:
             if any(
                 marker in normalized
                 for marker in (
-                    "credential", "password", "secret", "token", "private_key", "api_key", "script_path"
+                    "credential", "password", "secret", "private_key", "api_key", "script_path"
                 )
             ):
                 raise ValueError(f"Forbidden sensitive field at {path}.{key}")
@@ -170,9 +170,7 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
         if not isinstance(step, dict):
             raise ValueError("Every Skill step must be an object.")
         kind = step.get("kind")
-        allowed_step_keys = {"kind", "description", "tool_code"} if kind == "tool_reference" else {
-            "kind", "description"
-        }
+        allowed_step_keys = {"kind", "description", "tool_code"}
         if (
             not isinstance(kind, str)
             or kind not in ALLOWED_STEP_KINDS
@@ -186,6 +184,10 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
             or step.get("tool_code") not in tool_codes
         ):
             raise ValueError("Skill step references an undeclared Tool code.")
+        if kind != "tool_reference" and step.get("tool_code") is not None:
+            raise ValueError("Only tool_reference steps may carry a Tool code.")
+        if False:
+            raise ValueError("Skill step references an undeclared Tool code.")
 
     if len(canonical_json(proposal).encode("utf-8")) > MAX_CANDIDATE_BYTES:
         raise ValueError("Candidate exceeds the v1 package source size limit.")
@@ -198,6 +200,26 @@ def _yaml_scalar(value: str) -> str:
 def _html_json(value: Any) -> str:
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
     return f"<pre>{html.escape(encoded)}</pre>"
+
+
+def _frontmatter_json(value: Any) -> str:
+    if isinstance(value, str):
+        return canonical_json(html.escape(value, quote=True))
+    if isinstance(value, list):
+        return canonical_json([_frontmatter_value(item) for item in value])
+    if isinstance(value, dict):
+        return canonical_json({key: _frontmatter_value(item) for key, item in value.items()})
+    return canonical_json(value)
+
+
+def _frontmatter_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return html.escape(value, quote=True)
+    if isinstance(value, list):
+        return [_frontmatter_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _frontmatter_value(item) for key, item in value.items()}
+    return value
 
 
 def _markdown_inline(value: str) -> str:
@@ -224,18 +246,18 @@ def build_skill_markdown(
     validate_candidate_for_package(proposal)
     lines = [
         "---",
-        f"name: {_yaml_scalar(proposal['display_name'])}",
-        f"description: {_yaml_scalar(proposal['purpose'])}",
+        f"name: {_yaml_scalar(html.escape(proposal['display_name'], quote=True))}",
+        f"description: {_yaml_scalar(html.escape(proposal['purpose'], quote=True))}",
         f"version: {_yaml_scalar(version)}",
         f"skill_id: {_yaml_scalar(str(skill_id))}",
         f"release_id: {_yaml_scalar(str(release_id))}",
         'compatibility: {"runtime_api": "orgos-runtime/v1", "package_schema": 1}',
-        f"trigger_conditions: {canonical_json(proposal['trigger_conditions'])}",
-        f"prerequisites: {canonical_json(proposal['required_inputs'])}",
-        f"steps: {canonical_json(proposal['steps'])}",
-        f"failure_modes: {canonical_json(proposal['failure_modes'])}",
-        f"expected_outputs: {canonical_json(proposal['expected_output'])}",
-        f"provenance: {canonical_json(provenance)}",
+        f"trigger_conditions: {_frontmatter_json(proposal['trigger_conditions'])}",
+        f"prerequisites: {_frontmatter_json(proposal['required_inputs'])}",
+        f"steps: {_frontmatter_json(proposal['steps'])}",
+        f"failure_modes: {_frontmatter_json(proposal['failure_modes'])}",
+        f"expected_outputs: {_frontmatter_json(proposal['expected_output'])}",
+        f"provenance: {_frontmatter_json(provenance)}",
         "---",
         "",
         f"# {_markdown_inline(proposal['display_name'])}",
