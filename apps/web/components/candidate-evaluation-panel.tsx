@@ -17,7 +17,11 @@ type Report = {
   report_json: {
     summary: { total: number; passed: number; failed: number };
     evaluation: { status: string; suite_version: string; attempt_count: number };
-    revision_diff: { base_revision: number | null; target_revision: number; changes: Array<Record<string, unknown>> };
+    revision_diff: {
+      base_revision: number | null;
+      target_revision: number;
+      changes: Array<Record<string, unknown>>;
+    };
     checks: Array<{ key: string; status: string; diagnostic_code: string }>;
     limitations: string[];
   };
@@ -179,7 +183,10 @@ export function CandidateEvaluationPanel({
             </ul>
           </div>
           <div>
-            <strong>Revision Diff · r{report.report_json.revision_diff.base_revision ?? "初始"} → r{report.report_json.revision_diff.target_revision}</strong>
+            <strong>
+              Revision Diff · r{report.report_json.revision_diff.base_revision ?? "初始"} →{" "}
+              r{report.report_json.revision_diff.target_revision}
+            </strong>
             {report.report_json.revision_diff.changes.length ? (
               <ul>
                 {report.report_json.revision_diff.changes.map((change, index) => (
@@ -199,12 +206,32 @@ export function CandidateEvaluationPanel({
             <div className="action-panel">
               <p>仅允许与作者不同、持有有效显式授权的 Reviewer 提交最终决定。批准仅进入 P3.5，不会发布 Skill。</p>
               <label>审核意见（变更要求或拒绝时必填）
-                <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={4000} />
+                <textarea
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  maxLength={4000}
+                />
               </label>
               <div className="action-buttons">
-                <button disabled={busy || selected?.status !== "passed"} onClick={() => void submitDecision("approved_for_release")}>批准进入 P3.5</button>
-                <button disabled={busy || !reason.trim()} onClick={() => void submitDecision("changes_requested")}>要求修改</button>
-                <button className="danger" disabled={busy || !reason.trim()} onClick={() => void submitDecision("rejected")}>拒绝</button>
+                <button
+                  disabled={busy || selected?.status !== "passed"}
+                  onClick={() => void submitDecision("approved_for_release")}
+                >
+                  批准进入 P3.5
+                </button>
+                <button
+                  disabled={busy || !reason.trim()}
+                  onClick={() => void submitDecision("changes_requested")}
+                >
+                  要求修改
+                </button>
+                <button
+                  className="danger"
+                  disabled={busy || !reason.trim()}
+                  onClick={() => void submitDecision("rejected")}
+                >
+                  拒绝
+                </button>
               </div>
             </div>
           )}
