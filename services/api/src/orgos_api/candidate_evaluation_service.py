@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.candidate_evaluation_sandbox import evaluate_in_sandbox
 from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
-from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
 from orgos_api.candidate_evaluation_suite import (
     SUITE_DEFINITION,
     SUITE_VERSION,
@@ -23,6 +22,7 @@ from orgos_api.candidate_evaluation_suite import (
     build_synthetic_fixtures,
     digest,
 )
+from orgos_api.candidate_review_models import SkillCandidateEvaluationReview
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
 from orgos_api.experience_candidate_service import _verify_candidate_source
 from orgos_api.models import (
