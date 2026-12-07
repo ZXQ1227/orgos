@@ -60,7 +60,6 @@ def _synthetic_value(data_type: str) -> Any:
     }.get(data_type)
 
 
-
 def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
     """Strip all Candidate-authored free text before the payload enters Sandbox."""
     if not isinstance(proposal, dict):
@@ -107,7 +106,11 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
                 "name": name,
                 "data_type": data_type,
                 "required": item.get("required") is True,
-                "description": f"synthetic-{prefix}-description",
+                "description": (
+                    f"synthetic-{prefix}-description"
+                    if isinstance(item.get("description"), str) and item["description"].strip()
+                    else ""
+                ),
                 "enum_values": synthetic_enums,
             })
         return safe
@@ -119,7 +122,15 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
         kind = step.get("kind")
         if not isinstance(kind, str):
             kind = "invalid"
-        item = {"kind": kind, "description": "synthetic-step-description"}
+        description = step.get("description")
+        item = {
+            "kind": kind,
+            "description": (
+                "synthetic-step-description"
+                if isinstance(description, str) and description.strip()
+                else ""
+            ),
+        }
         if kind == "tool_reference":
             code = step.get("tool_code")
             item["tool_code"] = (
@@ -133,12 +144,21 @@ def build_evaluation_projection(proposal: dict[str, Any]) -> dict[str, Any]:
         values = proposal.get(name, [])
         return [
             f"synthetic-{name}-{index}"
-            for index, _ in enumerate(values if isinstance(values, list) else [])
+            for index, value in enumerate(values if isinstance(values, list) else [])
+            if isinstance(value, str) and value.strip()
         ]
 
     return {
-        "display_name": "Synthetic Candidate",
-        "purpose": "Synthetic evaluation projection",
+        "display_name": (
+            "Synthetic Candidate"
+            if isinstance(proposal.get("display_name"), str) and proposal["display_name"].strip()
+            else ""
+        ),
+        "purpose": (
+            "Synthetic evaluation projection"
+            if isinstance(proposal.get("purpose"), str) and proposal["purpose"].strip()
+            else ""
+        ),
         "trigger_conditions": synthetic_list("trigger_conditions"),
         "required_inputs": safe_fields(required_inputs, "input"),
         "steps": safe_steps,
@@ -224,13 +244,18 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         field.get("name") for field in output_fields
         if isinstance(field, dict) and isinstance(field.get("name"), str)
     ] if isinstance(output_fields, list) else []
+
     def field_schema_valid(field: dict[str, Any]) -> bool:
         data_type = field.get("data_type")
         enums = field.get("enum_values", [])
         if (
             not isinstance(data_type, str)
             or data_type not in _ALLOWED_DATA_TYPES
+            or not isinstance(field.get("name"), str)
+            or not field["name"]
             or not isinstance(field.get("required"), bool)
+            or not isinstance(field.get("description"), str)
+            or not field["description"].strip()
             or not isinstance(enums, list)
         ):
             return False
@@ -238,6 +263,7 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
             return True
         if data_type not in {"string", "integer", "number", "boolean"}:
             return False
+
         def enum_matches(value: Any) -> bool:
             if data_type == "string":
                 return isinstance(value, str)
@@ -326,7 +352,12 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
         ),
         _check(
             "safety.declarative_only",
-            keys_valid and step_kinds_valid,
+            keys_valid
+            and step_kinds_valid
+            and isinstance(proposal.get("display_name"), str)
+            and bool(proposal["display_name"].strip())
+            and isinstance(proposal.get("purpose"), str)
+            and bool(proposal["purpose"].strip()),
             "declarative_payload_valid" if keys_valid and step_kinds_valid
             else "non_declarative_payload",
         ),
