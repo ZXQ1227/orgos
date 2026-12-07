@@ -92,12 +92,20 @@ def test_candidate_package_schema_rejects_sensitive_nested_fields():
         validate_candidate_for_package(proposal)
 
 
-def test_candidate_package_markdown_escapes_untrusted_html():
+def test_candidate_package_markdown_escapes_untrusted_html_and_markdown():
     proposal = sample_proposal()
-    proposal["purpose"] = "<script>alert(1)</script>"
+    proposal["purpose"] = "<script>alert(1)</script>\\n## Injected heading" 
     manifest, _, package, _ = build(proposal=proposal)
 
     with ZipFile(BytesIO(package)) as archive:
         markdown = archive.read("SKILL.md").decode()
     assert "&lt;script&gt;" in markdown
     assert "<script>" not in markdown
+    assert "## Injected heading" not in markdown
+
+
+def test_candidate_package_schema_rejects_high_confidence_credentials():
+    proposal = sample_proposal()
+    proposal["purpose"] = "Use token sk-123456789012345678901234567890"
+    with pytest.raises(ValueError, match="credential material"):
+        validate_candidate_for_package(proposal)
