@@ -30,6 +30,17 @@ def _actor() -> dict:
     return actor
 
 
+def _is_human_memory_owner(item: MemoryRecord, actor: dict) -> bool:
+    return (
+        actor.get("actor_type", "human") == "human"
+        and actor.get("delegation") is None
+        and item.created_by_type == "human"
+        and item.created_by_id == actor["sub"]
+        and item.owner_issuer == actor.get("iss", "orgos")
+        and item.owner_subject_id == actor["sub"]
+    )
+
+
 def _canonical_content(
     content: dict, *, title: str | None = None, summary: str | None = None
 ) -> tuple[dict, str]:
@@ -382,7 +393,7 @@ async def mutate_memory(
     if actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
         if str(item.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Only the owning Agent can change this Memory lifecycle.")
-    elif item.created_by_type != "human" or item.created_by_id != actor["sub"]:
+    elif not _is_human_memory_owner(item, actor):
         raise HTTPException(403, "Only the human Memory owner can change its lifecycle.")
     if item.version != expected_version:
         raise HTTPException(409, "Memory version conflict.")
@@ -416,6 +427,8 @@ async def create_memory_grant(
         MemoryRecord.scope.in_(["org_shared", "user_private"]),
         MemoryRecord.created_by_id == actor["sub"],
         MemoryRecord.created_by_type == "human",
+        MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
+        MemoryRecord.owner_subject_id == actor["sub"],
         MemoryRecord.status == "active",
     ))
     if item is None:
@@ -566,6 +579,8 @@ async def revoke_memory_grant(
         MemoryRecord.scope.in_(["org_shared", "user_private"]),
         MemoryRecord.created_by_type == "human",
         MemoryRecord.created_by_id == actor["sub"],
+        MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
+        MemoryRecord.owner_subject_id == actor["sub"],
     ))
     if item is None:
         raise HTTPException(404, "Memory not found.")
