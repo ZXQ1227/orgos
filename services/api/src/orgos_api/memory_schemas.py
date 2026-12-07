@@ -51,6 +51,8 @@ class MemoryCreate(BaseModel):
             raise ValueError("task_session Memory requires task_id and expires_at")
         if self.scope != "task_session" and self.task_id is not None:
             raise ValueError("task_id is only valid for task_session Memory")
+        if self.expires_at is not None and self.expires_at.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone.")
         return self
 
 
@@ -100,6 +102,8 @@ class MemoryGrantCreate(BaseModel):
         identity_target = self.grantee_issuer is not None and self.grantee_subject_id is not None
         if agent_target == identity_target:
             raise ValueError("Provide exactly one Agent or human-principal grantee")
+        if self.expires_at is not None and self.expires_at.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone.")
         return self
 
 
