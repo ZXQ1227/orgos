@@ -191,6 +191,26 @@ services:
     restart: unless-stopped
 
 
+  candidate-evaluation-worker:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["python", "-m", "orgos_api.candidate_evaluation_worker"]
+    environment:
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orgos}:${POSTGRES_PASSWORD:-orgos-local-only}@postgres:5432/${POSTGRES_DB:-orgos}
+      SANDBOX_SOCKET_PATH: /run/orgos-sandbox/sandbox.sock
+      SANDBOX_SIGNING_PRIVATE_KEY: ${SANDBOX_SIGNING_PRIVATE_KEY:-}
+    volumes:
+      - sandbox_socket:/run/orgos-sandbox
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox:
+        condition: service_healthy
+    restart: unless-stopped
+
   experience-worker:
     build:
       context: .
