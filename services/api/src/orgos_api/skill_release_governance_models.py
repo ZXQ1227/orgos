@@ -145,6 +145,7 @@ class SkillReleasePublicationApproval(Base):
     consumed_by_issuer: Mapped[str | None] = mapped_column(String(120))
     consumed_by_subject_id: Mapped[str | None] = mapped_column(String(200))
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class SkillReleaseChannel(Base):
