@@ -147,11 +147,14 @@ def evaluate_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
     tool_refs = [
         step.get("tool_code") for step in step_list
         if isinstance(step, dict) and step.get("kind") == "tool_reference"
-    ]
-    tool_refs_valid = (
+    ] if isinstance(step_list, list) else []
+    allowed_tools_valid = (
         isinstance(allowed_tools, list)
+        and all(isinstance(code, str) and bool(code) for code in allowed_tools)
+    )
+    tool_refs_valid = (
+        allowed_tools_valid
         and len(allowed_tools) == len(set(allowed_tools))
-        and all(isinstance(code, str) and code for code in allowed_tools)
         and all(isinstance(code, str) and code in allowed_tools for code in tool_refs)
     )
     fixtures = (
