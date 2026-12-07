@@ -182,3 +182,12 @@ def test_task_session_query_requires_current_active_run_and_exact_task():
     assert "agent_runs.task_id" in sql
     assert "agent_runs.status" in sql
     assert "agent_runs.delegation_revoked_at" in sql
+
+
+def test_memory_hash_covers_title_summary_and_structured_content():
+    content = {"facts": ["one"], "preferences": [], "constraints": [], "tags": []}
+    _, baseline = _canonical_content(content, title="Title A", summary="Summary A")
+    _, changed_title = _canonical_content(content, title="Title B", summary="Summary A")
+    _, changed_summary = _canonical_content(content, title="Title A", summary="Summary B")
+    assert baseline != changed_title
+    assert baseline != changed_summary
