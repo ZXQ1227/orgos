@@ -2852,18 +2852,6 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
     finally:
         current_actor_context.reset(actor_token)
         async with session_factory() as cleanup:
-            # Immutable Release history is retained in production. Disable the
-            # trigger only for isolated test-tenant teardown after assertions.
-            await cleanup.execute(
-                text("ALTER TABLE skill_releases DISABLE TRIGGER trg_skill_releases_immutable")
-            )
-            await cleanup.execute(
-                text("DELETE FROM skill_releases WHERE organization_id = :organization_id"),
-                {"organization_id": organization_id},
-            )
-            await cleanup.execute(
-                text("ALTER TABLE skill_releases ENABLE TRIGGER trg_skill_releases_immutable")
-            )
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )
@@ -3968,6 +3956,18 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
     finally:
         current_actor_context.reset(actor_token)
         async with session_factory() as cleanup:
+            # Release artifacts are immutable in production. Disable the trigger
+            # only to tear down this isolated test tenant after all assertions.
+            await cleanup.execute(
+                text("ALTER TABLE skill_releases DISABLE TRIGGER trg_skill_releases_immutable")
+            )
+            await cleanup.execute(
+                text("DELETE FROM skill_releases WHERE organization_id = :organization_id"),
+                {"organization_id": organization_id},
+            )
+            await cleanup.execute(
+                text("ALTER TABLE skill_releases ENABLE TRIGGER trg_skill_releases_immutable")
+            )
             await cleanup.execute(
                 delete(Organization).where(Organization.id == organization_id)
             )
