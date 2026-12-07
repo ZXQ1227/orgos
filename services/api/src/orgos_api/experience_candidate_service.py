@@ -759,11 +759,11 @@ async def supersede_skill_candidate(
             data.idempotency_key, request_hash, data.reason,
         )
         return candidate
-    except (HTTPException, IntegrityError) as exc:
+    except (HTTPException, IntegrityError, ValueError) as exc:
         await session.rollback()
         if isinstance(exc, HTTPException):
             raise
-        raise HTTPException(409, "Candidate supersede conflicted with another command.") from exc
+        raise HTTPException(409, "Candidate supersede conflicted with an invalid source or concurrent command.") from exc
 
 
 async def grant_candidate_reviewer(
