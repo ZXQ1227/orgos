@@ -1,5 +1,5 @@
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint
 import pytest
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint
 
 from orgos_api.experience_schemas import (
     SkillCandidateCommand,
