@@ -134,7 +134,7 @@ def _setup(
 
 
 @pytest.mark.asyncio
-async def test_candidate_creation_commits_candidate_revision_decision_and_audit_atomically(monkeypatch):
+async def test_candidate_creation_commits_draft_revision_and_audit_atomically(monkeypatch):
     data = _create_data()
     session, organization_id, experience_id, token = _setup(monkeypatch, data)
     try:
@@ -152,11 +152,11 @@ async def test_candidate_creation_commits_candidate_revision_decision_and_audit_
     session.commit.assert_awaited_once()
     session.rollback.assert_not_awaited()
     individually_added = [call.args[0] for call in session.add.call_args_list]
-    batch_added = session.add_all.call_args.args[0]
     assert sum(isinstance(item, SkillCandidate) for item in individually_added) == 1
     assert sum(isinstance(item, SkillCandidateRevision) for item in individually_added) == 1
-    assert not any(isinstance(item, SkillCandidateDecision) for item in batch_added)
-    assert sum(isinstance(item, AuditEvent) for item in batch_added) == 1
+    assert not any(isinstance(item, SkillCandidateDecision) for item in individually_added)
+    assert sum(isinstance(item, AuditEvent) for item in individually_added) == 1
+    session.add_all.assert_not_called()
 
 
 @pytest.mark.asyncio
