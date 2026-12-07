@@ -293,30 +293,32 @@ async def prepare_skill_release(
     try:
         manifest, manifest_hash, package_bytes, package_hash = build_release_package(
             proposal=revision.proposal_json,
-        skill_id=skill.id,
-        release_id=release_id,
-        release_version=release_version,
-        organization_id=organization_id,
-        candidate_id=candidate_id,
-        revision_id=revision.id,
-        candidate_revision=revision.revision,
-        candidate_content_hash=revision.content_hash,
-        evaluation_id=evaluation.id,
-        evaluation_result_hash=evaluation.result_hash,
-        suite_version=evaluation.suite_version,
-        suite_hash=evaluation.suite_hash,
-        fixture_set_hash=evaluation.fixture_set_hash,
-        report_id=report.id,
-        report_hash=report.report_hash,
-        review_id=review.id,
-        reviewer_issuer=review.reviewer_issuer,
-        reviewer_subject_id=review.reviewer_subject_id,
-        prepared_by_issuer=issuer,
-        prepared_by_subject_id=subject,
+            skill_id=skill.id,
+            release_id=release_id,
+            release_version=release_version,
+            organization_id=organization_id,
+            candidate_id=candidate_id,
+            revision_id=revision.id,
+            candidate_revision=revision.revision,
+            candidate_content_hash=revision.content_hash,
+            evaluation_id=evaluation.id,
+            evaluation_result_hash=evaluation.result_hash,
+            suite_version=evaluation.suite_version,
+            suite_hash=evaluation.suite_hash,
+            fixture_set_hash=evaluation.fixture_set_hash,
+            report_id=report.id,
+            report_hash=report.report_hash,
+            review_id=review.id,
+            reviewer_issuer=review.reviewer_issuer,
+            reviewer_subject_id=review.reviewer_subject_id,
+            prepared_by_issuer=issuer,
+            prepared_by_subject_id=subject,
             prepared_at=prepared_at,
         )
     except ValueError as exc:
-        raise HTTPException(422, "Candidate cannot be packaged under Skill package schema v1.") from exc
+        raise HTTPException(
+            422, "Candidate cannot be packaged under Skill package schema v1."
+        ) from exc
     release = SkillRelease(
         id=release_id,
         organization_id=organization_id,
