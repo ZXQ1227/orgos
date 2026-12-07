@@ -372,6 +372,8 @@ async def publish_skill_release(
         )
     if approval.consumed_at is not None:
         raise HTTPException(409, "Publication approval has already been consumed.")
+    if approval.invalidated_at is not None:
+        raise HTTPException(409, "Publication approval has been invalidated by Release lifecycle governance.")
     if approval.expires_at <= datetime.now(UTC):
         raise HTTPException(409, "Publication approval has expired.")
     if approval.release_hash != release.package_hash:
