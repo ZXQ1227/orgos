@@ -74,7 +74,8 @@ def upgrade() -> None:
             "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
             "AND owner_issuer IS NOT NULL AND owner_subject_id IS NOT NULL) OR "
             "(scope = 'org_shared' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
-            "(scope = 'task_session' AND owner_agent_id IS NOT NULL AND task_id IS NOT NULL AND expires_at IS NOT NULL)"
+            "(scope = 'task_session' AND owner_agent_id IS NOT NULL "
+            "AND task_id IS NOT NULL AND expires_at IS NOT NULL)"
         ),
         sa.CheckConstraint("length(content_hash) = 64"),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
