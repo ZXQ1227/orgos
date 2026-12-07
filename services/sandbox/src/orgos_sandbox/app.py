@@ -8,9 +8,12 @@ from functools import partial
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from orgos_domain.candidate_evaluation import evaluate_candidate_payload
+
 from orgos_sandbox.identity import (
     SandboxIdentityError,
     verify_and_consume_invocation,
+    verify_and_consume_evaluation,
 )
 
 SOCKET_PATH = os.getenv("SANDBOX_SOCKET_PATH", "/run/orgos-sandbox/sandbox.sock")
@@ -32,6 +35,15 @@ class ExecuteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     code: str = Field(min_length=1, max_length=20_000)
+    envelope: dict
+
+
+
+
+class CandidateEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payload: dict
     envelope: dict
 
 
@@ -168,6 +180,30 @@ async def execute(request: ExecuteRequest) -> dict:
                 os.chown(workdir, 0, 0)
     finally:
         await _release_execution_uid(execution_uid)
+
+
+
+
+@app.post("/evaluate")
+async def evaluate_candidate(request: CandidateEvaluationRequest) -> dict:
+    try:
+        claims = verify_and_consume_evaluation(request.envelope, request.payload)
+    except SandboxIdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(evaluate_candidate_payload, request.payload),
+            timeout=EXECUTION_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(408, "Candidate Evaluation exceeded the Sandbox time limit.") from exc
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(422, "Candidate Evaluation payload is invalid.") from exc
+    return {
+        "invocation_id": claims["invocation_id"],
+        "input_hash": claims["input_hash"],
+        "result": result,
+    }
 
 
 @app.on_event("startup")
