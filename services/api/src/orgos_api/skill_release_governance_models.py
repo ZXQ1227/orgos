@@ -28,6 +28,10 @@ class SkillReleaseGovernanceGrant(Base):
             name="ck_skill_release_governance_grants_revocation",
         ),
         CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160",
+            name="ck_skill_release_governance_grants_idempotency",
+        ),
+        CheckConstraint(
             "length(trim(granted_by_issuer)) > 0 AND length(trim(granted_by_subject_id)) > 0 "
             "AND length(trim(grantee_issuer)) > 0 AND length(trim(grantee_subject_id)) > 0 "
             "AND (granted_by_issuer <> grantee_issuer OR granted_by_subject_id <> grantee_subject_id)",
