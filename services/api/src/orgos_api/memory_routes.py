@@ -99,6 +99,20 @@ async def post_memory_revoke(
 
 
 @router.post(
+    "/api/v1/organizations/{organization_id}/memories/{memory_id}/delete",
+    response_model=MemoryRead,
+)
+async def post_memory_delete(
+    organization_id: UUID, memory_id: UUID, data: MemoryLifecycleMutation,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    return await mutate_memory(
+        session, organization_id, memory_id, data.expected_version, data.reason, "deleted"
+    )
+
+
+@router.post(
     "/api/v1/organizations/{organization_id}/memories/{memory_id}/grants",
     status_code=201,
 )
