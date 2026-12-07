@@ -3591,6 +3591,7 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from orgos_api import experience_candidate_service as candidate_service
+    from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
     from orgos_api.candidate_evaluation_service import (
         _lease_owned,
         _persist_result,
@@ -3598,7 +3599,6 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         claim_candidate_evaluation,
         create_candidate_evaluation,
     )
-    from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
     from orgos_api.candidate_evaluation_suite import (
         SUITE_DEFINITION,
         build_evaluation_projection,
