@@ -3,8 +3,8 @@ import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.models import AgentRun, AuditEvent
 from orgos_api.memory_service import search_memories, verify_memory_evidence
+from orgos_api.models import AgentRun, AuditEvent
 
 MAX_CONTEXT_CHARS = 6000
 MAX_MEMORIES = 8
