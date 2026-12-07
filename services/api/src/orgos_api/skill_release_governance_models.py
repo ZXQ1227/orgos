@@ -120,7 +120,9 @@ class SkillReleasePublicationApproval(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     approver_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     approver_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_by_issuer: Mapped[str | None] = mapped_column(String(120))
@@ -158,7 +160,9 @@ class SkillReleaseChannel(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     skill_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
-    channel: Mapped[str] = mapped_column(String(40), nullable=False, default="stable", server_default="stable")
+    channel: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="stable", server_default="stable"
+    )
     current_release_id: Mapped[UUID | None] = mapped_column(Uuid)
     version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
