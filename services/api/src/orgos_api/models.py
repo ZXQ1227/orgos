@@ -863,7 +863,6 @@ class Experience(TimestampMixin, Base):
             "uq_experiences_canonical_identity_v2",
             "organization_id",
             "owner_model",
-            "owner_agent_id",
             "owner_issuer",
             "owner_subject_id",
             "owner_actor_type",
