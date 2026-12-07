@@ -298,6 +298,8 @@ async def test_postgres_concurrent_extraction_requests_are_idempotent(
 
         first, second = await asyncio.gather(submit_request(), submit_request())
         assert first.id == second.id
+        assert first.owner_model == "user_agent"
+        assert first.owner_agent_id == agent_id
 
         token = current_actor_context.set({
             "iss": "orgos",
