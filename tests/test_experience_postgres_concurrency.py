@@ -3887,7 +3887,6 @@ async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_im
         finally:
             current_actor_context.reset(reviewer_token)
 
-        from fastapi import HTTPException
         async with session_factory() as owner_session:
             with pytest.raises(HTTPException) as blocked:
                 await create_candidate_evaluation(
