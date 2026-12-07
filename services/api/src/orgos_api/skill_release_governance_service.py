@@ -96,11 +96,6 @@ async def create_release_grant(
         raise HTTPException(409, "Governance grants can only be issued for a prepared Release.")
     if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
         raise HTTPException(403, "A principal cannot grant itself Release authority.")
-    request_hash = digest({
-        "release_id": str(release_id), "permission": data.permission,
-        "grantee_issuer": data.grantee_issuer, "grantee_subject_id": data.grantee_subject_id,
-        "grantor_issuer": issuer, "grantor_subject_id": subject,
-    })
     existing = await session.scalar(
         select(SkillReleaseGovernanceGrant).where(
             SkillReleaseGovernanceGrant.organization_id == organization_id,
@@ -218,11 +213,20 @@ async def approve_release_publication(
     )
     if review is None:
         raise HTTPException(503, "Release review provenance is unavailable.")
+    skill = await session.scalar(
+        select(Skill).where(
+            Skill.id == release.skill_id,
+            Skill.organization_id == organization_id,
+        )
+    )
+    if skill is None:
+        raise HTTPException(503, "Skill ownership record is unavailable.")
     if (issuer, subject) in {
         (release.prepared_by_issuer, release.prepared_by_subject_id),
         (review.reviewer_issuer, review.reviewer_subject_id),
+        (skill.owner_issuer, skill.owner_subject_id),
     }:
-        raise HTTPException(403, "Preparer or Candidate reviewer cannot approve publication.")
+        raise HTTPException(403, "Preparer, Candidate reviewer or Skill owner cannot approve publication.")
     await _require_grant(
         session, organization_id, release_id, "publish_skill_release", issuer, subject
     )
@@ -233,7 +237,8 @@ async def approve_release_publication(
         "release_id": str(release_id), "release_hash": release.package_hash,
         "action": data.action, "channel": data.channel,
         "expected_channel_version": data.expected_channel_version,
-        "reason": data.reason, "approver_issuer": issuer, "approver_subject_id": subject,
+        "reason": data.reason, "expires_in_seconds": data.expires_in_seconds,
+        "approver_issuer": issuer, "approver_subject_id": subject,
     })
     existing = await session.scalar(
         select(SkillReleasePublicationApproval).where(
@@ -328,11 +333,27 @@ async def publish_skill_release(
     )
     if approval is None:
         raise HTTPException(404, "Publication approval not found.")
+    skill = await session.scalar(
+        select(Skill).where(
+            Skill.id == release.skill_id,
+            Skill.organization_id == organization_id,
+        )
+    )
+    review = await session.scalar(
+        select(SkillCandidateEvaluationReview).where(
+            SkillCandidateEvaluationReview.id == release.review_id,
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+        )
+    )
+    if skill is None or review is None:
+        raise HTTPException(503, "Release ownership or review provenance is unavailable.")
     if (approval.approver_issuer, approval.approver_subject_id) in {
         (issuer, subject),
         (release.prepared_by_issuer, release.prepared_by_subject_id),
+        (skill.owner_issuer, skill.owner_subject_id),
+        (review.reviewer_issuer, review.reviewer_subject_id),
     }:
-        raise HTTPException(403, "Publisher must be independent from approver and preparer.")
+        raise HTTPException(403, "Publisher must be independent from approver, preparer, owner and Candidate reviewer.")
     if approval.consumed_at is not None:
         raise HTTPException(409, "Publication approval has already been consumed.")
     if approval.expires_at <= datetime.now(UTC):
