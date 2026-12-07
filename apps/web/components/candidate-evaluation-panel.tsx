@@ -60,7 +60,7 @@ export function CandidateEvaluationPanel({
     try {
       const rows = await request<Evaluation[]>(`${base}/evaluations?limit=20`, "GET");
       setEvaluations(rows);
-      setSelectedId((current) => current && rows.some((item) => item.id === current) ? current : rows[0]?.id || "");
+      setSelectedId(rows[0]?.id || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "评估记录读取失败");
     }
@@ -124,7 +124,7 @@ export function CandidateEvaluationPanel({
       const saved = await request<Review>(`${base}/evaluations/${selectedId}/review`, "POST", {
         decision,
         reason: reason.trim() || undefined,
-        expected_revision: revision,
+        expected_revision: selected?.candidate_revision ?? revision,
         expected_report_hash: report.report_hash,
         idempotency_key: `candidate-review-${crypto.randomUUID()}`,
       });
@@ -144,6 +144,7 @@ export function CandidateEvaluationPanel({
         <strong>Evaluation · P3.4.3 / Human Review · P3.4.4</strong>
         <span className={`status ${selected?.status || "draft"}`}>{selected?.status || "尚未评估"}</span>
       </div>
+      <button className="source-link" disabled={busy} onClick={() => void load()}>刷新评估记录</button>
       {candidateStatus === "approved_for_evaluation" && (
         <button disabled={busy} onClick={() => void startEvaluation()}>
           {busy ? "处理中…" : "启动新版本评估"}
