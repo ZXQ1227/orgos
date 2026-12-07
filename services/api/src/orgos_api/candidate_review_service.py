@@ -228,7 +228,7 @@ async def create_evaluation_review(
     if grant is None:
         raise HTTPException(403, "An active, explicit review grant is required.")
     if (issuer, subject) == (candidate.owner_issuer, candidate.owner_subject_id):
-        raise HTTPException(403, "Candidate author and final reviewer must be different humans.")
+        raise HTTPException(403, "Candidate owner and final reviewer must be different humans.")
     request_hash = digest({
         "decision": data.decision,
         "reason": data.reason,
@@ -248,10 +248,28 @@ async def create_evaluation_review(
         raise HTTPException(409, "This Evaluation already has a final human decision.")
     if evaluation.status not in {"passed", "failed", "inconclusive"}:
         raise HTTPException(409, "This Evaluation outcome is not eligible for final review.")
+    if candidate.status != "approved_for_evaluation":
+        raise HTTPException(409, "Candidate is no longer in the approved-for-evaluation state.")
     if data.expected_revision != evaluation.candidate_revision:
         raise HTTPException(409, "Review revision does not match the evaluated snapshot.")
     if candidate.current_revision != evaluation.candidate_revision:
         raise HTTPException(409, "Candidate has advanced; review the latest revision instead.")
+    reviewed_revision = await session.scalar(
+        select(SkillCandidateRevision).where(
+            SkillCandidateRevision.id == evaluation.revision_id,
+            SkillCandidateRevision.organization_id == organization_id,
+            SkillCandidateRevision.candidate_id == candidate_id,
+        )
+    )
+    if (
+        reviewed_revision is None
+        or reviewed_revision.content_hash != evaluation.candidate_content_hash
+        or (issuer, subject) == (
+            reviewed_revision.created_by_issuer,
+            reviewed_revision.created_by_subject_id,
+        )
+    ):
+        raise HTTPException(403, "Candidate revision author and final reviewer must be different humans.")
     report = await session.scalar(
         select(SkillCandidateEvaluationReport).where(
             SkillCandidateEvaluationReport.organization_id == organization_id,
