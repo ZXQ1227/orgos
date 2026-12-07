@@ -66,7 +66,10 @@ export default function CapabilityEvolutionPage() {
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);\n  const [decisionReason, setDecisionReason] = useState("");\n  const [archiveReason, setArchiveReason] = useState("");\n  const [mutationBusy, setMutationBusy] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [decisionReason, setDecisionReason] = useState("");
+  const [archiveReason, setArchiveReason] = useState("");
+  const [mutationBusy, setMutationBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
