@@ -647,8 +647,9 @@ async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> l
         (actor.get("actor_type") == "agent" or actor.get("delegation") is not None)
         and str(item.owner_agent_id) in actor.get("agent_ids", [])
     )
-    if not owns_memory:
-        return []
+    # Evidence integrity is a read prerequisite for every authorized principal,
+    # including grantees. Ownership controls disclosure of reference metadata, not
+    # whether the underlying provenance is validated.
     refs = await session.scalars(select(MemoryEvidenceRef).where(
         MemoryEvidenceRef.memory_id == item.id,
         MemoryEvidenceRef.organization_id == item.organization_id,
@@ -684,4 +685,4 @@ async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> l
             )
         if not valid:
             raise HTTPException(409, "Memory evidence is unavailable or has changed.")
-    return rows
+    return rows if owns_memory else []
