@@ -15,10 +15,12 @@ from orgos_api.api_authorization import (
 )
 from orgos_api.dependencies import get_session
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+from orgos_api.experience_schemas import SkillCandidateReviewGrantRead
 from orgos_api.models import (
     SkillCandidate,
     SkillCandidateDecision,
     SkillCandidateRevision,
+    SkillCandidateReviewGrant,
 )
 from orgos_api.services import require_organization
 
@@ -237,3 +239,32 @@ async def list_skill_candidate_revisions(
         if canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
             raise HTTPException(409, "Candidate revision integrity verification failed.")
     return [CandidateRevisionView.model_validate(row) for row in revisions]
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants",
+    response_model=list[SkillCandidateReviewGrantRead],
+)
+async def list_skill_candidate_review_grants(
+    organization_id: UUID,
+    candidate_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    candidate = await session.scalar(
+        _candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    rows = await session.scalars(
+        select(SkillCandidateReviewGrant)
+        .where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
+            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
+        )
+        .order_by(SkillCandidateReviewGrant.created_at.desc(), SkillCandidateReviewGrant.id.desc())
+    )
+    return [SkillCandidateReviewGrantRead.model_validate(row) for row in rows.all()]
