@@ -49,7 +49,7 @@ class SkillReleaseRead(BaseModel):
 
 class SkillReleaseGrantCreate(BaseModel):
     permission: Literal["publish_skill_release", "manage_skill_release_lifecycle", "revoke_skill_release"]
-    grantee_issuer: str = Field(min_length=1, max_length=120)
+    grantee_issuer: Literal["orgos"] = "orgos"
     grantee_subject_id: str = Field(min_length=1, max_length=200)
     idempotency_key: str = Field(min_length=8, max_length=160)
 
