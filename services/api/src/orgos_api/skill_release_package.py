@@ -43,6 +43,9 @@ TEXT_FIELDS = {
     "limitations",
     "excluded_scenarios",
 }
+ALLOWED_STEP_KINDS = {"instruction", "condition", "tool_reference", "human_review", "output"}
+ALLOWED_DATA_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
+ALLOWED_FIELD_KEYS = {"name", "data_type", "required", "description", "enum_values"}
 
 
 def canonical_json(value: Any) -> str:
@@ -101,13 +104,79 @@ def validate_candidate_for_package(proposal: dict[str, Any]) -> None:
     for code in proposal["allowed_tool_codes"]:
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", code):
             raise ValueError("Tool reference contains unsupported characters.")
-    for field in ("required_inputs", "steps"):
-        if not isinstance(proposal[field], list):
-            raise ValueError(f"{field} must be a list.")
+    if not isinstance(proposal["required_inputs"], list) or not isinstance(proposal["steps"], list):
+        raise ValueError("required_inputs and steps must be lists.")
     if not proposal["steps"]:
         raise ValueError("At least one declarative step is required.")
-    if not isinstance(proposal["expected_output"], dict):
-        raise ValueError("expected_output must be an object.")
+    output = proposal["expected_output"]
+    if not isinstance(output, dict) or set(output) != {"format", "fields"}:
+        raise ValueError("expected_output must contain only format and fields.")
+    if output["format"] not in {"json", "text", "markdown"}:
+        raise ValueError("Unsupported expected_output format.")
+    if not isinstance(output["fields"], list):
+        raise ValueError("expected_output.fields must be a list.")
+
+    def validate_fields(items: list[Any], field_name: str) -> None:
+        names = []
+        for item in items:
+            if not isinstance(item, dict) or not {"name", "data_type", "required", "description"} <= set(item):
+                raise ValueError(f"{field_name} entries must match the declared field schema.")
+            if set(item) - ALLOWED_FIELD_KEYS:
+                raise ValueError(f"{field_name} contains unsupported nested fields.")
+            if (
+                not isinstance(item["name"], str)
+                or not item["name"].strip()
+                or item["data_type"] not in ALLOWED_DATA_TYPES
+                or not isinstance(item["required"], bool)
+                or not isinstance(item["description"], str)
+                or not item["description"].strip()
+            ):
+                raise ValueError(f"{field_name} contains an invalid field definition.")
+            enums = item.get("enum_values", [])
+            if not isinstance(enums, list):
+                raise ValueError(f"{field_name} enum_values must be a list.")
+            if enums and item["data_type"] not in {"string", "integer", "number", "boolean"}:
+                raise ValueError(f"{field_name} enum_values are unsupported for this data type.")
+            for enum in enums:
+                matches = (
+                    isinstance(enum, str) if item["data_type"] == "string"
+                    else isinstance(enum, int) and not isinstance(enum, bool)
+                    if item["data_type"] == "integer"
+                    else isinstance(enum, (int, float)) and not isinstance(enum, bool)
+                    if item["data_type"] == "number"
+                    else isinstance(enum, bool)
+                )
+                if not matches:
+                    raise ValueError(f"{field_name} contains an enum value with the wrong type.")
+            names.append(item["name"])
+        if len(names) != len(set(names)):
+            raise ValueError(f"{field_name} contains duplicate field names.")
+
+    validate_fields(proposal["required_inputs"], "required_inputs")
+    validate_fields(output["fields"], "expected_output.fields")
+    if output["format"] == "json" and not output["fields"]:
+        raise ValueError("JSON output requires at least one declared output field.")
+    if output["format"] in {"text", "markdown"} and output["fields"]:
+        raise ValueError("Text and Markdown output cannot declare structured fields.")
+
+    tool_codes = set(proposal["allowed_tool_codes"])
+    for step in proposal["steps"]:
+        if not isinstance(step, dict):
+            raise ValueError("Every Skill step must be an object.")
+        kind = step.get("kind")
+        allowed_step_keys = {"kind", "description", "tool_code"} if kind == "tool_reference" else {
+            "kind", "description"
+        }
+        if (
+            kind not in ALLOWED_STEP_KINDS
+            or set(step) != allowed_step_keys
+            or not isinstance(step.get("description"), str)
+            or not step["description"].strip()
+        ):
+            raise ValueError("Skill step does not match the inert declarative step schema.")
+        if kind == "tool_reference" and step.get("tool_code") not in tool_codes:
+            raise ValueError("Skill step references an undeclared Tool code.")
+
     if len(canonical_json(proposal).encode("utf-8")) > MAX_CANDIDATE_BYTES:
         raise ValueError("Candidate exceeds the v1 package source size limit.")
 
