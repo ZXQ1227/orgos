@@ -184,6 +184,14 @@ async def test_candidate_review_rejects_missing_delegation(monkeypatch):
     session = SimpleNamespace(scalar=AsyncMock(return_value=None))
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._locked_candidate_for_review",
+        AsyncMock(return_value=(candidate, "orgos", "reviewer", "human")),
+    )
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._command_replay",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "orgos_api.experience_candidate_service._require_active_review_grant",
         AsyncMock(side_effect=HTTPException(403, "No active review grant.")),
     )
 
