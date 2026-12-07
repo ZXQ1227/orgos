@@ -23,8 +23,8 @@ from orgos_api.models import (
     AuditEvent,
     SkillCandidate,
     SkillCandidateEvaluation,
-    SkillCandidateRevision,
     SkillCandidateReviewGrant,
+    SkillCandidateRevision,
 )
 from orgos_api.skill_release_models import Skill, SkillRelease
 from orgos_api.skill_release_package import (
