@@ -276,6 +276,7 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "identity_revocation_router",
         "global_identity_revocation_router",
         "memory_router",
+        "candidate_evaluation_router",
     }
     for call in include_calls:
         if call.args[0].id == "health_router":
