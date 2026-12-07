@@ -105,7 +105,8 @@ def upgrade() -> None:
                     )
                 )
             THEN RETURN NEW; END IF;
-            RAISE EXCEPTION 'Skill Release approvals are immutable except one-time consumption or invalidation';
+            RAISE EXCEPTION 'Skill Release approvals are immutable except one-time consumption '
+                'or invalidation';
         END;
         $skill_release_approval$ LANGUAGE plpgsql
     """)
