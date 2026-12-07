@@ -83,7 +83,7 @@ def upgrade() -> None:
                 "skill_candidate_revisions.candidate_id",
                 "skill_candidate_revisions.revision",
             ],
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_skill_candidate_evaluations_revision",
         ),
         sa.PrimaryKeyConstraint("id"),
@@ -188,9 +188,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_candidate_evaluation_terminal_immutable ON skill_candidate_evaluations")
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_candidate_evaluation_terminal_immutable "
+        "ON skill_candidate_evaluations"
+    )
     op.execute("DROP FUNCTION IF EXISTS prevent_terminal_candidate_evaluation_update()")
-    op.execute("DROP TRIGGER IF EXISTS trg_candidate_evaluation_checks_immutable ON skill_candidate_evaluation_checks")
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_candidate_evaluation_checks_immutable "
+        "ON skill_candidate_evaluation_checks"
+    )
     op.execute("DROP FUNCTION IF EXISTS prevent_candidate_evaluation_check_update()")
     op.drop_index(
         "ix_skill_candidate_evaluation_checks_org",
