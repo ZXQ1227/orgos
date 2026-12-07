@@ -74,7 +74,7 @@ class SkillRelease(Base):
         CheckConstraint(
             "length(candidate_content_hash) = 64 AND length(evaluation_result_hash) = 64 "
             "AND length(report_hash) = 64 AND length(manifest_hash) = 64 "
-            "AND length(package_hash) = 64",
+            "AND length(package_hash) = 64 AND length(attestation_hash) = 64",
             name="ck_skill_releases_hashes",
         ),
         CheckConstraint(
@@ -166,6 +166,8 @@ class SkillRelease(Base):
     manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     package_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attestation_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    attestation_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     package_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     package_size: Mapped[int] = mapped_column(Integer, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
