@@ -777,6 +777,16 @@ class ExperienceExtractionJob(TimestampMixin, Base):
         UniqueConstraint("organization_id", "source_run_id", "extractor_version"),
         CheckConstraint("status IN ('queued', 'running', 'completed', 'failed', 'cancelled')"),
         CheckConstraint("attempt_count >= 0 AND max_attempts > 0"),
+        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')"),
+        CheckConstraint(
+            "(owner_model = 'legacy_human' AND owner_agent_id IS NULL) OR "
+            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)"
+        ),
+        ForeignKeyConstraint(
+            ["owner_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="RESTRICT",
+        ),
         Index("ix_experience_jobs_claim", "status", "next_attempt_at", "created_at"),
         Index("ix_experience_jobs_lease", "status", "lease_expires_at"),
     )
@@ -794,6 +804,8 @@ class ExperienceExtractionJob(TimestampMixin, Base):
     owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    owner_model: Mapped[str] = mapped_column(String(24), default="legacy_human", server_default="legacy_human", nullable=False)
+    owner_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
     extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
     status: Mapped[str] = mapped_column(
@@ -826,6 +838,16 @@ class Experience(TimestampMixin, Base):
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1"),
         CheckConstraint("fingerprint_version IN (1, 2)", name="ck_experiences_fingerprint_version"),
+        CheckConstraint("owner_model IN ('legacy_human', 'user_agent')"),
+        CheckConstraint(
+            "(owner_model = 'legacy_human' AND owner_agent_id IS NULL) OR "
+            "(owner_model = 'user_agent' AND owner_agent_id IS NOT NULL)"
+        ),
+        ForeignKeyConstraint(
+            ["owner_agent_id", "organization_id"],
+            ["agent_instances.id", "agent_instances.organization_id"],
+            ondelete="RESTRICT",
+        ),
         UniqueConstraint("extraction_job_id", "fingerprint"),
         UniqueConstraint("id", "organization_id", name="uq_experiences_id_organization"),
         UniqueConstraint(
@@ -836,6 +858,8 @@ class Experience(TimestampMixin, Base):
         Index(
             "uq_experiences_canonical_identity_v2",
             "organization_id",
+            "owner_model",
+            "owner_agent_id",
             "owner_issuer",
             "owner_subject_id",
             "owner_actor_type",
@@ -872,6 +896,8 @@ class Experience(TimestampMixin, Base):
     owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    owner_model: Mapped[str] = mapped_column(String(24), default="legacy_human", server_default="legacy_human", nullable=False)
+    owner_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     experience_type: Mapped[str] = mapped_column(String(40), nullable=False)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
