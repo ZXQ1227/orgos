@@ -39,6 +39,7 @@ class SkillReleaseGovernanceGrant(Base):
             ondelete="CASCADE",
             name="fk_skill_release_governance_grants_release",
         ),
+        UniqueConstraint("organization_id", "idempotency_key", name="uq_skill_release_governance_grants_idempotency"),
         Index(
             "ix_skill_release_governance_grants_active",
             "organization_id", "release_id", "permission", "grantee_issuer",
@@ -59,6 +60,7 @@ class SkillReleaseGovernanceGrant(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_by_issuer: Mapped[str | None] = mapped_column(String(120))
     revoked_by_subject_id: Mapped[str | None] = mapped_column(String(200))
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
 
 
 class SkillReleasePublicationApproval(Base):
