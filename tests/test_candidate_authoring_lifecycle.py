@@ -142,8 +142,8 @@ async def test_candidate_revision_is_a_new_immutable_revision_and_returns_to_dra
     )
     session = SimpleNamespace(add=MagicMock(), flush=AsyncMock())
     monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._locked_candidate",
-        AsyncMock(return_value=(candidate, "orgos", "author", "human")),
+        "orgos_api.experience_candidate_service._locked_candidate_for_review",
+        AsyncMock(side_effect=HTTPException(403, "Candidate author cannot review.")),
     )
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._command_replay",
@@ -190,8 +190,8 @@ async def test_candidate_review_requires_named_active_delegation_and_separate_hu
     )
     session = SimpleNamespace(scalar=AsyncMock(return_value=None))
     monkeypatch.setattr(
-        "orgos_api.experience_candidate_service._locked_candidate",
-        AsyncMock(return_value=(candidate, "orgos", "reviewer", "human")),
+        "orgos_api.experience_candidate_service._locked_candidate_for_review",
+        AsyncMock(side_effect=HTTPException(403, "No active review grant.")),
     )
     monkeypatch.setattr(
         "orgos_api.experience_candidate_service._command_replay",
