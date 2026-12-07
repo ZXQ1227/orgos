@@ -739,7 +739,7 @@ async def _resolve_experience_evidence(
         raise MemoryEvidenceIntegrityError("source_not_accepted")
     if source.content_hash != source_hash:
         raise MemoryEvidenceIntegrityError("mismatch")
-    if owner_agent_id is not None and source.source_agent_id != owner_agent_id:
+    if owner_issuer is None and owner_agent_id is not None and source.source_agent_id != owner_agent_id:
         raise MemoryEvidenceIntegrityError("out_of_scope")
     if owner_issuer is not None and (
         source.owner_issuer != owner_issuer or source.owner_subject_id != owner_subject_id
