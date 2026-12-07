@@ -2812,7 +2812,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
         first, second = results
         assert first.id == second.id
         assert first.idempotency_key == idempotency_key
-        assert first.status == "in_review"
+        assert first.status == "draft"
 
         async with session_factory() as verify:
             assert await verify.scalar(
