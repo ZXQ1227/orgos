@@ -913,7 +913,9 @@ class Experience(TimestampMixin, Base):
     owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     owner_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
-    owner_model: Mapped[str] = mapped_column(String(24), default="legacy_human", server_default="legacy_human", nullable=False)
+    owner_model: Mapped[str] = mapped_column(
+        String(24), default="legacy_human", server_default="legacy_human", nullable=False
+    )
     owner_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     experience_type: Mapped[str] = mapped_column(String(40), nullable=False)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
