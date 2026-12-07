@@ -64,6 +64,7 @@ export default function CapabilityEvolutionPage() {
   const [candidateStatusFilter, setCandidateStatusFilter] = useState("all");
   const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);
   const [selectedExperienceId, setSelectedExperienceId] = useState("");
+  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -93,6 +94,7 @@ export default function CapabilityEvolutionPage() {
     setCandidates([]);
     setCandidateTotal(0);
     setSelectedExperience(null);
+    setSelectedCandidate(null);
     setSelectedAssessment(null);
     try {
       const [experienceRows, candidatePage] = await Promise.all([
@@ -320,7 +322,7 @@ export default function CapabilityEvolutionPage() {
                       <div className="record-meta"><span>来源经验 {item.experience_id.slice(0, 8)}</span><span>策略 {item.candidate_policy_version}</span><span>Agent {item.source_agent_id.slice(0, 8)}</span></div>
                       <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>
                       <button className="source-link" onClick={() => { setSelectedExperienceId(item.experience_id); window.history.pushState(null, "", `/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`); }}>查看来源经验 →</button>
-                      <CandidateEvaluationPanel organizationId={orgId} candidateId={item.id} revision={item.current_revision} candidateStatus={item.status} />
+                      <button className="source-link" onClick={() => setSelectedCandidate(item)}>评估与人工审查 →</button>
                     </article>
                   ))}
                 </div>
@@ -328,6 +330,25 @@ export default function CapabilityEvolutionPage() {
             </>
           )}
         </section>
+
+        {selectedCandidate && (
+          <section className="detail">
+            <div className="detail-head">
+              <div>
+                <div className="eyebrow">CANDIDATE EVALUATION / FINAL REVIEW</div>
+                <h2>{selectedCandidate.revision.proposal_json.display_name}</h2>
+              </div>
+              <button onClick={() => setSelectedCandidate(null)}>关闭审查</button>
+            </div>
+            <p>{selectedCandidate.revision.proposal_json.purpose}</p>
+            <CandidateEvaluationPanel
+              organizationId={orgId}
+              candidateId={selectedCandidate.id}
+              revision={selectedCandidate.current_revision}
+              candidateStatus={selectedCandidate.status}
+            />
+          </section>
+        )}
 
         {selectedExperience && (
           <section className="detail">
