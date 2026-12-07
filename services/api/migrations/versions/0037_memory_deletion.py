@@ -13,7 +13,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.drop_constraint("memory_records_status_check", "memory_records", type_="check")
+    op.execute("""
+    DO $
+    DECLARE status_constraint text;
+    BEGIN
+        SELECT conname INTO status_constraint
+        FROM pg_constraint
+        WHERE conrelid = 'memory_records'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%status IN (%active%revoked%archived%expired%';
+        IF status_constraint IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE memory_records DROP CONSTRAINT %I', status_constraint);
+        END IF;
+    END $;
+    """)
     op.create_check_constraint(
         "ck_memory_records_status",
         "memory_records",
@@ -54,7 +67,7 @@ def downgrade() -> None:
     op.drop_column("memory_records", "deleted_at")
     op.drop_constraint("ck_memory_records_status", "memory_records", type_="check")
     op.create_check_constraint(
-        "memory_records_status_check",
+        "ck_memory_records_status",
         "memory_records",
         "status IN ('active', 'revoked', 'archived', 'expired')",
     )
