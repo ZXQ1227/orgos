@@ -3,8 +3,8 @@
 Revision ID: 0043_skill_release_reference_closure
 Revises: 0042_skill_release_governance
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0043_skill_release_reference_closure"
 down_revision = "0042_skill_release_governance"
