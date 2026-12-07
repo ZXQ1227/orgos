@@ -45,3 +45,93 @@ class SkillReleaseRead(BaseModel):
     prepared_by_issuer: str
     prepared_by_subject_id: str
     created_at: datetime
+
+
+class SkillReleaseGrantCreate(BaseModel):
+    permission: Literal["publish_skill_release", "manage_skill_release_lifecycle", "revoke_skill_release"]
+    grantee_issuer: str = Field(min_length=1, max_length=120)
+    grantee_subject_id: str = Field(min_length=1, max_length=200)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+    @field_validator("grantee_issuer", "grantee_subject_id", "idempotency_key")
+    @classmethod
+    def nonblank_trimmed(cls, value: str) -> str:
+        if value.strip() != value or not value.strip():
+            raise ValueError("Value must be non-empty and have no surrounding whitespace.")
+        return value
+
+
+class SkillReleaseGrantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    release_id: UUID
+    permission: str
+    grantee_issuer: str
+    grantee_subject_id: str
+    granted_by_issuer: str
+    granted_by_subject_id: str
+    status: Literal["active", "revoked"]
+    created_at: datetime
+    revoked_at: datetime | None
+    revoked_by_issuer: str | None
+    revoked_by_subject_id: str | None
+
+
+class SkillReleaseApprovalCreate(BaseModel):
+    action: Literal["publish"] = "publish"
+    channel: str = Field(default="stable", min_length=1, max_length=40, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+    expected_channel_version: int = Field(ge=0)
+    reason: str | None = Field(default=None, max_length=2000)
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class SkillReleaseApprovalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    release_id: UUID
+    release_hash: str
+    action: str
+    channel: str
+    expected_channel_version: int
+    target_release_id: UUID | None
+    reason: str | None
+    approver_issuer: str
+    approver_subject_id: str
+    created_at: datetime
+    expires_at: datetime
+    consumed_at: datetime | None
+    consumed_by_issuer: str | None
+    consumed_by_subject_id: str | None
+    idempotency_key: str
+
+
+class SkillReleasePublish(BaseModel):
+    approval_id: UUID
+    expected_channel_version: int = Field(ge=0)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class SkillReleaseChannelRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    skill_id: UUID
+    channel: str
+    current_release_id: UUID | None
+    version: int
+    updated_at: datetime
+
+
+class SkillReleasePublishResult(BaseModel):
+    event_id: UUID
+    release_id: UUID
+    release_hash: str
+    event_type: Literal["published"]
+    channel: SkillReleaseChannelRead
+    approval_id: UUID
