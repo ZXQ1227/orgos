@@ -394,6 +394,11 @@ async def test_postgres_release_publish_and_revoke_are_linearizable(
             reset_test_schema(sync_engine)
         finally:
             sync_engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -446,6 +451,11 @@ async def test_postgres_deprecation_invalidates_approval_and_withdraws_only_publ
             assert statuses["manage_skill_release_lifecycle"] == "active"
     finally:
         await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -515,6 +525,11 @@ async def test_postgres_revocation_transaction_rolls_back_all_propagation_on_eve
             assert all(grant.status == "active" for grant in grants)
     finally:
         await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -569,6 +584,11 @@ async def test_postgres_release_channel_projection_requires_matching_event(
             await session.rollback()
     finally:
         await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -628,3 +648,8 @@ async def test_postgres_grant_and_approval_triggers_enforce_one_way_transitions(
             await session.rollback()
     finally:
         await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
