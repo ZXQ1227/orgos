@@ -394,11 +394,6 @@ async def test_postgres_release_publish_and_revoke_are_linearizable(
             reset_test_schema(sync_engine)
         finally:
             sync_engine.dispose()
-        sync_engine = create_engine(test_database_url)
-        try:
-            reset_test_schema(sync_engine)
-        finally:
-            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
