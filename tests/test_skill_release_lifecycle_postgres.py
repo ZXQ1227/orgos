@@ -6,8 +6,8 @@ migration-installed triggers and the same service commands used by the API.
 from __future__ import annotations
 
 import asyncio
-from hashlib import sha256
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -36,14 +36,16 @@ from orgos_api.skill_release_governance_models import (
     SkillReleaseLifecycleEvent,
     SkillReleasePublicationApproval,
 )
-from orgos_api.skill_release_schemas import SkillReleaseLifecycleCommand
 from orgos_api.skill_release_governance_service import (
     deprecate_skill_release,
     publish_skill_release,
     revoke_skill_release,
 )
 from orgos_api.skill_release_models import Skill, SkillRelease
-from orgos_api.skill_release_schemas import SkillReleasePublish
+from orgos_api.skill_release_schemas import (
+    SkillReleaseLifecycleCommand,
+    SkillReleasePublish,
+)
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
