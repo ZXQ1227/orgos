@@ -572,6 +572,18 @@ async def test_postgres_release_channel_projection_requires_matching_event(
             ))
             assert channel is not None
             with pytest.raises(DBAPIError, match="matching lifecycle event"):
+                await session.execute(update(SkillReleaseChannel).where(
+                    SkillReleaseChannel.id == channel.id
+                ).values(channel="renamed-channel", version=2, current_release_id=None))
+                await session.commit()
+            await session.rollback()
+
+        async with factory() as session:
+            channel = await session.scalar(select(SkillReleaseChannel).where(
+                SkillReleaseChannel.organization_id == seeded["organization_id"]
+            ))
+            assert channel is not None
+            with pytest.raises(DBAPIError, match="matching lifecycle event"):
                 await session.execute(delete(SkillReleaseChannel).where(
                     SkillReleaseChannel.id == channel.id
                 ))
@@ -641,6 +653,67 @@ async def test_postgres_grant_and_approval_triggers_enforce_one_way_transitions(
                 ).values(invalidation_reason="rewritten"))
                 await session.commit()
             await session.rollback()
+    finally:
+        await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_sequence_no_prevents_earlier_timestamp_revocation_resurrection(
+    test_database_url: str,
+) -> None:
+    """B2: Effective state follows monotonic sequence_no even if revoked has earlier created_at."""
+    from orgos_api.skill_release_governance_service import (
+        get_release_lifecycle_state,
+        list_release_lifecycle_events,
+    )
+
+    engine = create_async_engine(test_database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    seeded = await _seed_release(factory)
+    try:
+        later = datetime.now(UTC) + timedelta(minutes=5)
+        earlier = datetime.now(UTC) - timedelta(minutes=5)
+        async with factory() as session:
+            session.add(SkillReleaseLifecycleEvent(
+                id=uuid4(), organization_id=seeded["organization_id"],
+                skill_id=seeded["skill_id"], release_id=seeded["release_id"],
+                event_type="published", from_state="prepared", to_state="published",
+                release_hash="7" * 64, channel="stable",
+                expected_channel_version=0, resulting_channel_version=1,
+                actor_issuer="orgos", actor_subject_hash="c" * 64,
+                reason="Published first with later txn timestamp",
+                idempotency_key="seq-test-publish-0001", request_hash="1" * 64,
+                created_at=later,
+            ))
+            await session.flush()
+            session.add(SkillReleaseLifecycleEvent(
+                id=uuid4(), organization_id=seeded["organization_id"],
+                skill_id=seeded["skill_id"], release_id=seeded["release_id"],
+                event_type="revoked", from_state="published", to_state="revoked",
+                release_hash="7" * 64, channel="all",
+                expected_channel_version=0, resulting_channel_version=0,
+                actor_issuer="orgos", actor_subject_hash="d" * 64,
+                reason="Revoked second with earlier txn timestamp",
+                idempotency_key="seq-test-revoke-0001", request_hash="2" * 64,
+                created_at=earlier,
+            ))
+            await session.commit()
+
+        async with factory() as session:
+            state = await get_release_lifecycle_state(
+                session, seeded["organization_id"], seeded["release_id"]
+            )
+            assert state == "revoked"
+            events = await list_release_lifecycle_events(
+                session, seeded["organization_id"], seeded["release_id"]
+            )
+            assert [event.event_type for event in events] == ["published", "revoked"]
+            assert events[1].sequence_no > events[0].sequence_no
     finally:
         await engine.dispose()
         sync_engine = create_engine(test_database_url)

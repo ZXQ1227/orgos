@@ -630,6 +630,13 @@ class ExperienceOwnerBinding(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "owner_issuer", "owner_subject_id"),
         Index("ix_experience_owner_bindings_agent_status", "organization_id", "user_agent_id", "status"),
+        Index(
+            "uq_experience_owner_bindings_active_user_agent",
+            "organization_id",
+            "user_agent_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
         ForeignKeyConstraint(
             ["user_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],

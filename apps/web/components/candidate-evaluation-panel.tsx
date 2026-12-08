@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../lib/api";
 
 type Evaluation = {
@@ -39,6 +39,14 @@ type Report = {
 };
 type Review = { decision: string; reason: string | null; created_at: string };
 
+class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, method: "GET" | "POST", payload?: unknown): Promise<T> {
   const response = await apiFetch(`/api/orgos/api/v1${path}`, {
     method,
@@ -47,7 +55,7 @@ async function request<T>(path: string, method: "GET" | "POST", payload?: unknow
     body: payload ? JSON.stringify(payload) : undefined,
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
+  if (!response.ok) throw new ApiError(response.status, body.detail || `请求失败 (${response.status})`);
   return body as T;
 }
 
@@ -69,49 +77,88 @@ export function CandidateEvaluationPanel({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [reportNotGenerated, setReportNotGenerated] = useState(false);
   const [snapshotRefresh, setSnapshotRefresh] = useState(0);
+  const loadSeqRef = useRef(0);
 
   const base = `/organizations/${organizationId}/skill-candidates/${candidateId}`;
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    setError("");
     try {
       const rows = await request<Evaluation[]>(`${base}/evaluations?limit=20`, "GET");
+      if (seq !== loadSeqRef.current) return;
       setEvaluations(rows);
-      setSelectedId(rows[0]?.id || "");
+      setSelectedId((prev) => (rows.some((item) => item.id === prev) ? prev : rows[0]?.id || ""));
       setSnapshotRefresh((value) => value + 1);
     } catch (cause) {
+      if (seq !== loadSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : "评估记录读取失败");
     }
   }, [base]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setEvaluations([]);
+    setSelectedId("");
+    setReport(null);
+    setReview(null);
+    setReason("");
+    setError("");
+    setReportNotGenerated(false);
+    void load();
+  }, [base, load]);
 
   useEffect(() => {
     if (!selectedId) {
       setReport(null);
       setReview(null);
+      setReportNotGenerated(false);
       return;
     }
     let active = true;
     const loadSnapshot = async () => {
       try {
-        const [reportSnapshot, reviewSnapshot] = await Promise.all([
+        const [reportResult, reviewResult] = await Promise.allSettled([
           request<Report>(`${base}/evaluations/${selectedId}/report`, "GET"),
           request<Review | null>(`${base}/evaluations/${selectedId}/review`, "GET"),
         ]);
-        if (active) {
-          setReport(reportSnapshot);
-          setReview(reviewSnapshot);
+        if (!active) return;
+        if (reportResult.status === "fulfilled") {
+          setReport(reportResult.value);
+          setReportNotGenerated(false);
+        } else {
+          setReport(null);
+          setReportNotGenerated(
+            reportResult.reason instanceof ApiError && reportResult.reason.status === 404
+          );
         }
+        setReview(reviewResult.status === "fulfilled" ? reviewResult.value : null);
       } catch {
         if (active) {
           setReport(null);
           setReview(null);
+          setReportNotGenerated(false);
         }
       }
     };
     void loadSnapshot();
     return () => { active = false; };
   }, [base, selectedId, snapshotRefresh]);
+
+  const generateReport = async () => {
+    if (!selectedId) return;
+    setBusy(true);
+    setError("");
+    try {
+      const created = await request<Report>(`${base}/evaluations/${selectedId}/report`, "POST");
+      setReport(created);
+      setReportNotGenerated(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "生成评估报告失败");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const startEvaluation = async () => {
     setBusy(true);
@@ -178,6 +225,11 @@ export function CandidateEvaluationPanel({
             ))}
           </select>
         </label>
+      )}
+      {!report && reportNotGenerated && selected && ["passed", "failed", "inconclusive", "invalidated"].includes(selected.status) && (
+        <button disabled={busy} onClick={() => void generateReport()}>
+          {busy ? "生成中…" : "生成不可变评估报告"}
+        </button>
       )}
       {report && (
         <>

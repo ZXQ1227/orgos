@@ -41,7 +41,7 @@ def _actor() -> tuple[str, str, str]:
     issuer = actor.get("iss", "orgos")
     subject_id = actor.get("sub", "")
     actor_type = actor.get("actor_type", "human")
-    if actor_type != "human" or not issuer or not subject_id:
+    if actor_type != "human" or actor.get("delegation") is not None or not issuer or not subject_id:
         raise HTTPException(403, "Candidate creation requires an authenticated human actor.")
     if issuer.strip() != issuer or subject_id.strip() != subject_id:
         raise HTTPException(403, "Candidate creation requires a canonical actor identity.")
@@ -743,9 +743,29 @@ async def review_skill_candidate(
 async def supersede_skill_candidate(
     session: AsyncSession, organization_id, candidate_id, data: SkillCandidateSupersede
 ) -> SkillCandidate:
-    candidate, issuer, subject, actor_type = await _locked_candidate(
-        session, organization_id, candidate_id
-    )
+    issuer, subject, actor_type = _actor()
+    if data.successor_candidate_id == candidate_id:
+        raise HTTPException(409, "Successor Candidate must belong to the same owner and source Agent.")
+    # Lock both candidates in canonical UUID order to prevent AB/BA deadlocks.
+    locked_rows = (
+        await session.scalars(
+            select(SkillCandidate)
+            .where(
+                SkillCandidate.organization_id == organization_id,
+                SkillCandidate.id.in_([candidate_id, data.successor_candidate_id]),
+                SkillCandidate.owner_issuer == issuer,
+                SkillCandidate.owner_subject_id == subject,
+                SkillCandidate.owner_actor_type == "human",
+            )
+            .order_by(SkillCandidate.id.asc())
+            .with_for_update()
+        )
+    ).all()
+    by_id = {row.id: row for row in locked_rows}
+    candidate = by_id.get(candidate_id)
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
     request_hash = _command_hash("superseded", data, str(data.successor_candidate_id))
     replay = await _command_replay(
         session, candidate, data.idempotency_key, request_hash, issuer, subject
@@ -756,17 +776,7 @@ async def supersede_skill_candidate(
         raise HTTPException(409, "Candidate revision is stale.")
     if candidate.status not in {"draft", "rejected", "in_review", "approved_for_evaluation"}:
         raise HTTPException(409, "Candidate cannot be superseded from its current state.")
-    successor = await session.scalar(
-        select(SkillCandidate)
-        .where(
-            SkillCandidate.id == data.successor_candidate_id,
-            SkillCandidate.organization_id == organization_id,
-            SkillCandidate.owner_issuer == issuer,
-            SkillCandidate.owner_subject_id == subject,
-            SkillCandidate.owner_actor_type == "human",
-        )
-        .with_for_update()
-    )
+    successor = by_id.get(data.successor_candidate_id)
     if (
         successor is None or successor.id == candidate.id
         or successor.source_agent_id != candidate.source_agent_id

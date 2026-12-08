@@ -4,7 +4,7 @@ import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { CandidateEvaluationPanel } from "../../components/candidate-evaluation-panel";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Org = { id: string; name: string };
 type Evidence = { id: string; source_type: string; source_id: string; source_hash: string };
@@ -72,6 +72,7 @@ export default function CapabilityEvolutionPage() {
   const [decisionReason, setDecisionReason] = useState("");
   const [archiveReason, setArchiveReason] = useState("");
   const [mutationBusy, setMutationBusy] = useState(false);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +89,7 @@ export default function CapabilityEvolutionPage() {
 
   const load = useCallback(async (organizationId: string) => {
     if (!organizationId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     setExperiences([]);
@@ -101,16 +103,18 @@ export default function CapabilityEvolutionPage() {
         api<Experience[]>(`/organizations/${organizationId}/experiences?limit=100`),
         api<CandidatePage>(`/organizations/${organizationId}/skill-candidates?limit=100&offset=0`),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setExperiences(experienceRows);
       setCandidates(candidatePage.items);
       setCandidateTotal(candidatePage.total);
     } catch (cause) {
+      if (seq !== loadSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : "能力进化数据加载失败");
       setExperiences([]);
       setCandidates([]);
       setCandidateTotal(0);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -308,6 +312,7 @@ export default function CapabilityEvolutionPage() {
                     <option value="approved_for_evaluation">已批准评估</option>
                     <option value="rejected">已拒绝</option>
                     <option value="superseded">已被替代</option>
+                    <option value="withdrawn">已撤回</option>
                   </select>
                 </label>
                 <span>Candidate 是不可执行提案，不是已发布 Skill；当前展示最近 100 条</span>
@@ -342,6 +347,7 @@ export default function CapabilityEvolutionPage() {
             </div>
             <p>{selectedCandidate.revision.proposal_json.purpose}</p>
             <CandidateEvaluationPanel
+              key={`${orgId}:${selectedCandidate.id}`}
               organizationId={orgId}
               candidateId={selectedCandidate.id}
               revision={selectedCandidate.current_revision}

@@ -30,7 +30,7 @@ from orgos_api.models import (
 
 def _human_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Final Candidate review is restricted to human principals.")
     issuer, subject = actor.get("iss", "orgos"), actor.get("sub", "")
     if not issuer or not subject:
@@ -66,6 +66,49 @@ def _json_diff(before, after, path="$"):
     return []
 
 
+def _verify_report_integrity(
+    evaluation: SkillCandidateEvaluation, report: SkillCandidateEvaluationReport
+) -> SkillCandidateEvaluationReport:
+    if (
+        report.evaluation_result_hash != evaluation.result_hash
+        or report.revision_id != evaluation.revision_id
+        or report.candidate_content_hash != evaluation.candidate_content_hash
+        or digest(report.report_json) != report.report_hash
+    ):
+        raise HTTPException(503, "Persisted Evaluation Report integrity verification failed.")
+    return report
+
+
+async def get_evaluation_report(
+    session: AsyncSession, organization_id: UUID, candidate_id: UUID, evaluation_id: UUID
+) -> SkillCandidateEvaluationReport:
+    """Pure read-only lookup for a materialized Evaluation Report (never mutates DB)."""
+    candidate = await session.scalar(_visible_candidate_query(organization_id, candidate_id))
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    evaluation = await session.scalar(
+        select(SkillCandidateEvaluation).where(
+            SkillCandidateEvaluation.id == evaluation_id,
+            SkillCandidateEvaluation.organization_id == organization_id,
+            SkillCandidateEvaluation.candidate_id == candidate_id,
+        )
+    )
+    if evaluation is None:
+        raise HTTPException(404, "Candidate Evaluation not found.")
+    if evaluation.status not in {"passed", "failed", "inconclusive", "invalidated"}:
+        raise HTTPException(409, "Evaluation report is available only after a terminal result.")
+    existing = await session.scalar(
+        select(SkillCandidateEvaluationReport).where(
+            SkillCandidateEvaluationReport.evaluation_id == evaluation.id,
+            SkillCandidateEvaluationReport.organization_id == organization_id,
+        )
+    )
+    if existing is None:
+        raise HTTPException(404, "Evaluation report has not been generated yet.")
+    return _verify_report_integrity(evaluation, existing)
+
+
 async def get_or_create_evaluation_report(
     session: AsyncSession, organization_id: UUID, candidate_id: UUID, evaluation_id: UUID
 ) -> SkillCandidateEvaluationReport:
@@ -91,14 +134,7 @@ async def get_or_create_evaluation_report(
         )
     )
     if existing is not None:
-        if (
-            existing.evaluation_result_hash != evaluation.result_hash
-            or existing.revision_id != evaluation.revision_id
-            or existing.candidate_content_hash != evaluation.candidate_content_hash
-            or digest(existing.report_json) != existing.report_hash
-        ):
-            raise HTTPException(503, "Persisted Evaluation Report integrity verification failed.")
-        return existing
+        return _verify_report_integrity(evaluation, existing)
 
     revision = await session.scalar(
         select(SkillCandidateRevision).where(
@@ -291,6 +327,18 @@ async def create_evaluation_review(
         ):
             return existing
         raise HTTPException(409, "This Evaluation already has a final human decision.")
+    revision_review = await session.scalar(
+        select(SkillCandidateEvaluationReview.id).where(
+            SkillCandidateEvaluationReview.organization_id == organization_id,
+            SkillCandidateEvaluationReview.candidate_id == candidate_id,
+            SkillCandidateEvaluationReview.revision_id == evaluation.revision_id,
+        ).limit(1)
+    )
+    if revision_review is not None:
+        raise HTTPException(
+            409,
+            "This Candidate revision already has a final human decision; create a new revision.",
+        )
     if evaluation.status not in {"passed", "failed", "inconclusive"}:
         raise HTTPException(409, "This Evaluation outcome is not eligible for final review.")
     if candidate.status != "approved_for_evaluation":
@@ -311,10 +359,11 @@ async def create_evaluation_review(
         or reviewed_revision.content_hash != evaluation.candidate_content_hash
         or canonical_candidate_proposal_hash(reviewed_revision.proposal_json)
         != evaluation.candidate_content_hash
-        or (issuer, subject) == (
-            reviewed_revision.created_by_issuer,
-            reviewed_revision.created_by_subject_id,
-        )
+    ):
+        raise HTTPException(409, "Evaluated Candidate revision integrity verification failed.")
+    if (issuer, subject) == (
+        reviewed_revision.created_by_issuer,
+        reviewed_revision.created_by_subject_id,
     ):
         raise HTTPException(403, "Candidate revision author and final reviewer must be different humans.")
     report = await session.scalar(
@@ -337,6 +386,8 @@ async def create_evaluation_review(
     except HTTPException as exc:
         if exc.status_code >= 500:
             raise HTTPException(503, "Candidate source verification is temporarily unavailable.") from exc
+        raise HTTPException(409, "Candidate source is no longer eligible for final review.") from exc
+    except ValueError as exc:
         raise HTTPException(409, "Candidate source is no longer eligible for final review.") from exc
     if data.decision == "approved_for_release":
         if evaluation.status != "passed":

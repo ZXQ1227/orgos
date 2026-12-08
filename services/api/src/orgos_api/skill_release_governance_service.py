@@ -36,7 +36,7 @@ from orgos_api.skill_release_service import verify_skill_release_integrity
 
 def _human() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Skill Release governance is restricted to human principals.")
     issuer, subject = actor.get("iss", "orgos"), actor.get("sub", "")
     if not issuer or not subject:
@@ -56,9 +56,12 @@ def _release_query(organization_id: UUID, release_id: UUID):
 
 
 async def _require_release(
-    session: AsyncSession, organization_id: UUID, release_id: UUID
+    session: AsyncSession, organization_id: UUID, release_id: UUID, *, for_update: bool = True
 ) -> SkillRelease:
-    release = await session.scalar(_release_query(organization_id, release_id).with_for_update())
+    query = _release_query(organization_id, release_id)
+    if for_update:
+        query = query.with_for_update()
+    release = await session.scalar(query)
     if release is None:
         raise HTTPException(404, "Skill Release not found.")
     verify_skill_release_integrity(release)
@@ -112,7 +115,7 @@ async def create_release_grant(
         return existing
     state = await get_release_lifecycle_state(session, organization_id, release_id)
     if state == "revoked" or (
-        data.permission == "publish_skill_release" and state != "prepared"
+        data.permission == "publish_skill_release" and state not in {"prepared", "published"}
     ):
         raise HTTPException(
             409, "This Release lifecycle state does not permit the requested governance grant."
@@ -239,8 +242,11 @@ async def approve_release_publication(
             raise HTTPException(409, "Approval idempotency key was reused with a different request.")
         return existing
 
-    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
-        raise HTTPException(409, "Only a prepared Release can be approved for publication.")
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    if state not in {"prepared", "published"}:
+        raise HTTPException(
+            409, "Only a prepared or published Release can be approved for publication."
+        )
     review = await session.scalar(
         select(SkillCandidateEvaluationReview).where(
             SkillCandidateEvaluationReview.id == release.review_id,
@@ -269,6 +275,8 @@ async def approve_release_publication(
     channel = await _ensure_channel(session, organization_id, release.skill_id, data.channel)
     if channel.version != data.expected_channel_version:
         raise HTTPException(409, "Release Channel version changed; refresh before approving.")
+    if channel.current_release_id == release.id:
+        raise HTTPException(409, "This Release is already current on the requested Channel.")
     approval = SkillReleasePublicationApproval(
         id=uuid4(), organization_id=organization_id, release_id=release_id,
         release_hash=release.package_hash, action="publish", channel=data.channel,
@@ -280,8 +288,8 @@ async def approve_release_publication(
     session.add(approval)
     event = SkillReleaseLifecycleEvent(
         id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
-        release_id=release_id, event_type="publication_approved", from_state="prepared",
-        to_state="prepared", release_hash=release.package_hash,
+        release_id=release_id, event_type="publication_approved", from_state=state,
+        to_state=state, release_hash=release.package_hash,
         channel=data.channel, expected_channel_version=channel.version,
         resulting_channel_version=channel.version, actor_issuer=issuer,
         actor_subject_hash=_actor_hash(issuer, subject), reason=data.reason,
@@ -336,8 +344,9 @@ async def publish_skill_release(
             raise HTTPException(503, "Published Channel projection is missing.")
         return replay, channel
 
-    if await get_release_lifecycle_state(session, organization_id, release_id) != "prepared":
-        raise HTTPException(409, "Release is not in the prepared state.")
+    state = await get_release_lifecycle_state(session, organization_id, release_id)
+    if state not in {"prepared", "published"}:
+        raise HTTPException(409, "Only a prepared or published Release can be published.")
     await _require_grant(
         session, organization_id, release_id, "publish_skill_release", issuer, subject
     )
@@ -365,12 +374,18 @@ async def publish_skill_release(
     )
     if skill is None or review is None:
         raise HTTPException(503, "Release ownership or review provenance is unavailable.")
-    if (approval.approver_issuer, approval.approver_subject_id) in {
-        (issuer, subject),
+    restricted_actors = {
         (release.prepared_by_issuer, release.prepared_by_subject_id),
         (skill.owner_issuer, skill.owner_subject_id),
         (review.reviewer_issuer, review.reviewer_subject_id),
-    }:
+    }
+    approver_actor = (approval.approver_issuer, approval.approver_subject_id)
+    publisher_actor = (issuer, subject)
+    if (
+        publisher_actor == approver_actor
+        or publisher_actor in restricted_actors
+        or approver_actor in restricted_actors
+    ):
         raise HTTPException(
             403,
             "Publisher must be independent from approver, preparer, owner and Candidate reviewer.",
@@ -400,7 +415,7 @@ async def publish_skill_release(
     event = SkillReleaseLifecycleEvent(
         id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
         release_id=release_id, event_type="published",
-        from_state="prepared", to_state="published", release_hash=release.package_hash,
+        from_state=state, to_state="published", release_hash=release.package_hash,
         previous_release_id=previous_release_id, channel=approval.channel,
         expected_channel_version=channel.version, resulting_channel_version=channel.version + 1,
         actor_issuer=issuer, actor_subject_hash=_actor_hash(issuer, subject),
@@ -436,6 +451,7 @@ async def get_release_lifecycle_state(
             SkillReleaseLifecycleEvent.release_id == release_id,
             SkillReleaseLifecycleEvent.event_type.in_(("published", "deprecated", "revoked", "rollback")),
         ).order_by(
+            SkillReleaseLifecycleEvent.sequence_no.desc(),
             SkillReleaseLifecycleEvent.created_at.desc(),
             SkillReleaseLifecycleEvent.id.desc(),
         )
@@ -695,7 +711,7 @@ async def revoke_skill_release(
 async def list_release_grants(
     session: AsyncSession, organization_id: UUID, release_id: UUID
 ) -> list[SkillReleaseGovernanceGrant]:
-    await _require_release(session, organization_id, release_id)
+    await _require_release(session, organization_id, release_id, for_update=False)
     rows = await session.scalars(
         select(SkillReleaseGovernanceGrant).where(
             SkillReleaseGovernanceGrant.organization_id == organization_id,
@@ -708,11 +724,15 @@ async def list_release_grants(
 async def list_release_lifecycle_events(
     session: AsyncSession, organization_id: UUID, release_id: UUID
 ) -> list[SkillReleaseLifecycleEvent]:
-    await _require_release(session, organization_id, release_id)
+    await _require_release(session, organization_id, release_id, for_update=False)
     rows = await session.scalars(
         select(SkillReleaseLifecycleEvent).where(
             SkillReleaseLifecycleEvent.organization_id == organization_id,
             SkillReleaseLifecycleEvent.release_id == release_id,
-        ).order_by(SkillReleaseLifecycleEvent.created_at.asc(), SkillReleaseLifecycleEvent.id.asc())
+        ).order_by(
+            SkillReleaseLifecycleEvent.sequence_no.asc(),
+            SkillReleaseLifecycleEvent.created_at.asc(),
+            SkillReleaseLifecycleEvent.id.asc(),
+        )
     )
     return list(rows.all())

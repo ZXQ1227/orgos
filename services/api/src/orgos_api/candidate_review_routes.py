@@ -12,6 +12,7 @@ from orgos_api.candidate_review_schemas import (
 )
 from orgos_api.candidate_review_service import (
     create_evaluation_review,
+    get_evaluation_report,
     get_or_create_evaluation_report,
 )
 from orgos_api.dependencies import get_session
@@ -54,7 +55,7 @@ async def get_candidate_evaluation_report(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await get_or_create_evaluation_report(
+    return await get_evaluation_report(
         session, organization_id, candidate_id, evaluation_id
     )
 

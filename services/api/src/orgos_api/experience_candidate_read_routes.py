@@ -83,7 +83,7 @@ class CandidatePage(BaseModel):
 
 def _actor_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Skill Candidates are private to human principals.")
     issuer = actor.get("iss", "orgos")
     subject_id = actor.get("sub", "")

@@ -23,15 +23,26 @@ def upgrade() -> None:
     rows = bind.execute(
         sa.text("SELECT id FROM skill_release_publication_approvals")
     ).fetchall()
-    for row in rows:
-        value = hashlib.sha256(f"legacy-approval:{row.id}".encode()).hexdigest()
-        bind.execute(
-            sa.text(
-                "UPDATE skill_release_publication_approvals "
-                "SET request_hash = :value WHERE id = :id"
-            ),
-            {"value": value, "id": row.id},
+    if rows:
+        op.execute(
+            "ALTER TABLE skill_release_publication_approvals "
+            "DISABLE TRIGGER trg_skill_release_approvals_immutable"
         )
+        try:
+            for row in rows:
+                value = hashlib.sha256(f"legacy-approval:{row.id}".encode()).hexdigest()
+                bind.execute(
+                    sa.text(
+                        "UPDATE skill_release_publication_approvals "
+                        "SET request_hash = :value WHERE id = :id"
+                    ),
+                    {"value": value, "id": row.id},
+                )
+        finally:
+            op.execute(
+                "ALTER TABLE skill_release_publication_approvals "
+                "ENABLE TRIGGER trg_skill_release_approvals_immutable"
+            )
     op.alter_column(
         "skill_release_publication_approvals", "request_hash", nullable=False
     )

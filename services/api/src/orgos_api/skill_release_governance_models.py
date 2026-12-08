@@ -3,9 +3,11 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     String,
@@ -257,9 +259,11 @@ class SkillReleaseLifecycleEvent(Base):
             name="uq_skill_release_lifecycle_events_idempotency",
         ),
         Index("ix_skill_release_lifecycle_events_history", "organization_id", "release_id", "created_at"),
+        Index("ix_skill_release_lifecycle_events_order", "organization_id", "release_id", "sequence_no"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    sequence_no: Mapped[int] = mapped_column(BigInteger, Identity(always=False), nullable=False)
     organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     skill_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     release_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)

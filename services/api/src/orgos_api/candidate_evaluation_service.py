@@ -40,7 +40,7 @@ MAX_ATTEMPTS = 3
 
 def _human_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Candidate Evaluation is restricted to human owners.")
     issuer = actor.get("iss", "orgos")
     subject = actor.get("sub", "")
@@ -136,6 +136,9 @@ async def create_candidate_evaluation(
             raise HTTPException(
                 503, "Candidate source integrity verification is temporarily unavailable."
             ) from exc
+        raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
+    except ValueError as exc:
+        await session.rollback()
         raise HTTPException(409, "Candidate source is no longer eligible for evaluation.") from exc
 
     evaluation = SkillCandidateEvaluation(
@@ -379,6 +382,45 @@ async def _terminalize(
     await session.commit()
 
 
+def _validate_sandbox_result(evaluation: SkillCandidateEvaluation, result: dict) -> bool:
+    if (
+        not isinstance(result, dict)
+        or result.get("suite_version") != evaluation.suite_version
+        or result.get("suite_hash") != evaluation.suite_hash
+        or result.get("fixture_set_hash") != evaluation.fixture_set_hash
+        or result.get("status") not in {"passed", "failed"}
+    ):
+        return False
+    checks = result.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return False
+    seen_keys: set[str] = set()
+    all_passed = True
+    for item in checks:
+        if not isinstance(item, dict):
+            return False
+        check_key = item.get("check_key")
+        status = item.get("status")
+        diagnostic_code = item.get("diagnostic_code")
+        if (
+            not isinstance(check_key, str) or not check_key.strip() or len(check_key) > 120
+            or status not in {"passed", "failed"}
+            or not isinstance(diagnostic_code, str)
+            or not diagnostic_code.strip()
+            or len(diagnostic_code) > 120
+            or check_key in seen_keys
+        ):
+            return False
+        seen_keys.add(check_key)
+        if status != "passed":
+            all_passed = False
+    mandatory = set(SUITE_DEFINITION.get("mandatory_checks", ()))
+    if not mandatory.issubset(seen_keys):
+        return False
+    expected_status = "passed" if all_passed else "failed"
+    return result["status"] == expected_status
+
+
 async def _persist_result(
     factory,
     evaluation_id: UUID,
@@ -432,14 +474,14 @@ async def _persist_result(
                     {"reason_code": "candidate_source_integrity_drift"},
                 )
                 return
+        except ValueError:
+            await _terminalize(
+                session, evaluation, "invalidated",
+                {"reason_code": "candidate_source_integrity_drift"},
+            )
+            return
         if not source_unavailable:
-            if (
-                result.get("suite_version") != evaluation.suite_version
-                or result.get("suite_hash") != evaluation.suite_hash
-                or result.get("fixture_set_hash") != evaluation.fixture_set_hash
-                or result.get("status") not in {"passed", "failed"}
-                or not isinstance(result.get("checks"), list)
-            ):
+            if not _validate_sandbox_result(evaluation, result):
                 await _terminalize(
                     session, evaluation, "inconclusive",
                     {"reason_code": "sandbox_result_contract_mismatch"},
@@ -545,6 +587,12 @@ async def run_candidate_evaluation(
                     {"reason_code": "candidate_source_integrity_drift"},
                 )
                 return
+        except ValueError:
+            await _terminalize(
+                session, evaluation, "invalidated",
+                {"reason_code": "candidate_source_integrity_drift"},
+            )
+            return
         if not source_unavailable:
             payload = {
                 "proposal": build_evaluation_projection(revision.proposal_json),

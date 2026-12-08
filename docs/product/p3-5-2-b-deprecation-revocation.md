@@ -33,7 +33,7 @@ A deprecated Release is not silently removed from existing Channels. Revocation 
 
 Both commands require a verified human principal and a reason, expected state, and idempotency key. The Release preparer, Skill owner, and Candidate reviewer cannot perform the lifecycle transition.
 
-Lifecycle and revocation grants may be issued while a Release is prepared, published, or deprecated so that deprecation never removes the path to emergency revocation. A publish grant may only be issued while the Release is prepared. No new grants may be issued after revocation. Idempotent grant retries return the original grant record even after the lifecycle state changes.
+Lifecycle and revocation grants may be issued while a Release is prepared, published, or deprecated so that deprecation never removes the path to emergency revocation. A publish grant may be issued while the Release is prepared or published (for promotion to additional Channels), never after deprecation or revocation. No new grants may be issued after revocation. Idempotent grant retries return the original grant record even after the lifecycle state changes.
 
 ## API
 

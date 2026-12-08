@@ -39,7 +39,7 @@ from orgos_api.skill_release_schemas import SkillReleasePrepare
 
 def _human_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
         raise HTTPException(403, "Skill Release preparation is restricted to human principals.")
     issuer, subject = actor.get("iss", "orgos"), actor.get("sub", "")
     if not issuer or not subject:

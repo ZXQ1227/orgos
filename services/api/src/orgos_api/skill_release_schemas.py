@@ -91,6 +91,20 @@ class SkillReleaseApprovalCreate(BaseModel):
     expires_in_seconds: int = Field(default=900, ge=60, le=3600)
     idempotency_key: str = Field(min_length=8, max_length=160)
 
+    @field_validator("channel")
+    @classmethod
+    def _reject_reserved_channel(cls, value: str) -> str:
+        if value.lower() == "all":
+            raise ValueError("Channel name 'all' is reserved for Release-wide lifecycle events.")
+        return value
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _canonical_key(cls, value: str) -> str:
+        if value.strip() != value or not value.strip():
+            raise ValueError("idempotency_key must not contain leading/trailing whitespace.")
+        return value
+
 
 class SkillReleaseApprovalRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -122,6 +136,13 @@ class SkillReleasePublish(BaseModel):
     approval_id: UUID
     expected_channel_version: int = Field(ge=0)
     idempotency_key: str = Field(min_length=8, max_length=160)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _canonical_key(cls, value: str) -> str:
+        if value.strip() != value or not value.strip():
+            raise ValueError("idempotency_key must not contain leading/trailing whitespace.")
+        return value
 
 
 class SkillReleaseChannelRead(BaseModel):

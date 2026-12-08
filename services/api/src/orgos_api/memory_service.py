@@ -30,10 +30,21 @@ def _actor() -> dict:
     return actor
 
 
+def _is_direct_human(actor: dict) -> bool:
+    return actor.get("actor_type", "human") == "human" and actor.get("delegation") is None
+
+
+def _is_agent_execution(actor: dict) -> bool:
+    return actor.get("actor_type") == "agent" or actor.get("delegation") is not None
+
+
+def _effective_actor_type(actor: dict) -> str:
+    return "agent" if _is_agent_execution(actor) else actor.get("actor_type", "human")
+
+
 def _is_human_memory_owner(item: MemoryRecord, actor: dict) -> bool:
     return (
-        actor.get("actor_type", "human") == "human"
-        and actor.get("delegation") is None
+        _is_direct_human(actor)
         and item.created_by_type == "human"
         and item.created_by_id == actor["sub"]
         and item.owner_issuer == actor.get("iss", "orgos")
@@ -95,13 +106,13 @@ async def create_memory(
         if not is_agent_execution or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Agent-private Memory can only be written by its owning Agent.")
     elif data.scope == "user_private":
-        if actor.get("actor_type", "human") != "human":
+        if not _is_direct_human(actor):
             raise HTTPException(403, "User-private Memory requires its verified human owner.")
         binding = await _active_user_binding(session, organization_id, actor, data.owner_agent_id)
         if binding is None:
             raise HTTPException(409, "An active user_agent ownership binding is required.")
     elif data.scope == "org_shared":
-        if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
+        if not _is_direct_human(actor):
             raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
     elif data.scope == "task_session":
         if actor.get("delegation") is None or str(data.owner_agent_id) not in actor.get("agent_ids", []):
@@ -160,7 +171,7 @@ async def create_memory(
         status="active",
         version=1,
         expires_at=data.expires_at,
-        created_by_type=actor.get("actor_type", "human"),
+        created_by_type=_effective_actor_type(actor),
         created_by_id=actor["sub"],
         created_at=now,
         updated_at=now,
@@ -180,7 +191,7 @@ async def create_memory(
         ))
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type=actor.get("actor_type", "human"),
+        actor_type=_effective_actor_type(actor),
         actor_id=actor["sub"],
         action="memory.created",
         aggregate_type="memory",
@@ -393,18 +404,21 @@ async def mutate_memory(
             MemoryRecord.organization_id == organization_id,
             MemoryRecord.id == memory_id,
         )
-        if actor.get("actor_type") == "human" and actor.get("delegation") is None:
+        if _is_direct_human(actor):
             statement = statement.where(
                 MemoryRecord.created_by_type == "human",
                 MemoryRecord.created_by_id == actor["sub"],
                 MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
                 MemoryRecord.owner_subject_id == actor["sub"],
             )
-        elif actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
+        elif _is_agent_execution(actor):
             statement = statement.where(
+                MemoryRecord.scope.in_(["agent_private", "task_session"]),
+                MemoryRecord.owner_issuer.is_(None),
+                MemoryRecord.owner_subject_id.is_(None),
                 MemoryRecord.owner_agent_id.in_([
                     UUID(value) for value in actor.get("agent_ids", []) if value != "*"
-                ])
+                ]),
             )
         else:
             raise HTTPException(403, "A verified Memory owner is required.")
@@ -417,8 +431,13 @@ async def mutate_memory(
 
     if item is None:
         raise HTTPException(404, "Memory not found.")
-    if actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
-        if str(item.owner_agent_id) not in actor.get("agent_ids", []):
+    if _is_agent_execution(actor):
+        if (
+            item.scope not in {"agent_private", "task_session"}
+            or item.owner_issuer is not None
+            or item.owner_subject_id is not None
+            or str(item.owner_agent_id) not in actor.get("agent_ids", [])
+        ):
             raise HTTPException(403, "Only the owning Agent can change this Memory lifecycle.")
     elif not _is_human_memory_owner(item, actor):
         raise HTTPException(403, "Only the human Memory owner can change this Memory lifecycle.")
@@ -436,9 +455,10 @@ async def mutate_memory(
     item.version += 1
     item.updated_at = now
     payload = {"reason": reason.strip(), "version": item.version}
+    effective_actor_type = _effective_actor_type(actor)
     if target_status == "deleted":
         item.deleted_at = now
-        item.deleted_by_type = actor.get("actor_type", "human")
+        item.deleted_by_type = effective_actor_type
         item.deleted_by_id = actor["sub"]
         item.deletion_reason = reason.strip()
         revoked = await session.execute(
@@ -454,7 +474,7 @@ async def mutate_memory(
 
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type=actor.get("actor_type", "human"),
+        actor_type=effective_actor_type,
         actor_id=actor["sub"],
         action=f"memory.{target_status}",
         aggregate_type="memory",
@@ -574,10 +594,21 @@ async def create_experience_owner_binding(session: AsyncSession, organization_id
     agent = await session.scalar(select(AgentInstance).where(
         AgentInstance.id == user_agent_id,
         AgentInstance.organization_id == organization_id,
-    ))
+    ).with_for_update())
     if agent is None:
         raise HTTPException(404, "Agent not found.")
     issuer, subject = actor.get("iss", "orgos"), actor["sub"]
+    other_active_binding = await session.scalar(select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.user_agent_id == user_agent_id,
+        ExperienceOwnerBinding.status == "active",
+        or_(
+            ExperienceOwnerBinding.owner_issuer != issuer,
+            ExperienceOwnerBinding.owner_subject_id != subject,
+        ),
+    ).with_for_update())
+    if other_active_binding is not None:
+        raise HTTPException(409, "This user_agent is already actively bound to another principal.")
     binding = await session.scalar(select(ExperienceOwnerBinding).where(
         ExperienceOwnerBinding.organization_id == organization_id,
         ExperienceOwnerBinding.owner_issuer == issuer,
@@ -778,17 +809,18 @@ async def _validate_evidence_source(
             session, organization_id, owner_agent_id, source_id, evidence.source_hash
         )
         return
+    is_human = _is_direct_human(actor)
     await resolver(
         session, organization_id, owner_agent_id,
-        actor.get("iss", "orgos") if actor.get("actor_type", "human") == "human" else None,
-        actor.get("sub") if actor.get("actor_type", "human") == "human" else None,
+        actor.get("iss", "orgos") if is_human else None,
+        actor.get("sub") if is_human else None,
         source_id, evidence.source_hash,
     )
     source = await session.scalar(select(Experience).where(
         Experience.id == source_id,
         Experience.organization_id == organization_id,
     ))
-    if actor.get("actor_type", "human") == "human":
+    if is_human:
         if source.owner_issuer != actor.get("iss", "orgos") or source.owner_subject_id != actor["sub"]:
             raise MemoryEvidenceIntegrityError("out_of_scope")
     elif source.source_agent_id != owner_agent_id:

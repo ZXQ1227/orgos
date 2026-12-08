@@ -172,11 +172,16 @@ async def post_publish_skill_release(
 ):
     await require_organization(session, organization_id)
     event, channel = await publish_skill_release(session, organization_id, release_id, data)
+    current_state = (
+        await get_release_lifecycle_state(session, organization_id, channel.current_release_id)
+        if channel.current_release_id is not None
+        else None
+    )
     return SkillReleasePublishResult(
         event_id=event.id, release_id=event.release_id, release_hash=event.release_hash,
         event_type="published",
         channel=SkillReleaseChannelRead.model_validate(channel).model_copy(
-            update={"current_release_lifecycle_state": "published"}
+            update={"current_release_lifecycle_state": current_state}
         ),
         approval_id=event.approval_id,
     )
@@ -244,7 +249,7 @@ async def get_skill_release_channel(
 
 async def get_release_for_channel(session: AsyncSession, organization_id: UUID, release_id: UUID):
     from orgos_api.skill_release_governance_service import _require_release
-    return await _require_release(session, organization_id, release_id)
+    return await _require_release(session, organization_id, release_id, for_update=False)
 
 
 @router.get(
