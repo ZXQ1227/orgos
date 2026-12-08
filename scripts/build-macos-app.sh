@@ -48,6 +48,9 @@ cd "$ROOT"
 cp docker-compose.yml .env.example pyproject.toml README.md alembic.ini "$RUNTIME/"
 cp -R services packages apps "$RUNTIME/"
 rm -rf "$RUNTIME/apps/web/node_modules" "$RUNTIME/apps/web/.next"
+GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo local)"
+BUILD_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+printf '%s-%s-%s\n' "$VERSION" "$GIT_SHA" "$BUILD_STAMP" > "$RUNTIME/.orgos-runtime-version"
 find "$RUNTIME" -name .DS_Store -delete
 touch "$APP"
 

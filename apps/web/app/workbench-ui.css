@@ -125,6 +125,8 @@
 
 html {
   height: 100%;
+  width: 100%;
+  overflow: hidden;
   background: var(--orgos-canvas);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -132,7 +134,9 @@ html {
 
 body {
   margin: 0;
-  min-height: 100%;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--orgos-canvas);
@@ -140,6 +144,16 @@ body {
   font-family: var(--orgos-font-sans);
   font-size: var(--orgos-text-body);
   line-height: 1.55;
+}
+
+.app-viewport {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 * {
@@ -192,8 +206,8 @@ code, pre, .hash, .hash-note {
 
 /* API Identity Bar */
 .auth-token-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
+  flex: none;
   z-index: calc(var(--orgos-z-topbar) + 2);
   display: flex;
   align-items: center;
@@ -392,12 +406,13 @@ code, pre, .hash, .hash-note {
 
 .sidebar {
   position: sticky;
-  top: var(--orgos-auth-bar-height);
+  top: 0;
   display: flex;
   flex-direction: column;
   gap: var(--orgos-space-5);
   width: 248px;
   height: calc(100vh - var(--orgos-auth-bar-height));
+  max-height: 100%;
   padding: var(--orgos-space-5) 14px var(--orgos-space-4);
   overflow-y: auto;
   background: var(--orgos-sidebar);

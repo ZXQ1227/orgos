@@ -10,5 +10,12 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="zh-CN"><body><AuthTokenBar />{children}</body></html>;
+  return (
+    <html lang="zh-CN">
+      <body>
+        <AuthTokenBar />
+        <div className="app-viewport">{children}</div>
+      </body>
+    </html>
+  );
 }

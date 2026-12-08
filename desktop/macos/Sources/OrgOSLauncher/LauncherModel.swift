@@ -16,15 +16,18 @@ final class LauncherModel: ObservableObject {
     @Published var reloadID = 0
     @Published var workspaceLoaded = false
     @Published var workspaceError: String?
+    @Published var isUpgradingRuntime = false
     @Published var supervisorStatus = "检测中"
     @Published var supervisorDetail = ""
 
     let connection = RuntimeConnectionManager()
     private let supervisor = SupervisorLifecycleManager()
     private let secrets = SecretStore.shared
+    private let runtimeDirectory: URL
     private let appSupport = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/OrgOS", isDirectory: true)
     private var envFile: URL { appSupport.appendingPathComponent(".env") }
+    private var appliedRuntimeVersionFile: URL { appSupport.appendingPathComponent(".applied-runtime-version") }
     let workspaceURL = URL(string: "http://127.0.0.1:3000")!
 
     // Runtime 生命周期统一经由 Backend 接口（Phase 1 验收标准 6）。
@@ -34,6 +37,7 @@ final class LauncherModel: ObservableObject {
     init() {
         let runtimeDirectory = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
             .appendingPathComponent("OrgOSRuntime", isDirectory: true)
+        self.runtimeDirectory = runtimeDirectory
         backend = ComposeRuntimeBackend(
             runtimeDirectory: runtimeDirectory,
             envFile: appSupport.appendingPathComponent(".env"),
@@ -158,12 +162,35 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    private func bundledRuntimeVersion() -> String? {
+        let url = runtimeDirectory.appendingPathComponent(".orgos-runtime-version")
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func appliedRuntimeVersion() -> String? {
+        guard let raw = try? String(contentsOf: appliedRuntimeVersionFile, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func markRuntimeVersionApplied() {
+        guard let bundled = bundledRuntimeVersion() else { return }
+        try? FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
+        try? (bundled + "\n").write(to: appliedRuntimeVersionFile, atomically: true, encoding: .utf8)
+    }
+
     func refreshStatus() async {
         await refreshSupervisorStatus(installIfNeeded: true)
         await connection.check()
         dockerReady = true
         switch supervisorStatus {
         case "healthy":
+            if let bundled = bundledRuntimeVersion(), bundled != appliedRuntimeVersion(), !isBusy {
+                await upgradeRuntimeToBundledVersion()
+                return
+            }
             if case .connected = connection.apiState {
                 status = "OrgOS 服务已连接"
                 detail = "Runtime 由独立 Supervisor 管理。"
@@ -183,15 +210,41 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    private func upgradeRuntimeToBundledVersion() async {
+        guard !isBusy else { return }
+        isBusy = true
+        isUpgradingRuntime = true
+        status = "正在更新本地工作台"
+        detail = "检测到新版 OrgOS 应用，正在同步并重建本地服务镜像…"
+        do {
+            _ = try await supervisor.perform("Start")
+            markRuntimeVersionApplied()
+            await connection.check()
+            await refreshSupervisorStatus()
+            reloadID += 1
+            workspaceLoaded = false
+            workspaceError = nil
+            status = "OrgOS 服务已更新并连接"
+            detail = "工作台已同步至当前应用版本。"
+        } catch {
+            status = "工作台更新未完成"
+            detail = redactor.redact(error.localizedDescription)
+            await openLogs()
+        }
+        isUpgradingRuntime = false
+        isBusy = false
+    }
+
     func start() {
         guard !isBusy else { return }
         isBusy = true
         status = "正在启动 OrgOS"
-        detail = "正在启动本地服务，首次启动可能需要下载镜像。"
+        detail = "正在启动本地服务，首次启动或版本升级可能需要构建镜像。"
         log = ""
         Task {
             do {
-                try await supervisor.perform("Start")
+                _ = try await supervisor.perform("Start")
+                markRuntimeVersionApplied()
                 await connection.check()
                 await refreshSupervisorStatus()
                 reloadID += 1
@@ -208,13 +261,17 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    func rebuildAndReload() {
+        Task { await upgradeRuntimeToBundledVersion() }
+    }
+
     func stop() {
         guard !isBusy else { return }
         isBusy = true
         status = "正在停止 OrgOS"
         Task {
             do {
-                try await supervisor.perform("Stop")
+                _ = try await supervisor.perform("Stop")
                 workspaceLoaded = false
                 await connection.check()
                 await refreshSupervisorStatus()
@@ -275,12 +332,16 @@ struct ContentView: View {
                 }
                 .background(canvasColor)
                 .overlay(alignment: .top) {
-                    if !model.workspaceLoaded {
+                    if model.isUpgradingRuntime || !model.workspaceLoaded {
                         VStack(spacing: 10) {
                             ProgressView()
-                            Text(model.workspaceError ?? "正在加载 OrgOS 工作台…")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
+                            Text(
+                                model.isUpgradingRuntime
+                                    ? "正在更新本地 OrgOS 工作台镜像，请稍候…"
+                                    : (model.workspaceError ?? "正在加载 OrgOS 工作台…")
+                            )
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.regularMaterial)
@@ -448,7 +509,8 @@ struct ContentView: View {
             Label("本地 Runtime", systemImage: "lock.fill")
             Text("127.0.0.1")
             Spacer()
-            Button("刷新工作台") { model.reloadWorkspace() }
+            Button("刷新工作台") { model.reloadWorkspace() }.disabled(model.isBusy)
+            Button("重建更新") { model.rebuildAndReload() }.disabled(model.isBusy)
             Button("诊断") { Task { await model.openLogs() } }
             Button("停止") { model.stop() }.disabled(model.isBusy)
         }

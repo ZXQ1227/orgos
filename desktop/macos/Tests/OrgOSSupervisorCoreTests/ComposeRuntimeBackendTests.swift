@@ -41,7 +41,7 @@ final class ComposeRuntimeBackendTests: XCTestCase {
         XCTAssertEqual(stoppedState, .stopped)
 
         let commands = runner.commands
-        XCTAssertTrue(commands.contains { $0.contains("up") && $0.contains("--wait") })
+        XCTAssertTrue(commands.contains { $0.contains("up") && $0.contains("--build") && $0.contains("--wait") })
         XCTAssertTrue(commands.contains { $0.contains("stop") && $0.contains("--timeout") })
     }
 

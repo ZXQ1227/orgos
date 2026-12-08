@@ -104,11 +104,11 @@ final class SupervisorLifecycleManager {
         guard ["Start", "Stop", "Restart"].contains(operation) else {
             throw SupervisorLifecycleError.launchctl("Unsupported Runtime operation: \(operation)")
         }
-        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 240)
+        let client = SupervisorIPCClient(socketURL: socketURL, timeout: 360)
         let request = SupervisorRequest(
             operationID: UUID().uuidString,
             operation: operation,
-            deadline: Date().addingTimeInterval(210)
+            deadline: Date().addingTimeInterval(330)
         )
         let response = try await Task.detached(priority: .userInitiated) {
             try client.send(request)

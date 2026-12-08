@@ -150,9 +150,9 @@ public struct ComposeRuntimeBackend: RuntimeBackend {
             throw ComposeRuntimeBackendError.composeFileMissing(composeFile.path)
         }
         guard dockerExecutable != nil else { throw ComposeRuntimeBackendError.dockerUnavailable }
-        let end = deadline ?? Date().addingTimeInterval(180)
+        let end = deadline ?? Date().addingTimeInterval(300)
         let seconds = max(1, Int(ceil(end.timeIntervalSinceNow)))
-        let result = try execute(["up", "-d", "--wait", "--wait-timeout", String(seconds)], deadline: end)
+        let result = try execute(["up", "-d", "--build", "--wait", "--wait-timeout", String(seconds)], deadline: end)
         try ensureSuccess(result, command: "compose up")
         let observed = try await inspect()
         guard observed == .healthy else {
