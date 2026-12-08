@@ -11,6 +11,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 import pytest
+from conftest import reset_test_schema
 from fastapi import HTTPException
 from orgos_api.api_authorization import current_actor_context
 from orgos_api.candidate_review_models import (
@@ -46,7 +47,7 @@ from orgos_api.skill_release_schemas import (
     SkillReleaseLifecycleCommand,
     SkillReleasePublish,
 )
-from sqlalchemy import delete, select, update
+from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -388,6 +389,11 @@ async def test_postgres_release_publish_and_revoke_are_linearizable(
                 )
     finally:
         await engine.dispose()
+        sync_engine = create_engine(test_database_url)
+        try:
+            reset_test_schema(sync_engine)
+        finally:
+            sync_engine.dispose()
 
 
 @pytest.mark.asyncio
