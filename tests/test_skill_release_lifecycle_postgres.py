@@ -387,11 +387,6 @@ async def test_postgres_release_publish_and_revoke_are_linearizable(
                     for grant in grants
                 )
     finally:
-        async with factory() as cleanup:
-            await cleanup.execute(delete(Organization).where(
-                Organization.id == seeded["organization_id"]
-            ))
-            await cleanup.commit()
         await engine.dispose()
 
 
@@ -444,11 +439,6 @@ async def test_postgres_deprecation_invalidates_approval_and_withdraws_only_publ
             assert statuses["revoke_skill_release"] == "active"
             assert statuses["manage_skill_release_lifecycle"] == "active"
     finally:
-        async with factory() as cleanup:
-            await cleanup.execute(delete(Organization).where(
-                Organization.id == seeded["organization_id"]
-            ))
-            await cleanup.commit()
         await engine.dispose()
 
 
@@ -518,11 +508,6 @@ async def test_postgres_revocation_transaction_rolls_back_all_propagation_on_eve
             assert approval is not None and approval.invalidated_at is None
             assert all(grant.status == "active" for grant in grants)
     finally:
-        async with factory() as cleanup:
-            await cleanup.execute(delete(Organization).where(
-                Organization.id == seeded["organization_id"]
-            ))
-            await cleanup.commit()
         await engine.dispose()
 
 
@@ -577,11 +562,6 @@ async def test_postgres_release_channel_projection_requires_matching_event(
                 await session.commit()
             await session.rollback()
     finally:
-        async with factory() as cleanup:
-            await cleanup.execute(delete(Organization).where(
-                Organization.id == seeded["organization_id"]
-            ))
-            await cleanup.commit()
         await engine.dispose()
 
 
@@ -641,9 +621,4 @@ async def test_postgres_grant_and_approval_triggers_enforce_one_way_transitions(
                 await session.commit()
             await session.rollback()
     finally:
-        async with factory() as cleanup:
-            await cleanup.execute(delete(Organization).where(
-                Organization.id == seeded["organization_id"]
-            ))
-            await cleanup.commit()
         await engine.dispose()
