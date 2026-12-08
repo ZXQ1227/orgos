@@ -6,6 +6,7 @@ migration-installed triggers and the same service commands used by the API.
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -37,6 +38,7 @@ from orgos_api.skill_release_governance_models import (
 )
 from orgos_api.skill_release_schemas import SkillReleaseLifecycleCommand
 from orgos_api.skill_release_governance_service import (
+    deprecate_skill_release,
     publish_skill_release,
     revoke_skill_release,
 )
@@ -57,7 +59,7 @@ def _actor(subject: str) -> dict:
     }
 
 
-async def _seed_release(session_factory):
+async def _seed_release(session_factory, *, published: bool = False):
     """Create a valid FK-complete synthetic Release lineage in PostgreSQL."""
     organization_id = uuid4()
     role_id, agent_id, task_id, run_id, job_id = (uuid4() for _ in range(5))
@@ -287,11 +289,6 @@ async def _seed_release(session_factory):
         "organization_id": organization_id,
         "release_id": release_id,
         "skill_id": skill_id,
-        "approval_id": next(
-            row.id for row in [
-                # UUID is deterministically retained from the seeded ORM record below.
-            ]
-        ) if False else None,
         "publisher": publisher,
         "revoker": revoker,
         "approver": approver,
@@ -387,6 +384,137 @@ async def test_postgres_release_publish_and_revoke_are_linearizable(
                     grant.permission == "revoke_skill_release" and grant.status == "active"
                     for grant in grants
                 )
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(delete(Organization).where(
+                Organization.id == seeded["organization_id"]
+            ))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_deprecation_invalidates_approval_and_withdraws_only_publish_grant(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api import skill_release_governance_service as service
+
+    engine = create_async_engine(test_database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    seeded = await _seed_release(factory, published=True)
+    monkeypatch.setattr(service, "verify_skill_release_integrity", lambda _: None)
+    try:
+        token = current_actor_context.set(_actor("lifecycle-operator"))
+        try:
+            async with factory() as session:
+                event, affected_channels = await deprecate_skill_release(
+                    session, seeded["organization_id"], seeded["release_id"],
+                    SkillReleaseLifecycleCommand(
+                        expected_state="published",
+                        reason="A successor replaces this release.",
+                        idempotency_key="postgres-deprecate-command-0001",
+                    ),
+                )
+        finally:
+            current_actor_context.reset(token)
+
+        assert event.event_type == "deprecated"
+        assert affected_channels == []
+        async with factory() as verify:
+            state = await service.get_release_lifecycle_state(
+                verify, seeded["organization_id"], seeded["release_id"]
+            )
+            channel = await verify.scalar(select(SkillReleaseChannel).where(
+                SkillReleaseChannel.organization_id == seeded["organization_id"]
+            ))
+            approval = await verify.scalar(select(SkillReleasePublicationApproval).where(
+                SkillReleasePublicationApproval.organization_id == seeded["organization_id"]
+            ))
+            grants = list((await verify.scalars(select(SkillReleaseGovernanceGrant).where(
+                SkillReleaseGovernanceGrant.organization_id == seeded["organization_id"]
+            ))).all())
+            assert state == "deprecated"
+            assert channel is not None and channel.current_release_id == seeded["release_id"]
+            assert channel.version == 1
+            assert approval is not None and approval.invalidated_at is not None
+            statuses = {grant.permission: grant.status for grant in grants}
+            assert statuses["publish_skill_release"] == "revoked"
+            assert statuses["revoke_skill_release"] == "active"
+            assert statuses["manage_skill_release_lifecycle"] == "active"
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(delete(Organization).where(
+                Organization.id == seeded["organization_id"]
+            ))
+            await cleanup.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_revocation_transaction_rolls_back_all_propagation_on_event_conflict(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api import skill_release_governance_service as service
+
+    engine = create_async_engine(test_database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    seeded = await _seed_release(factory, published=True)
+    monkeypatch.setattr(service, "verify_skill_release_integrity", lambda _: None)
+    command_key = "postgres-revoke-atomic-rollback-0001"
+    channel_key = (
+        "channel-revoke:"
+        + sha256(command_key.encode()).hexdigest()[:32]
+        + ":"
+        + sha256(b"stable").hexdigest()[:16]
+    )
+    try:
+        async with factory() as setup:
+            setup.add(SkillReleaseLifecycleEvent(
+                id=uuid4(), organization_id=seeded["organization_id"],
+                skill_id=seeded["skill_id"], release_id=seeded["release_id"],
+                event_type="publication_approved", from_state="prepared",
+                to_state="prepared", release_hash="7" * 64,
+                channel="stable", expected_channel_version=1, resulting_channel_version=1,
+                actor_issuer="orgos", actor_subject_hash="e" * 64,
+                reason="Synthetic idempotency collision fixture",
+                idempotency_key=channel_key, request_hash="f" * 64,
+            ))
+            await setup.commit()
+
+        token = current_actor_context.set(_actor(seeded["revoker"][1]))
+        try:
+            async with factory() as session:
+                with pytest.raises(IntegrityError):
+                    await revoke_skill_release(
+                        session, seeded["organization_id"], seeded["release_id"],
+                        SkillReleaseLifecycleCommand(
+                            expected_state="published",
+                            reason="Force a late transaction conflict.",
+                            idempotency_key=command_key,
+                        ),
+                    )
+                await session.rollback()
+        finally:
+            current_actor_context.reset(token)
+
+        async with factory() as verify:
+            state = await service.get_release_lifecycle_state(
+                verify, seeded["organization_id"], seeded["release_id"]
+            )
+            channel = await verify.scalar(select(SkillReleaseChannel).where(
+                SkillReleaseChannel.organization_id == seeded["organization_id"]
+            ))
+            approval = await verify.scalar(select(SkillReleasePublicationApproval).where(
+                SkillReleasePublicationApproval.organization_id == seeded["organization_id"]
+            ))
+            grants = list((await verify.scalars(select(SkillReleaseGovernanceGrant).where(
+                SkillReleaseGovernanceGrant.organization_id == seeded["organization_id"]
+            ))).all())
+            assert state == "published"
+            assert channel is not None and channel.current_release_id == seeded["release_id"]
+            assert channel.version == 1
+            assert approval is not None and approval.invalidated_at is None
+            assert all(grant.status == "active" for grant in grants)
     finally:
         async with factory() as cleanup:
             await cleanup.execute(delete(Organization).where(
