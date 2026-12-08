@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -61,7 +60,7 @@ def _actor(subject: str) -> dict:
     }
 
 
-async def _seed_release(session_factory, *, published: bool = False):
+async def _seed_release(session_factory):
     """Create a valid FK-complete synthetic Release lineage in PostgreSQL."""
     organization_id = uuid4()
     role_id, agent_id, task_id, run_id, job_id = (uuid4() for _ in range(5))
