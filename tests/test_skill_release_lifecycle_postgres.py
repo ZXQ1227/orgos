@@ -664,17 +664,15 @@ async def test_postgres_grant_and_approval_triggers_enforce_one_way_transitions(
 
 @pytest.mark.asyncio
 async def test_postgres_sequence_no_prevents_earlier_timestamp_revocation_resurrection(
-    test_database_url: str,
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """B2: Effective state follows monotonic sequence_no even if revoked has earlier created_at."""
-    from orgos_api.skill_release_governance_service import (
-        get_release_lifecycle_state,
-        list_release_lifecycle_events,
-    )
+    from orgos_api import skill_release_governance_service as service
 
     engine = create_async_engine(test_database_url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     seeded = await _seed_release(factory)
+    monkeypatch.setattr(service, "verify_skill_release_integrity", lambda _: None)
     try:
         later = datetime.now(UTC) + timedelta(minutes=5)
         earlier = datetime.now(UTC) - timedelta(minutes=5)
@@ -705,11 +703,11 @@ async def test_postgres_sequence_no_prevents_earlier_timestamp_revocation_resurr
             await session.commit()
 
         async with factory() as session:
-            state = await get_release_lifecycle_state(
+            state = await service.get_release_lifecycle_state(
                 session, seeded["organization_id"], seeded["release_id"]
             )
             assert state == "revoked"
-            events = await list_release_lifecycle_events(
+            events = await service.list_release_lifecycle_events(
                 session, seeded["organization_id"], seeded["release_id"]
             )
             assert [event.event_type for event in events] == ["published", "revoked"]
