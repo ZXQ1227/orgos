@@ -42,7 +42,9 @@ async def post_memory(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await create_memory(session, organization_id, data)
+    item = await create_memory(session, organization_id, data)
+    await session.commit()
+    return item
 
 
 @router.get("/api/v1/organizations/{organization_id}/memories", response_model=MemorySearchResponse)
@@ -79,9 +81,11 @@ async def post_memory_archive(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await mutate_memory(
+    item = await mutate_memory(
         session, organization_id, memory_id, data.expected_version, data.reason, "archived"
     )
+    await session.commit()
+    return item
 
 
 @router.post(
@@ -93,9 +97,27 @@ async def post_memory_revoke(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await mutate_memory(
+    item = await mutate_memory(
         session, organization_id, memory_id, data.expected_version, data.reason, "revoked"
     )
+    await session.commit()
+    return item
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/memories/{memory_id}/delete",
+    response_model=MemoryRead,
+)
+async def post_memory_delete(
+    organization_id: UUID, memory_id: UUID, data: MemoryLifecycleMutation,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    item = await mutate_memory(
+        session, organization_id, memory_id, data.expected_version, data.reason, "deleted"
+    )
+    await session.commit()
+    return item
 
 
 @router.post(
@@ -108,6 +130,7 @@ async def post_memory_grant(
 ):
     await require_organization(session, organization_id)
     grant = await create_memory_grant(session, organization_id, memory_id, data)
+    await session.commit()
     return {
         "id": grant.id, "memory_id": grant.memory_id,
         "grantee_agent_id": grant.grantee_agent_id,
@@ -126,7 +149,9 @@ async def post_experience_owner_binding(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await create_experience_owner_binding(session, organization_id, data.user_agent_id)
+    binding = await create_experience_owner_binding(session, organization_id, data.user_agent_id)
+    await session.commit()
+    return binding
 
 
 @router.post(
@@ -138,9 +163,11 @@ async def post_experience_owner_binding_revoke(
     session: AsyncSession = Depends(get_session),
 ):
     await require_organization(session, organization_id)
-    return await revoke_experience_owner_binding(
+    binding = await revoke_experience_owner_binding(
         session, organization_id, data.expected_version, data.reason
     )
+    await session.commit()
+    return binding
 
 
 @router.post(
@@ -155,4 +182,5 @@ async def post_memory_grant_revoke(
     grant = await revoke_memory_grant(
         session, organization_id, memory_id, grant_id, data.reason
     )
+    await session.commit()
     return {"id": grant.id, "memory_id": grant.memory_id, "revoked_at": grant.revoked_at}

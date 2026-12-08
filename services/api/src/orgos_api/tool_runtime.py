@@ -330,10 +330,11 @@ async def approve_tool_call(
 async def claim_tool_call(
     session: AsyncSession, worker_id: str = "orgos:tool-worker"
 ) -> AgentToolCall | None:
+    statement = select(AgentToolCall).where(AgentToolCall.status == "queued")
+    if not settings.sandbox_python_enabled or not settings.sandbox_signing_private_key:
+        statement = statement.where(AgentToolCall.tool_code != "python_sandbox")
     call = await session.scalar(
-        select(AgentToolCall)
-        .where(AgentToolCall.status == "queued")
-        .order_by(AgentToolCall.created_at)
+        statement.order_by(AgentToolCall.created_at)
         .with_for_update(skip_locked=True)
         .limit(1)
     )

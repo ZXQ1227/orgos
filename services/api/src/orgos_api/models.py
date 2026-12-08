@@ -630,6 +630,13 @@ class ExperienceOwnerBinding(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "owner_issuer", "owner_subject_id"),
         Index("ix_experience_owner_bindings_agent_status", "organization_id", "user_agent_id", "status"),
+        Index(
+            "uq_experience_owner_bindings_active_user_agent",
+            "organization_id",
+            "user_agent_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
         ForeignKeyConstraint(
             ["user_agent_id", "organization_id"],
             ["agent_instances.id", "agent_instances.organization_id"],
@@ -660,9 +667,20 @@ class MemoryRecord(TimestampMixin, Base):
         CheckConstraint(
             "scope IN ('agent_private', 'user_private', 'org_shared', 'task_session')"
         ),
-        CheckConstraint("status IN ('active', 'revoked', 'archived', 'expired')"),
+        CheckConstraint(
+            "status IN ('active', 'revoked', 'archived', 'expired', 'deleted')",
+            name="ck_memory_records_status",
+        ),
         CheckConstraint("version > 0"),
         CheckConstraint("length(content_hash) = 64"),
+        CheckConstraint(
+            "(status = 'deleted' AND deleted_at IS NOT NULL AND "
+            "deleted_by_type IS NOT NULL AND deleted_by_id IS NOT NULL "
+            "AND deletion_reason IS NOT NULL) OR "
+            "(status <> 'deleted' AND deleted_at IS NULL AND "
+            "deleted_by_type IS NULL AND deleted_by_id IS NULL AND deletion_reason IS NULL)",
+            name="ck_memory_records_deleted_metadata",
+        ),
         CheckConstraint(
             "(scope = 'agent_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL) OR "
             "(scope = 'user_private' AND owner_agent_id IS NOT NULL AND task_id IS NULL "
@@ -701,6 +719,10 @@ class MemoryRecord(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by_type: Mapped[str | None] = mapped_column(String(24))
+    deleted_by_id: Mapped[str | None] = mapped_column(String(200))
+    deletion_reason: Mapped[str | None] = mapped_column(Text)
     created_by_type: Mapped[str] = mapped_column(String(24), nullable=False)
     created_by_id: Mapped[str] = mapped_column(String(200), nullable=False)
 
@@ -1126,8 +1148,13 @@ class SkillCandidate(TimestampMixin, Base):
     __tablename__ = "skill_candidates"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'in_review', 'approved_for_evaluation', 'rejected', 'superseded')",
+            "status IN ('draft', 'in_review', 'approved_for_evaluation', "
+            "'rejected', 'superseded', 'withdrawn')",
             name="ck_skill_candidates_status",
+        ),
+        CheckConstraint(
+            "superseded_by_candidate_id IS NULL OR superseded_by_candidate_id <> id",
+            name="ck_skill_candidates_successor_not_self",
         ),
         CheckConstraint(
             "length(trim(candidate_policy_version)) > 0 AND "
@@ -1213,6 +1240,16 @@ class SkillCandidate(TimestampMixin, Base):
             name="ck_skill_candidates_idempotency",
         ),
         UniqueConstraint("id", "organization_id", name="uq_skill_candidates_id_org"),
+        UniqueConstraint(
+            "id", "organization_id", "owner_issuer", "owner_subject_id",
+            name="uq_skill_candidates_id_org_owner",
+        ),
+        ForeignKeyConstraint(
+            ["superseded_by_candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_skill_candidates_successor_same_org",
+        ),
         ForeignKeyConstraint(
             ["id", "organization_id", "current_revision"],
             [
@@ -1250,6 +1287,7 @@ class SkillCandidate(TimestampMixin, Base):
         String(32), default="draft", server_default="draft", nullable=False
     )
     current_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    superseded_by_candidate_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     created_by_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     created_by_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     created_by_actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -1320,7 +1358,8 @@ class SkillCandidateDecision(Base):
     __tablename__ = "skill_candidate_decisions"
     __table_args__ = (
         CheckConstraint(
-            "decision_type IN ('submitted', 'approved_for_evaluation', 'rejected', 'superseded')",
+            "decision_type IN ('submitted', 'revised', 'approved_for_evaluation', "
+            "'rejected', 'superseded', 'withdrawn')",
             name="ck_skill_candidate_decisions_type",
         ),
         CheckConstraint("expected_revision > 0", name="ck_skill_candidate_decisions_revision"),
@@ -1332,6 +1371,13 @@ class SkillCandidateDecision(Base):
         CheckConstraint(
             "decision_type != 'rejected' OR length(trim(coalesce(reason, ''))) > 0",
             name="ck_skill_candidate_decisions_rejection_reason",
+        ),
+        CheckConstraint(
+            "(command_idempotency_key IS NULL AND command_request_hash IS NULL) OR "
+            "(length(trim(command_idempotency_key)) BETWEEN 8 AND 160 AND "
+            "command_idempotency_key = btrim(command_idempotency_key) AND "
+            "command_request_hash ~ '^[0-9a-f]{64}$')",
+            name="ck_skill_candidate_decisions_idempotency",
         ),
         ForeignKeyConstraint(
             ["candidate_id", "organization_id"],
@@ -1351,6 +1397,12 @@ class SkillCandidateDecision(Base):
             name="fk_skill_candidate_decisions_revision_owner",
         ),
         Index(
+            "uq_skill_candidate_decisions_command_idempotency",
+            "organization_id", "candidate_id", "command_idempotency_key",
+            unique=True,
+            postgresql_where=text("command_idempotency_key IS NOT NULL"),
+        ),
+        Index(
             "ix_skill_candidate_decisions_history",
             "organization_id", "candidate_id", "created_at",
         ),
@@ -1366,9 +1418,66 @@ class SkillCandidateDecision(Base):
     actor_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
     actor_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
     actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    command_idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    command_request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class SkillCandidateReviewGrant(Base):
+    """Owner-issued, revocable delegation allowing one named human to review a Candidate."""
+
+    __tablename__ = "skill_candidate_review_grants"
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0 "
+            "AND length(trim(reviewer_issuer)) > 0 AND length(trim(reviewer_subject_id)) > 0 "
+            "AND (owner_issuer <> reviewer_issuer OR owner_subject_id <> reviewer_subject_id)",
+            name="ck_skill_candidate_review_grants_distinct_humans",
+        ),
+        CheckConstraint(
+            "(status = 'active' AND revoked_at IS NULL AND revoked_by_issuer IS NULL "
+            "AND revoked_by_subject_id IS NULL) OR "
+            "(status = 'revoked' AND revoked_at IS NOT NULL "
+            "AND revoked_by_issuer IS NOT NULL AND revoked_by_subject_id IS NOT NULL)",
+            name="ck_skill_candidate_review_grants_revocation",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id", "owner_issuer", "owner_subject_id"],
+            [
+                "skill_candidates.id", "skill_candidates.organization_id",
+                "skill_candidates.owner_issuer", "skill_candidates.owner_subject_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_review_grants_candidate_owner",
+        ),
+        Index(
+            "uq_skill_candidate_review_grants_active_reviewer",
+            "organization_id", "candidate_id", "reviewer_issuer", "reviewer_subject_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "ix_skill_candidate_review_grants_active",
+            "organization_id", "candidate_id", "status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    owner_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    reviewer_issuer: Mapped[str] = mapped_column(String(120), nullable=False)
+    reviewer_subject_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_issuer: Mapped[str | None] = mapped_column(String(120))
+    revoked_by_subject_id: Mapped[str | None] = mapped_column(String(200))
 
 
 class SkillCandidatePolicy(TimestampMixin, Base):
@@ -1507,3 +1616,163 @@ class SkillCandidatePolicyDecision(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class SkillCandidateEvaluation(Base):
+    """Fenced execution aggregate for one exact Candidate revision and suite snapshot."""
+
+    __tablename__ = "skill_candidate_evaluations"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'retry_wait', 'passed', 'failed', "
+            "'inconclusive', 'invalidated')",
+            name="ck_skill_candidate_evaluations_status",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0 AND max_attempts BETWEEN 1 AND 5 "
+            "AND lease_generation >= 0",
+            name="ck_skill_candidate_evaluations_attempts",
+        ),
+        CheckConstraint(
+            "length(idempotency_key) BETWEEN 8 AND 160 "
+            "AND idempotency_key = btrim(idempotency_key) "
+            "AND length(request_hash) = 64",
+            name="ck_skill_candidate_evaluations_idempotency",
+        ),
+        CheckConstraint(
+            "length(candidate_content_hash) = 64 AND length(suite_hash) = 64 "
+            "AND length(fixture_set_hash) = 64",
+            name="ck_skill_candidate_evaluations_hashes",
+        ),
+        CheckConstraint(
+            "(status = 'running' AND lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL) "
+            "OR (status <> 'running' AND lease_owner IS NULL AND lease_expires_at IS NULL)",
+            name="ck_skill_candidate_evaluations_lease",
+        ),
+        CheckConstraint(
+            "(status IN ('passed', 'failed', 'inconclusive', 'invalidated') "
+            "AND result_json IS NOT NULL AND result_hash IS NOT NULL AND completed_at IS NOT NULL) "
+            "OR (status IN ('queued', 'running', 'retry_wait') "
+            "AND result_json IS NULL AND result_hash IS NULL AND completed_at IS NULL)",
+            name="ck_skill_candidate_evaluations_terminal_result",
+        ),
+        ForeignKeyConstraint(
+            ["candidate_id", "organization_id"],
+            ["skill_candidates.id", "skill_candidates.organization_id"],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_evaluations_candidate",
+        ),
+        ForeignKeyConstraint(
+            ["revision_id", "organization_id", "candidate_id", "candidate_revision"],
+            [
+                "skill_candidate_revisions.id",
+                "skill_candidate_revisions.organization_id",
+                "skill_candidate_revisions.candidate_id",
+                "skill_candidate_revisions.revision",
+            ],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_evaluations_revision",
+        ),
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_skill_candidate_evaluations_id_org",
+        ),
+        UniqueConstraint(
+            "organization_id", "candidate_id", "idempotency_key",
+            name="uq_skill_candidate_evaluations_idempotency",
+        ),
+        Index(
+            "ix_skill_candidate_evaluations_queue",
+            "status", "next_attempt_at", "created_at",
+        ),
+        Index(
+            "ix_skill_candidate_evaluations_candidate_history",
+            "organization_id", "candidate_id", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    candidate_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    candidate_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    suite_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    suite_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    fixture_set_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), default="queued", server_default="queued", nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, default=3, server_default="3", nullable=False
+    )
+    lease_owner: Mapped[str | None] = mapped_column(String(200))
+    lease_generation: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result_json: Mapped[dict | None] = mapped_column(JSON)
+    result_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SkillCandidateEvaluationCheck(Base):
+    """Append-only deterministic check result emitted by one Evaluation."""
+
+    __tablename__ = "skill_candidate_evaluation_checks"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('passed', 'failed')",
+            name="ck_skill_candidate_evaluation_checks_status",
+        ),
+        CheckConstraint(
+            "length(check_key) BETWEEN 1 AND 120 AND "
+            "length(diagnostic_code) BETWEEN 1 AND 120",
+            name="ck_skill_candidate_evaluation_checks_key",
+        ),
+        ForeignKeyConstraint(
+            ["evaluation_id", "organization_id"],
+            [
+                "skill_candidate_evaluations.id",
+                "skill_candidate_evaluations.organization_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_skill_candidate_evaluation_checks_evaluation",
+        ),
+        UniqueConstraint(
+            "evaluation_id", "check_key",
+            name="uq_skill_candidate_evaluation_checks_key",
+        ),
+        Index(
+            "ix_skill_candidate_evaluation_checks_org",
+            "organization_id", "evaluation_id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    evaluation_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    check_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    diagnostic_code: Mapped[str] = mapped_column(String(120), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    output_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+# Import the separately maintained review aggregates after Base and core models exist.
+import orgos_api.candidate_review_models  # noqa: E402, F401
+import orgos_api.skill_release_governance_models  # noqa: E402, F401
+import orgos_api.skill_release_models  # noqa: E402, F401

@@ -80,6 +80,34 @@ def test_route_permission_mapping_is_sensitive_by_operation() -> None:
         "GET", "/api/v1/organizations/abc/skill-candidates/id"
     ) == "org.read"
     assert permission_for_request(
+        "POST",
+        "/api/v1/organizations/abc/skill-candidates/id/evaluations/eval/release/prepare",
+    ) == "experience.candidate.release"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/skill-candidates/id/releases"
+    ) == "org.read"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/governance/grants"
+    ) == "skill_release.governance.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/governance/grants/grant/revoke"
+    ) == "skill_release.governance.manage"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/publication-approvals"
+    ) == "skill_release.approve"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/publish"
+    ) == "skill_release.publish"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/deprecate"
+    ) == "skill_release.deprecate"
+    assert permission_for_request(
+        "POST", "/api/v1/organizations/abc/skill-releases/release/revoke"
+    ) == "skill_release.revoke"
+    assert permission_for_request(
+        "GET", "/api/v1/organizations/abc/skill-releases/release/channels/stable"
+    ) == "org.read"
+    assert permission_for_request(
         "POST", "/api/v1/organizations/abc/experiences/id/candidates"
     ) == "experience.candidate.create"
     assert permission_for_request(
@@ -276,6 +304,9 @@ def test_every_business_api_router_uses_the_central_authorization_dependency() -
         "identity_revocation_router",
         "global_identity_revocation_router",
         "memory_router",
+        "candidate_evaluation_router",
+        "candidate_review_router",
+        "skill_release_router",
     }
     for call in include_calls:
         if call.args[0].id == "health_router":

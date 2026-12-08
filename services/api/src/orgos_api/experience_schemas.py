@@ -224,6 +224,69 @@ class SkillCandidateCreate(BaseModel):
         return self
 
 
+
+
+class SkillCandidateCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(strict=True, ge=1)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+    reason: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_command(self):
+        if self.idempotency_key.strip() != self.idempotency_key:
+            raise ValueError("idempotency_key must be canonical without surrounding whitespace")
+        if self.reason is not None and self.reason.strip() != self.reason:
+            raise ValueError("reason must be canonical without surrounding whitespace")
+        return self
+
+
+class SkillCandidateRevise(SkillCandidateCommand):
+    proposal: SkillCandidateProposal
+
+
+class SkillCandidateReview(SkillCandidateCommand):
+    decision: Literal["approve_for_evaluation", "reject"]
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self):
+        if self.decision == "reject" and not (self.reason or "").strip():
+            raise ValueError("A rejection reason is required.")
+        return self
+
+
+class SkillCandidateReviewGrantCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_issuer: str = Field(min_length=1, max_length=120)
+    reviewer_subject_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_reviewer(self):
+        if (
+            self.reviewer_issuer.strip() != self.reviewer_issuer
+            or self.reviewer_subject_id.strip() != self.reviewer_subject_id
+        ):
+            raise ValueError("Reviewer identity must be canonical.")
+        return self
+
+
+class SkillCandidateReviewGrantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reviewer_issuer: str
+    reviewer_subject_id: str
+    status: Literal["active", "revoked"]
+    created_at: datetime
+    revoked_at: datetime | None
+
+
+class SkillCandidateSupersede(SkillCandidateCommand):
+    successor_candidate_id: UUID
+
+
 class SkillCandidateRevisionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -255,7 +318,7 @@ class SkillCandidateDecisionRead(BaseModel):
     revision_id: UUID
     expected_revision: int = Field(ge=1)
     decision_type: str = Field(
-        pattern="^(submitted|approved_for_evaluation|rejected|superseded)$"
+        pattern="^(submitted|revised|approved_for_evaluation|rejected|superseded|withdrawn)$"
     )
     reason: str | None
     actor_issuer: str
@@ -271,9 +334,6 @@ class SkillCandidateRead(BaseModel):
     experience_id: UUID
     assessment_id: UUID
     source_agent_id: UUID
-    owner_issuer: str
-    owner_subject_id: str
-    owner_actor_type: str
     source_experience_version: int = Field(ge=1)
     source_content_hash: str = Field(pattern="^[0-9a-f]{64}$")
     source_occurrence_set_hash: str = Field(pattern="^[0-9a-f]{64}$")
@@ -283,11 +343,9 @@ class SkillCandidateRead(BaseModel):
     source_integrity_status: str = Field(pattern="^verified$")
     candidate_policy_version: str
     status: str = Field(
-        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded)$"
+        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded|withdrawn)$"
     )
     current_revision: int = Field(ge=1)
-    created_by_issuer: str
-    created_by_subject_id: str
     created_by_actor_type: str = Field(pattern="^human$")
     created_at: datetime
     updated_at: datetime

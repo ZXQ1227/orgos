@@ -30,10 +30,21 @@ def _actor() -> dict:
     return actor
 
 
+def _is_direct_human(actor: dict) -> bool:
+    return actor.get("actor_type", "human") == "human" and actor.get("delegation") is None
+
+
+def _is_agent_execution(actor: dict) -> bool:
+    return actor.get("actor_type") == "agent" or actor.get("delegation") is not None
+
+
+def _effective_actor_type(actor: dict) -> str:
+    return "agent" if _is_agent_execution(actor) else actor.get("actor_type", "human")
+
+
 def _is_human_memory_owner(item: MemoryRecord, actor: dict) -> bool:
     return (
-        actor.get("actor_type", "human") == "human"
-        and actor.get("delegation") is None
+        _is_direct_human(actor)
         and item.created_by_type == "human"
         and item.created_by_id == actor["sub"]
         and item.owner_issuer == actor.get("iss", "orgos")
@@ -95,13 +106,13 @@ async def create_memory(
         if not is_agent_execution or str(data.owner_agent_id) not in actor.get("agent_ids", []):
             raise HTTPException(403, "Agent-private Memory can only be written by its owning Agent.")
     elif data.scope == "user_private":
-        if actor.get("actor_type", "human") != "human":
+        if not _is_direct_human(actor):
             raise HTTPException(403, "User-private Memory requires its verified human owner.")
         binding = await _active_user_binding(session, organization_id, actor, data.owner_agent_id)
         if binding is None:
             raise HTTPException(409, "An active user_agent ownership binding is required.")
     elif data.scope == "org_shared":
-        if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
+        if not _is_direct_human(actor):
             raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
     elif data.scope == "task_session":
         if actor.get("delegation") is None or str(data.owner_agent_id) not in actor.get("agent_ids", []):
@@ -160,7 +171,7 @@ async def create_memory(
         status="active",
         version=1,
         expires_at=data.expires_at,
-        created_by_type=actor.get("actor_type", "human"),
+        created_by_type=_effective_actor_type(actor),
         created_by_id=actor["sub"],
         created_at=now,
         updated_at=now,
@@ -180,7 +191,7 @@ async def create_memory(
         ))
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type=actor.get("actor_type", "human"),
+        actor_type=_effective_actor_type(actor),
         actor_id=actor["sub"],
         action="memory.created",
         aggregate_type="memory",
@@ -383,37 +394,135 @@ async def mutate_memory(
     expected_version: int, reason: str, target_status: str,
 ):
     actor = _actor()
+    if target_status not in {"archived", "revoked", "deleted"}:
+        raise HTTPException(422, "Unsupported Memory lifecycle transition.")
     if not reason.strip():
         raise HTTPException(422, "A lifecycle reason is required.")
-    statement = _authorized_memory_statement(
-        organization_id, actor, agent_id=None, task_id=None
-    ).where(MemoryRecord.id == memory_id).with_for_update()
-    item = await session.scalar(statement)
+
+    if target_status == "deleted":
+        statement = select(MemoryRecord).where(
+            MemoryRecord.organization_id == organization_id,
+            MemoryRecord.id == memory_id,
+        )
+        if _is_direct_human(actor):
+            statement = statement.where(
+                MemoryRecord.created_by_type == "human",
+                MemoryRecord.created_by_id == actor["sub"],
+                MemoryRecord.owner_issuer == actor.get("iss", "orgos"),
+                MemoryRecord.owner_subject_id == actor["sub"],
+            )
+        elif _is_agent_execution(actor):
+            statement = statement.where(
+                MemoryRecord.scope.in_(["agent_private", "task_session"]),
+                MemoryRecord.owner_issuer.is_(None),
+                MemoryRecord.owner_subject_id.is_(None),
+                MemoryRecord.owner_agent_id.in_([
+                    UUID(value) for value in actor.get("agent_ids", []) if value != "*"
+                ]),
+            )
+        else:
+            raise HTTPException(403, "A verified Memory owner is required.")
+        item = await session.scalar(statement.with_for_update())
+    else:
+        statement = _authorized_memory_statement(
+            organization_id, actor, agent_id=None, task_id=None
+        ).where(MemoryRecord.id == memory_id).with_for_update()
+        item = await session.scalar(statement)
+
     if item is None:
         raise HTTPException(404, "Memory not found.")
-    if actor.get("actor_type") == "agent" or actor.get("delegation") is not None:
-        if str(item.owner_agent_id) not in actor.get("agent_ids", []):
+    if _is_agent_execution(actor):
+        if (
+            item.scope not in {"agent_private", "task_session"}
+            or item.owner_issuer is not None
+            or item.owner_subject_id is not None
+            or str(item.owner_agent_id) not in actor.get("agent_ids", [])
+        ):
             raise HTTPException(403, "Only the owning Agent can change this Memory lifecycle.")
     elif not _is_human_memory_owner(item, actor):
-        raise HTTPException(403, "Only the human Memory owner can change its lifecycle.")
+        raise HTTPException(403, "Only the human Memory owner can change this Memory lifecycle.")
+
+    # A retry of the same delete is idempotent and does not create another audit event.
+    if target_status == "deleted" and item.status == "deleted":
+        return item
     if item.version != expected_version:
         raise HTTPException(409, "Memory version conflict.")
     if item.status != "active":
         raise HTTPException(409, "Only active Memory can be changed.")
+
+    now = datetime.now(UTC)
     item.status = target_status
     item.version += 1
-    item.updated_at = datetime.now(UTC)
+    item.updated_at = now
+    payload = {"reason": reason.strip(), "version": item.version}
+    effective_actor_type = _effective_actor_type(actor)
+    if target_status == "deleted":
+        item.deleted_at = now
+        item.deleted_by_type = effective_actor_type
+        item.deleted_by_id = actor["sub"]
+        item.deletion_reason = reason.strip()
+        revoked = await session.execute(
+            update(MemoryAccessGrant)
+            .where(
+                MemoryAccessGrant.organization_id == organization_id,
+                MemoryAccessGrant.memory_id == memory_id,
+                MemoryAccessGrant.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        payload["revoked_grant_count"] = max(revoked.rowcount or 0, 0)
+
     session.add(AuditEvent(
         organization_id=organization_id,
-        actor_type=actor.get("actor_type", "human"),
+        actor_type=effective_actor_type,
         actor_id=actor["sub"],
         action=f"memory.{target_status}",
         aggregate_type="memory",
         aggregate_id=item.id,
-        payload={"reason": reason.strip(), "version": item.version},
+        payload=payload,
     ))
     await session.flush()
     return item
+
+
+async def purge_deleted_memories(
+    session: AsyncSession, organization_id: UUID, *,
+    deleted_before: datetime, limit: int = 100,
+) -> int:
+    """Purge logically deleted Memory payloads after the caller's retention window."""
+    if deleted_before.tzinfo is None or deleted_before.utcoffset() is None:
+        raise ValueError("deleted_before must be timezone-aware")
+    if limit < 1 or limit > 500:
+        raise ValueError("limit must be between 1 and 500")
+    rows = await session.scalars(
+        select(MemoryRecord)
+        .where(
+            MemoryRecord.organization_id == organization_id,
+            MemoryRecord.status == "deleted",
+            MemoryRecord.deleted_at.is_not(None),
+            MemoryRecord.deleted_at <= deleted_before,
+        )
+        .order_by(MemoryRecord.deleted_at, MemoryRecord.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    items = list(rows.all())
+    for item in items:
+        session.add(AuditEvent(
+            organization_id=organization_id,
+            actor_type="service",
+            actor_id="memory-retention-purger",
+            action="memory.purged",
+            aggregate_type="memory",
+            aggregate_id=item.id,
+            payload={
+                "deleted_at": item.deleted_at.isoformat(),
+                "deleted_version": item.version,
+            },
+        ))
+        await session.delete(item)
+    await session.flush()
+    return len(items)
 
 
 async def create_memory_grant(
@@ -485,10 +594,21 @@ async def create_experience_owner_binding(session: AsyncSession, organization_id
     agent = await session.scalar(select(AgentInstance).where(
         AgentInstance.id == user_agent_id,
         AgentInstance.organization_id == organization_id,
-    ))
+    ).with_for_update())
     if agent is None:
         raise HTTPException(404, "Agent not found.")
     issuer, subject = actor.get("iss", "orgos"), actor["sub"]
+    other_active_binding = await session.scalar(select(ExperienceOwnerBinding).where(
+        ExperienceOwnerBinding.organization_id == organization_id,
+        ExperienceOwnerBinding.user_agent_id == user_agent_id,
+        ExperienceOwnerBinding.status == "active",
+        or_(
+            ExperienceOwnerBinding.owner_issuer != issuer,
+            ExperienceOwnerBinding.owner_subject_id != subject,
+        ),
+    ).with_for_update())
+    if other_active_binding is not None:
+        raise HTTPException(409, "This user_agent is already actively bound to another principal.")
     binding = await session.scalar(select(ExperienceOwnerBinding).where(
         ExperienceOwnerBinding.organization_id == organization_id,
         ExperienceOwnerBinding.owner_issuer == issuer,
@@ -607,37 +727,109 @@ async def revoke_memory_grant(
     return grant
 
 
-async def _validate_evidence_source(
+class MemoryEvidenceIntegrityError(HTTPException):
+    """Stable, non-disclosing failure for Memory evidence verification."""
+
+    def __init__(self, reason_code: str, status_code: int = 409):
+        self.reason_code = reason_code
+        super().__init__(status_code=status_code, detail="Memory evidence integrity verification failed.")
+
+
+async def _resolve_agent_run_evidence(
     session: AsyncSession, organization_id: UUID, owner_agent_id: UUID,
-    actor: dict, evidence,
-) -> None:
-    try:
-        source_id = UUID(evidence.source_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Evidence source_id must be a UUID.") from exc
-    if evidence.source_type == "agent_run":
-        source = await session.scalar(select(AgentRun).where(
-            AgentRun.id == source_id,
-            AgentRun.organization_id == organization_id,
-            AgentRun.agent_id == owner_agent_id,
-        ))
-        if source is None or source.action_hash != evidence.source_hash:
-            raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
-        return
+    source_id: UUID, source_hash: str,
+):
+    source = await session.scalar(select(AgentRun).where(
+        AgentRun.id == source_id,
+        AgentRun.organization_id == organization_id,
+        AgentRun.agent_id == owner_agent_id,
+    ))
+    if source is None:
+        raise MemoryEvidenceIntegrityError("missing")
+    if source.delegation_revoked_at is not None:
+        raise MemoryEvidenceIntegrityError("revoked")
+    if source.status != "completed":
+        raise MemoryEvidenceIntegrityError("source_not_finalized")
+    if source.action_hash != source_hash:
+        raise MemoryEvidenceIntegrityError("mismatch")
+    return source
+
+
+async def _resolve_experience_evidence(
+    session: AsyncSession, organization_id: UUID, owner_agent_id: UUID | None,
+    owner_issuer: str | None, owner_subject_id: str | None,
+    source_id: UUID, source_hash: str,
+):
     source = await session.scalar(select(Experience).where(
         Experience.id == source_id,
         Experience.organization_id == organization_id,
     ))
-    if source is None or source.content_hash != evidence.source_hash:
-        raise HTTPException(409, "Evidence source is unavailable or hash-mismatched.")
-    if actor.get("actor_type", "human") == "human":
+    if source is None:
+        raise MemoryEvidenceIntegrityError("missing")
+    if source.status != "accepted":
+        raise MemoryEvidenceIntegrityError("source_not_accepted")
+    if source.content_hash != source_hash:
+        raise MemoryEvidenceIntegrityError("mismatch")
+    if owner_issuer is None and owner_agent_id is not None and source.source_agent_id != owner_agent_id:
+        raise MemoryEvidenceIntegrityError("out_of_scope")
+    if owner_issuer is not None and (
+        source.owner_issuer != owner_issuer or source.owner_subject_id != owner_subject_id
+    ):
+        raise MemoryEvidenceIntegrityError("out_of_scope")
+    return source
+
+
+_MEMORY_EVIDENCE_RESOLVERS = {
+    "agent_run": _resolve_agent_run_evidence,
+    "experience": _resolve_experience_evidence,
+}
+
+
+def _parse_memory_evidence_reference(source_type: str, source_id: str, source_hash: str) -> UUID:
+    if source_type not in _MEMORY_EVIDENCE_RESOLVERS:
+        raise MemoryEvidenceIntegrityError("unsupported_type", status_code=422)
+    if not isinstance(source_hash, str) or re.fullmatch(r"[0-9a-f]{64}", source_hash) is None:
+        raise MemoryEvidenceIntegrityError("malformed_reference", status_code=422)
+    try:
+        return UUID(source_id)
+    except (TypeError, ValueError, AttributeError):
+        raise MemoryEvidenceIntegrityError("malformed_reference", status_code=422) from None
+
+
+async def _validate_evidence_source(
+    session: AsyncSession, organization_id: UUID, owner_agent_id: UUID,
+    actor: dict, evidence,
+) -> None:
+    source_id = _parse_memory_evidence_reference(
+        evidence.source_type, evidence.source_id, evidence.source_hash
+    )
+    resolver = _MEMORY_EVIDENCE_RESOLVERS[evidence.source_type]
+    if evidence.source_type == "agent_run":
+        await resolver(
+            session, organization_id, owner_agent_id, source_id, evidence.source_hash
+        )
+        return
+    is_human = _is_direct_human(actor)
+    await resolver(
+        session, organization_id, owner_agent_id,
+        actor.get("iss", "orgos") if is_human else None,
+        actor.get("sub") if is_human else None,
+        source_id, evidence.source_hash,
+    )
+    source = await session.scalar(select(Experience).where(
+        Experience.id == source_id,
+        Experience.organization_id == organization_id,
+    ))
+    if is_human:
         if source.owner_issuer != actor.get("iss", "orgos") or source.owner_subject_id != actor["sub"]:
-            raise HTTPException(404, "Evidence source not found.")
+            raise MemoryEvidenceIntegrityError("out_of_scope")
     elif source.source_agent_id != owner_agent_id:
-        raise HTTPException(404, "Evidence source not found.")
+        raise MemoryEvidenceIntegrityError("out_of_scope")
 
 
-async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> list[MemoryEvidenceRef]:
+async def verify_memory_evidence(
+    session: AsyncSession, item: MemoryRecord
+) -> list[MemoryEvidenceRef]:
     actor = _actor()
     owns_memory = (
         actor.get("delegation") is None
@@ -648,42 +840,31 @@ async def verify_memory_evidence(session: AsyncSession, item: MemoryRecord) -> l
         (actor.get("actor_type") == "agent" or actor.get("delegation") is not None)
         and str(item.owner_agent_id) in actor.get("agent_ids", [])
     )
-    # Evidence integrity is a read prerequisite for every authorized principal,
-    # including grantees. Ownership controls disclosure of reference metadata, not
-    # whether the underlying provenance is validated.
-    refs = await session.scalars(select(MemoryEvidenceRef).where(
-        MemoryEvidenceRef.memory_id == item.id,
-        MemoryEvidenceRef.organization_id == item.organization_id,
-    ).order_by(MemoryEvidenceRef.created_at, MemoryEvidenceRef.id))
-    rows = list(refs.all())
-    for evidence in rows:
-        try:
-            source_id = UUID(evidence.source_id)
-        except ValueError as exc:
-            raise HTTPException(409, "Memory evidence reference is invalid.") from exc
-        if evidence.source_type == "agent_run":
-            source = await session.scalar(select(AgentRun).where(
-                AgentRun.id == source_id,
-                AgentRun.organization_id == item.organization_id,
-                AgentRun.agent_id == item.owner_agent_id,
-            ))
-            valid = source is not None and source.action_hash == evidence.source_hash
-        else:
-            source = await session.scalar(select(Experience).where(
-                Experience.id == source_id,
-                Experience.organization_id == item.organization_id,
-            ))
-            valid = (
-                source is not None
-                and source.content_hash == evidence.source_hash
-                and (
-                    (item.owner_issuer is not None
-                     and source.owner_issuer == item.owner_issuer
-                     and source.owner_subject_id == item.owner_subject_id)
-                    or (item.owner_agent_id is not None
-                        and source.source_agent_id == item.owner_agent_id)
-                )
+    try:
+        refs = await session.scalars(select(MemoryEvidenceRef).where(
+            MemoryEvidenceRef.memory_id == item.id,
+            MemoryEvidenceRef.organization_id == item.organization_id,
+        ).order_by(MemoryEvidenceRef.created_at, MemoryEvidenceRef.id))
+        rows = list(refs.all())
+        for evidence in rows:
+            source_id = _parse_memory_evidence_reference(
+                evidence.source_type, evidence.source_id, evidence.source_hash
             )
-        if not valid:
-            raise HTTPException(409, "Memory evidence is unavailable or has changed.")
-    return rows if owns_memory else []
+            resolver = _MEMORY_EVIDENCE_RESOLVERS[evidence.source_type]
+            if evidence.source_type == "agent_run":
+                await resolver(
+                    session, item.organization_id, item.owner_agent_id,
+                    source_id, evidence.source_hash,
+                )
+            else:
+                await resolver(
+                    session, item.organization_id, item.owner_agent_id,
+                    item.owner_issuer, item.owner_subject_id,
+                    source_id, evidence.source_hash,
+                )
+        return rows if owns_memory else []
+    except MemoryEvidenceIntegrityError:
+        raise
+    except Exception as exc:
+        # Resolver/database surprises are never interpreted as a successful verification.
+        raise MemoryEvidenceIntegrityError("resolver_error", status_code=503) from exc

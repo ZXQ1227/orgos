@@ -30,6 +30,7 @@ from orgos_api.memory_service import (
     revoke_experience_owner_binding,
     revoke_memory_grant,
     search_memories,
+    verify_memory_evidence,
 )
 from orgos_api.models import (
     AgentInstance,
@@ -45,6 +46,7 @@ from orgos_api.models import (
     IdentityRevocation,
     IdentitySubjectLock,
     MemoryAccessGrant,
+    MemoryEvidenceRef,
     MemoryRecord,
     Organization,
     Role,
@@ -2810,7 +2812,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
         first, second = results
         assert first.id == second.id
         assert first.idempotency_key == idempotency_key
-        assert first.status == "in_review"
+        assert first.status == "draft"
 
         async with session_factory() as verify:
             assert await verify.scalar(
@@ -2828,7 +2830,7 @@ async def test_postgres_concurrent_candidate_creation_is_idempotent(
                 select(func.count()).select_from(SkillCandidateDecision).where(
                     SkillCandidateDecision.candidate_id == first.id
                 )
-            ) == 1
+            ) == 0
             assert await verify.scalar(
                 select(func.count()).select_from(AuditEvent).where(
                     AuditEvent.organization_id == organization_id,
@@ -3431,3 +3433,554 @@ async def test_postgres_memory_grant_expiry_removes_record_from_subsequent_reads
             await cleanup.commit()
         await engine.dispose()
 
+@pytest.mark.asyncio
+async def test_postgres_memory_evidence_source_mutation_fails_runtime_context_closed(
+    test_database_url: str,
+) -> None:
+    """A changed AgentRun evidence hash blocks Memory from entering Runtime Context."""
+    from orgos_api.memory_context import build_memory_context
+
+    engine = create_async_engine(test_database_url, pool_size=4, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    memory_id = uuid4()
+
+    try:
+        async with session_factory() as setup:
+            job = await setup.get(ExperienceExtractionJob, job_ids[0])
+            assert job is not None
+            source_run = await setup.get(AgentRun, job.source_run_id)
+            assert source_run is not None
+            content = {
+                "facts": ["Use the verified source action only"],
+                "preferences": [],
+                "constraints": [],
+                "tags": ["evidence-integrity"],
+            }
+            _, content_hash = _canonical_content(
+                content,
+                title="Evidence-backed memory",
+                summary="This memory depends on an immutable source hash",
+            )
+            setup.add(MemoryRecord(
+                id=memory_id,
+                organization_id=organization_id,
+                scope="agent_private",
+                owner_agent_id=source_run.agent_id,
+                memory_type="workflow",
+                title="Evidence-backed memory",
+                summary="This memory depends on an immutable source hash",
+                content_json=content,
+                content_hash=content_hash,
+                status="active",
+                version=1,
+                created_by_type="agent",
+                created_by_id=str(source_run.agent_id),
+            ))
+            await setup.flush()
+            setup.add(MemoryEvidenceRef(
+                organization_id=organization_id,
+                memory_id=memory_id,
+                source_type="agent_run",
+                source_id=str(source_run.id),
+                source_hash=source_run.action_hash,
+            ))
+            await setup.commit()
+
+        actor = {
+            "iss": "orgos",
+            "sub": f"agent:{source_run.agent_id}",
+            "actor_type": "agent",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(source_run.agent_id)],
+            "permissions": ["org.read"],
+        }
+        token = current_actor_context.set(actor)
+        try:
+            async with session_factory() as reader:
+                memory = await reader.get(MemoryRecord, memory_id)
+                assert memory is not None
+                refs = await verify_memory_evidence(reader, memory)
+                assert len(refs) == 1
+
+            async with session_factory() as mutate_source:
+                source = await mutate_source.get(AgentRun, source_run.id)
+                assert source is not None
+                source.action_hash = "b" * 64
+                await mutate_source.commit()
+
+            async with session_factory() as runtime:
+                run = await runtime.get(AgentRun, source_run.id)
+                assert run is not None
+                with pytest.raises(HTTPException) as exc:
+                    await build_memory_context(
+                        runtime,
+                        run,
+                        {
+                            "title": "Evidence-backed memory",
+                            "description": "Use the verified source action only",
+                            "acceptance_criteria": [],
+                        },
+                    )
+                assert exc.value.status_code == 409
+                retrieved_events = await runtime.scalar(
+                    select(func.count(AuditEvent.id)).where(
+                        AuditEvent.organization_id == organization_id,
+                        AuditEvent.action == "memory.context_retrieved",
+                        AuditEvent.aggregate_id == memory_id,
+                    )
+                )
+                assert retrieved_events == 0
+        finally:
+            current_actor_context.reset(token)
+    finally:
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(MemoryEvidenceRef).where(
+                    MemoryEvidenceRef.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryAccessGrant).where(
+                    MemoryAccessGrant.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(MemoryRecord).where(
+                    MemoryRecord.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(ExperienceExtractionJob).where(
+                    ExperienceExtractionJob.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AgentRunEvent).where(
+                    AgentRunEvent.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentRun).where(AgentRun.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Task).where(Task.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(AgentInstance).where(
+                    AgentInstance.organization_id == organization_id
+                )
+            )
+            await cleanup.execute(
+                delete(Role).where(Role.organization_id == organization_id)
+            )
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_candidate_evaluation_idempotency_recovery_fencing_and_immutability(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orgos_api import experience_candidate_service as candidate_service
+    from orgos_api.candidate_evaluation_schemas import CandidateEvaluationCreate
+    from orgos_api.candidate_evaluation_service import (
+        _lease_owned,
+        _persist_result,
+        _retry_or_finish,
+        claim_candidate_evaluation,
+        create_candidate_evaluation,
+    )
+    from orgos_api.candidate_evaluation_suite import (
+        SUITE_DEFINITION,
+        build_evaluation_projection,
+        build_synthetic_fixtures,
+        digest,
+        evaluate_candidate_payload,
+    )
+    from orgos_api.models import SkillCandidateEvaluation, SkillCandidateEvaluationCheck
+
+    engine = create_async_engine(test_database_url, pool_size=5, max_overflow=0)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    organization_id, job_ids = await _seed_jobs(session_factory, count=1)
+    experience_id, assessment_id, agent_id, owner_subject_id = (
+        await _seed_candidate_creation_context(session_factory, organization_id, job_ids[0])
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "load_assessment_snapshot",
+        AsyncMock(return_value={
+            "experience_version": 1,
+            "content_hash": "f" * 64,
+            "expected_outcome": "completed",
+            "occurrences": [{"id": "occurrence-1"}, {"id": "occurrence-2"}],
+            "evidence": [{"id": "evidence-1", "verification_status": "verified"}],
+        }),
+    )
+    monkeypatch.setattr(
+        candidate_service,
+        "evaluate_experience_quality",
+        lambda **_: {
+            **_assessment_result(),
+            "signals_json": {"contradictions": [], "occurrence_count": 2},
+        },
+    )
+    actor_token = current_actor_context.set({
+        "iss": "orgos",
+        "sub": owner_subject_id,
+        "actor_type": "human",
+        "org_ids": [str(organization_id)],
+        "agent_ids": [str(agent_id)],
+        "permissions": ["experience.candidate.create"],
+    })
+    candidate_id = None
+    evaluation_id = None
+    try:
+        async with session_factory() as session:
+            candidate = await candidate_service.create_skill_candidate(
+                session,
+                organization_id,
+                experience_id,
+                _candidate_creation_payload(
+                    assessment_id, f"candidate-evaluation-{uuid4().hex}"
+                ),
+            )
+            candidate_id = candidate.id
+            revision = await session.scalar(
+                select(SkillCandidateRevision).where(
+                    SkillCandidateRevision.organization_id == organization_id,
+                    SkillCandidateRevision.candidate_id == candidate.id,
+                    SkillCandidateRevision.revision == 1,
+                )
+            )
+            assert revision is not None
+            session.add(SkillCandidateDecision(
+                organization_id=organization_id,
+                candidate_id=candidate.id,
+                revision_id=revision.id,
+                expected_revision=1,
+                decision_type="approved_for_evaluation",
+                reason="Approved for isolated synthetic evaluation.",
+                actor_issuer="orgos",
+                actor_subject_id="human:reviewer",
+                actor_type="human",
+            ))
+            await session.execute(
+                update(SkillCandidate)
+                .where(SkillCandidate.id == candidate.id)
+                .values(status="approved_for_evaluation")
+            )
+            await session.commit()
+
+        request = CandidateEvaluationCreate(
+            idempotency_key=f"candidate-evaluation-{uuid4().hex}",
+            expected_revision=1,
+        )
+
+        async def queue_evaluation():
+            async with session_factory() as session:
+                return await create_candidate_evaluation(
+                    session, organization_id, candidate_id, request
+                )
+
+        first, replay = await asyncio.gather(queue_evaluation(), queue_evaluation())
+        assert first.id == replay.id
+        evaluation_id = first.id
+        assert first.status == "queued"
+        assert first.suite_version == "candidate-contract-v1"
+
+        async def claim(worker_name):
+            async with session_factory() as session:
+                return worker_name, await claim_candidate_evaluation(session, worker_name)
+
+        concurrent_claims = await asyncio.gather(
+            claim("candidate-worker-a"),
+            claim("candidate-worker-b"),
+        )
+        claimed = [(worker, value) for worker, value in concurrent_claims if value is not None]
+        assert len(claimed) == 1
+        first_worker, (claimed_id, first_generation) = claimed[0]
+        assert claimed_id == evaluation_id
+
+        async with session_factory() as session:
+            await session.execute(
+                update(SkillCandidateEvaluation)
+                .where(SkillCandidateEvaluation.id == evaluation_id)
+                .values(lease_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+            )
+            await session.commit()
+
+        async with session_factory() as session:
+            recovered = await claim_candidate_evaluation(session, "candidate-worker-recovered")
+        assert recovered == (evaluation_id, first_generation + 1)
+
+        async with session_factory() as session:
+            stale = await _lease_owned(
+                session, evaluation_id, first_worker, first_generation
+            )
+            assert stale is None
+            await session.rollback()
+
+        await _retry_or_finish(
+            session_factory,
+            evaluation_id,
+            "candidate-worker-recovered",
+            first_generation + 1,
+            "sandbox_transient_failure",
+        )
+        async with session_factory() as session:
+            retry_wait = await session.get(SkillCandidateEvaluation, evaluation_id)
+            assert retry_wait is not None
+            assert retry_wait.status == "retry_wait"
+            assert retry_wait.lease_owner is None
+            await session.execute(
+                update(SkillCandidateEvaluation)
+                .where(SkillCandidateEvaluation.id == evaluation_id)
+                .values(next_attempt_at=datetime.now(UTC) - timedelta(seconds=1))
+            )
+            await session.commit()
+
+        async with session_factory() as session:
+            final_claim = await claim_candidate_evaluation(session, "candidate-worker-final")
+        assert final_claim == (evaluation_id, first_generation + 2)
+
+        async with session_factory() as session:
+            revision = await session.scalar(
+                select(SkillCandidateRevision).where(
+                    SkillCandidateRevision.organization_id == organization_id,
+                    SkillCandidateRevision.candidate_id == candidate_id,
+                    SkillCandidateRevision.revision == 1,
+                )
+            )
+            assert revision is not None
+            projection = build_evaluation_projection(revision.proposal_json)
+            evaluation_result = evaluate_candidate_payload({
+                "proposal": projection,
+                "suite": SUITE_DEFINITION,
+            })
+            assert evaluation_result["status"] == "passed"
+            assert evaluation_result["fixture_set_hash"] == digest(
+                build_synthetic_fixtures(projection)
+            )
+
+        await _persist_result(
+            session_factory,
+            evaluation_id,
+            "candidate-worker-final",
+            final_claim[1],
+            evaluation_result,
+        )
+
+        async with session_factory() as verify:
+            persisted = await verify.get(SkillCandidateEvaluation, evaluation_id)
+            assert persisted is not None
+            assert persisted.status == "passed"
+            assert persisted.attempt_count == 3
+            assert persisted.result_hash
+            assert await verify.scalar(
+                select(func.count()).select_from(SkillCandidateEvaluationCheck).where(
+                    SkillCandidateEvaluationCheck.evaluation_id == evaluation_id
+                )
+            ) == len(SUITE_DEFINITION["mandatory_checks"])
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillCandidateEvaluation)
+                    .where(SkillCandidateEvaluation.id == evaluation_id)
+                    .values(result_json={"status": "rewritten"})
+                )
+            await verify.rollback()
+
+        async with session_factory() as verify:
+            check = await verify.scalar(
+                select(SkillCandidateEvaluationCheck).where(
+                    SkillCandidateEvaluationCheck.evaluation_id == evaluation_id
+                )
+            )
+            assert check is not None
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillCandidateEvaluationCheck)
+                    .where(SkillCandidateEvaluationCheck.id == check.id)
+                    .values(status="failed")
+                )
+            await verify.rollback()
+
+        from orgos_api.candidate_review_models import (
+            SkillCandidateEvaluationReport,
+            SkillCandidateEvaluationReview,
+        )
+        from orgos_api.candidate_review_schemas import CandidateEvaluationReviewCreate
+        from orgos_api.candidate_review_service import (
+            create_evaluation_review,
+            get_or_create_evaluation_report,
+        )
+        from orgos_api.models import SkillCandidateReviewGrant
+
+        async with session_factory() as report_session:
+            report = await get_or_create_evaluation_report(
+                report_session, organization_id, candidate_id, evaluation_id
+            )
+        assert report.report_hash
+        assert report.report_json["source_provenance"]["experience_version"] == 1
+        assert report.report_json["revision_diff"]["target_revision"] == 1
+        async with session_factory() as report_replay_session:
+            report_replay = await get_or_create_evaluation_report(
+                report_replay_session, organization_id, candidate_id, evaluation_id
+            )
+        assert report_replay.id == report.id
+
+        reviewer_subject_id = f"human:final-reviewer-{uuid4().hex}"
+        async with session_factory() as grant_session:
+            grant_session.add(SkillCandidateReviewGrant(
+                organization_id=organization_id,
+                candidate_id=candidate_id,
+                owner_issuer="orgos",
+                owner_subject_id=owner_subject_id,
+                reviewer_issuer="orgos",
+                reviewer_subject_id=reviewer_subject_id,
+                status="active",
+            ))
+            await grant_session.commit()
+
+        reviewer_token = current_actor_context.set({
+            "iss": "orgos",
+            "sub": reviewer_subject_id,
+            "actor_type": "human",
+            "org_ids": [str(organization_id)],
+            "agent_ids": [str(agent_id)],
+            "permissions": ["experience.candidate.read"],
+        })
+        try:
+            review_request = CandidateEvaluationReviewCreate(
+                decision="approved_for_release",
+                expected_revision=1,
+                expected_report_hash=report.report_hash,
+                idempotency_key=f"candidate-final-review-{uuid4().hex}",
+            )
+            async with session_factory() as review_session:
+                decision = await create_evaluation_review(
+                    review_session,
+                    organization_id,
+                    candidate_id,
+                    evaluation_id,
+                    review_request,
+                )
+            async with session_factory() as review_replay_session:
+                decision_replay = await create_evaluation_review(
+                    review_replay_session,
+                    organization_id,
+                    candidate_id,
+                    evaluation_id,
+                    review_request,
+                )
+            assert decision_replay.id == decision.id
+            assert decision.decision == "approved_for_release"
+            assert decision.report_hash == report.report_hash
+            async with session_factory() as verify:
+                with pytest.raises(DBAPIError):
+                    await verify.execute(
+                        update(SkillCandidateEvaluationReport)
+                        .where(SkillCandidateEvaluationReport.id == report.id)
+                        .values(report_json={"tampered": True})
+                    )
+                await verify.rollback()
+                with pytest.raises(DBAPIError):
+                    await verify.execute(
+                        update(SkillCandidateEvaluationReview)
+                        .where(SkillCandidateEvaluationReview.id == decision.id)
+                        .values(decision="rejected")
+                    )
+                await verify.rollback()
+        finally:
+            current_actor_context.reset(reviewer_token)
+
+        from orgos_api.skill_release_models import SkillRelease
+        from orgos_api.skill_release_schemas import SkillReleasePrepare
+        from orgos_api.skill_release_service import (
+            list_skill_releases,
+            prepare_skill_release,
+            verify_skill_release_integrity,
+        )
+
+        release_request = SkillReleasePrepare(
+            expected_revision=1,
+            expected_report_hash=report.report_hash,
+            idempotency_key=f"skill-release-prepare-{uuid4().hex}",
+        )
+        async with session_factory() as release_session:
+            prepared_release = await prepare_skill_release(
+                release_session,
+                organization_id,
+                candidate_id,
+                evaluation_id,
+                release_request,
+            )
+        async with session_factory() as release_replay_session:
+            release_replay = await prepare_skill_release(
+                release_replay_session,
+                organization_id,
+                candidate_id,
+                evaluation_id,
+                release_request,
+            )
+        assert release_replay.id == prepared_release.id
+        async with session_factory() as history_session:
+            history = await list_skill_releases(
+                history_session, organization_id, candidate_id
+            )
+        assert [item.id for item in history] == [prepared_release.id]
+        assert prepared_release.status == "prepared"
+        assert prepared_release.release_version == "1.0.0"
+        assert prepared_release.package_hash
+        assert prepared_release.attestation_hash
+        assert prepared_release.attestation_json["method"] == "orgos.audit-bound-digest.v1"
+        assert prepared_release.manifest_json["approval"]["decision"] == "approved_for_release"
+        assert prepared_release.manifest_json["execution_policy"]["tool_grants"] == "none"
+        verify_skill_release_integrity(prepared_release)
+        async with session_factory() as verify:
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillRelease)
+                    .where(SkillRelease.id == prepared_release.id)
+                    .values(package_bytes=b"tampered")
+                )
+            await verify.rollback()
+            with pytest.raises(DBAPIError):
+                await verify.execute(
+                    update(SkillRelease)
+                    .where(SkillRelease.id == prepared_release.id)
+                    .values(status="published")
+                )
+            await verify.rollback()
+            persisted_candidate = await verify.get(SkillCandidate, candidate_id)
+            assert persisted_candidate is not None
+            assert persisted_candidate.status == "approved_for_evaluation"
+
+        async with session_factory() as owner_session:
+            with pytest.raises(HTTPException) as blocked:
+                await create_candidate_evaluation(
+                    owner_session,
+                    organization_id,
+                    candidate_id,
+                    CandidateEvaluationCreate(
+                        idempotency_key=f"candidate-evaluation-after-final-{uuid4().hex}",
+                        expected_revision=1,
+                    ),
+                )
+            assert blocked.value.status_code == 409
+    finally:
+        current_actor_context.reset(actor_token)
+        async with session_factory() as cleanup:
+            await cleanup.execute(
+                delete(Organization).where(Organization.id == organization_id)
+            )
+            await cleanup.commit()
+        await engine.dispose()

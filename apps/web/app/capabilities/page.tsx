@@ -2,8 +2,9 @@
 
 import { apiFetch } from "../../lib/api";
 import { WorkbenchShell } from "../../components/workbench-shell";
+import { CandidateEvaluationPanel } from "../../components/candidate-evaluation-panel";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Org = { id: string; name: string };
 type Evidence = { id: string; source_type: string; source_id: string; source_hash: string };
@@ -45,7 +46,7 @@ const experienceStatus: Record<string, string> = {
 };
 const candidateStatus: Record<string, string> = {
   draft: "草稿", in_review: "待评审", approved_for_evaluation: "已批准评估",
-  rejected: "已拒绝", superseded: "已被新版本替代",
+  rejected: "已拒绝", superseded: "已被新版本替代", withdrawn: "已撤回",
 };
 const typeLabel: Record<string, string> = {
   execution_pattern: "执行模式", tool_usage_pattern: "工具使用模式",
@@ -63,6 +64,7 @@ export default function CapabilityEvolutionPage() {
   const [candidateStatusFilter, setCandidateStatusFilter] = useState("all");
   const [selectedExperience, setSelectedExperience] = useState<Experience | null>(null);
   const [selectedExperienceId, setSelectedExperienceId] = useState("");
+  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
   const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -70,6 +72,7 @@ export default function CapabilityEvolutionPage() {
   const [decisionReason, setDecisionReason] = useState("");
   const [archiveReason, setArchiveReason] = useState("");
   const [mutationBusy, setMutationBusy] = useState(false);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -86,28 +89,32 @@ export default function CapabilityEvolutionPage() {
 
   const load = useCallback(async (organizationId: string) => {
     if (!organizationId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     setExperiences([]);
     setCandidates([]);
     setCandidateTotal(0);
     setSelectedExperience(null);
+    setSelectedCandidate(null);
     setSelectedAssessment(null);
     try {
       const [experienceRows, candidatePage] = await Promise.all([
         api<Experience[]>(`/organizations/${organizationId}/experiences?limit=100`),
         api<CandidatePage>(`/organizations/${organizationId}/skill-candidates?limit=100&offset=0`),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setExperiences(experienceRows);
       setCandidates(candidatePage.items);
       setCandidateTotal(candidatePage.total);
     } catch (cause) {
+      if (seq !== loadSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : "能力进化数据加载失败");
       setExperiences([]);
       setCandidates([]);
       setCandidateTotal(0);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -305,6 +312,7 @@ export default function CapabilityEvolutionPage() {
                     <option value="approved_for_evaluation">已批准评估</option>
                     <option value="rejected">已拒绝</option>
                     <option value="superseded">已被替代</option>
+                    <option value="withdrawn">已撤回</option>
                   </select>
                 </label>
                 <span>Candidate 是不可执行提案，不是已发布 Skill；当前展示最近 100 条</span>
@@ -319,6 +327,7 @@ export default function CapabilityEvolutionPage() {
                       <div className="record-meta"><span>来源经验 {item.experience_id.slice(0, 8)}</span><span>策略 {item.candidate_policy_version}</span><span>Agent {item.source_agent_id.slice(0, 8)}</span></div>
                       <small className="hash">Revision hash · {item.revision.content_hash.slice(0, 16)}…</small>
                       <button className="source-link" onClick={() => { setSelectedExperienceId(item.experience_id); window.history.pushState(null, "", `/capabilities?orgId=${orgId}&experienceId=${item.experience_id}`); }}>查看来源经验 →</button>
+                      <button className="source-link" onClick={() => setSelectedCandidate(item)}>评估与人工审查 →</button>
                     </article>
                   ))}
                 </div>
@@ -326,6 +335,26 @@ export default function CapabilityEvolutionPage() {
             </>
           )}
         </section>
+
+        {selectedCandidate && (
+          <section className="detail">
+            <div className="detail-head">
+              <div>
+                <div className="eyebrow">CANDIDATE EVALUATION / FINAL REVIEW</div>
+                <h2>{selectedCandidate.revision.proposal_json.display_name}</h2>
+              </div>
+              <button onClick={() => setSelectedCandidate(null)}>关闭审查</button>
+            </div>
+            <p>{selectedCandidate.revision.proposal_json.purpose}</p>
+            <CandidateEvaluationPanel
+              key={`${orgId}:${selectedCandidate.id}`}
+              organizationId={orgId}
+              candidateId={selectedCandidate.id}
+              revision={selectedCandidate.current_revision}
+              candidateStatus={selectedCandidate.status}
+            />
+          </section>
+        )}
 
         {selectedExperience && (
           <section className="detail">

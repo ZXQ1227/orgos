@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import (
@@ -15,9 +15,11 @@ from orgos_api.api_authorization import (
 )
 from orgos_api.dependencies import get_session
 from orgos_api.experience_candidate import canonical_candidate_proposal_hash
+from orgos_api.experience_schemas import SkillCandidateReviewGrantRead
 from orgos_api.models import (
     SkillCandidate,
     SkillCandidateDecision,
+    SkillCandidateReviewGrant,
     SkillCandidateRevision,
 )
 from orgos_api.services import require_organization
@@ -61,6 +63,13 @@ class CandidateDecisionView(BaseModel):
 
 
 class CandidateDetail(CandidateListItem):
+    source_experience_version: int
+    source_content_hash: str
+    source_occurrence_set_hash: str
+    source_assessment_hash: str
+    source_assessment_schema_version: int
+    source_scoring_policy_version: str
+    source_integrity_status: str
     decisions: list[CandidateDecisionView]
 
 
@@ -72,24 +81,48 @@ class CandidatePage(BaseModel):
     has_more: bool
 
 
-def _owner() -> tuple[str, str]:
+def _actor_identity() -> tuple[str, str]:
     actor = current_actor_context.get() or {}
-    if actor.get("actor_type", "human") != "human":
-        raise HTTPException(403, "Skill Candidates are private to their human owner.")
+    if actor.get("actor_type", "human") != "human" or actor.get("delegation") is not None:
+        raise HTTPException(403, "Skill Candidates are private to human principals.")
     issuer = actor.get("iss", "orgos")
     subject_id = actor.get("sub", "")
     if not issuer or not subject_id:
-        raise HTTPException(403, "A verified human owner is required.")
+        raise HTTPException(403, "A verified human principal is required.")
     return issuer, subject_id
 
 
-def _candidate_query(organization_id: UUID):
-    issuer, subject_id = _owner()
-    statement = select(SkillCandidate).where(
+def _owner_candidate_query(organization_id: UUID):
+    issuer, subject_id = _actor_identity()
+    return select(SkillCandidate).where(
         SkillCandidate.organization_id == organization_id,
         SkillCandidate.owner_issuer == issuer,
         SkillCandidate.owner_subject_id == subject_id,
         SkillCandidate.owner_actor_type == "human",
+    )
+
+
+def _candidate_query(organization_id: UUID):
+    issuer, subject_id = _actor_identity()
+    delegated_review = exists(
+        select(SkillCandidateReviewGrant.id).where(
+            SkillCandidateReviewGrant.organization_id == SkillCandidate.organization_id,
+            SkillCandidateReviewGrant.candidate_id == SkillCandidate.id,
+            SkillCandidateReviewGrant.reviewer_issuer == issuer,
+            SkillCandidateReviewGrant.reviewer_subject_id == subject_id,
+            SkillCandidateReviewGrant.status == "active",
+        )
+    )
+    statement = select(SkillCandidate).where(
+        SkillCandidate.organization_id == organization_id,
+        or_(
+            (
+                (SkillCandidate.owner_issuer == issuer)
+                & (SkillCandidate.owner_subject_id == subject_id)
+                & (SkillCandidate.owner_actor_type == "human")
+            ),
+            delegated_review,
+        ),
     )
     allowed_agents = current_actor_agent_ids()
     if allowed_agents is not None:
@@ -124,7 +157,7 @@ async def list_skill_candidates(
     organization_id: UUID,
     status: str | None = Query(
         default=None,
-        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded)$",
+        pattern="^(draft|in_review|approved_for_evaluation|rejected|superseded|withdrawn)$",
     ),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -197,5 +230,79 @@ async def get_skill_candidate(
     item = _list_item(candidate, revision)
     return CandidateDetail(
         **item.model_dump(),
+        source_experience_version=candidate.source_experience_version,
+        source_content_hash=candidate.source_content_hash,
+        source_occurrence_set_hash=candidate.source_occurrence_set_hash,
+        source_assessment_hash=candidate.source_assessment_hash,
+        source_assessment_schema_version=candidate.source_assessment_schema_version,
+        source_scoring_policy_version=candidate.source_scoring_policy_version,
+        source_integrity_status=candidate.source_integrity_status,
         decisions=[CandidateDecisionView.model_validate(row) for row in decisions.all()],
     )
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/revisions",
+    response_model=list[CandidateRevisionView],
+)
+async def list_skill_candidate_revisions(
+    organization_id: UUID,
+    candidate_id: UUID,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    candidate = await session.scalar(
+        _candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    rows = await session.scalars(
+        select(SkillCandidateRevision)
+        .where(
+            SkillCandidateRevision.organization_id == organization_id,
+            SkillCandidateRevision.candidate_id == candidate.id,
+        )
+        .order_by(
+            SkillCandidateRevision.revision.desc(),
+            SkillCandidateRevision.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+    revisions = list(rows.all())
+    for revision in revisions:
+        if canonical_candidate_proposal_hash(revision.proposal_json) != revision.content_hash:
+            raise HTTPException(409, "Candidate revision integrity verification failed.")
+    return [CandidateRevisionView.model_validate(row) for row in revisions]
+
+
+@router.get(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/review-grants",
+    response_model=list[SkillCandidateReviewGrantRead],
+)
+async def list_skill_candidate_review_grants(
+    organization_id: UUID,
+    candidate_id: UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    await require_organization(session, organization_id)
+    candidate = await session.scalar(
+        _owner_candidate_query(organization_id).where(SkillCandidate.id == candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(404, "Skill Candidate not found.")
+    require_current_agent_scope(str(candidate.source_agent_id))
+    rows = await session.scalars(
+        select(SkillCandidateReviewGrant)
+        .where(
+            SkillCandidateReviewGrant.organization_id == organization_id,
+            SkillCandidateReviewGrant.candidate_id == candidate.id,
+            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
+            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
+        )
+        .order_by(SkillCandidateReviewGrant.created_at.desc(), SkillCandidateReviewGrant.id.desc())
+    )
+    return [SkillCandidateReviewGrantRead.model_validate(row) for row in rows.all()]
