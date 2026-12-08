@@ -223,7 +223,7 @@ export default function ExecutionConsole() {
   }
 
   if(loading)return <main className="loading">正在加载执行控制台…</main>;
-  if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
+  if(!orgs.length)return <main className="onboarding"><img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" /><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
   return <WorkbenchShell activePath="/execution" headerActions={<button type="button" className="icon-button" title="刷新数据" aria-label="刷新数据" onClick={()=>refresh(orgId)}><Icon name="refresh" size={15} /></button>} workspaceSwitcher={<OrganizationSwitcher organizations={orgs} value={orgId} onChange={(nextId)=>{setOrgId(nextId);setSelected("")}} ariaLabel="切换公司" />}>
       <div className="content"><div className="workbench-subnav">{([{id:"overview",label:"运行总览"},{id:"runs",label:"执行中心"},{id:"governance",label:"预算与治理"}] as const).map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}{requestedTaskId&&<Link className="text-button" href={returnTo}>← 返回任务工作台</Link>}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}

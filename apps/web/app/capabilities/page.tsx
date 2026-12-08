@@ -229,7 +229,7 @@ export default function CapabilityEvolutionPage() {
   }), [experiences]);
 
   if (loading && !organizations.length) return <main className="loading">正在加载能力进化中心…</main>;
-  if (!organizations.length) return <main className="onboarding"><h1>请先创建公司</h1><Link href="/">返回 OrgOS</Link></main>;
+  if (!organizations.length) return <main className="onboarding"><img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" /><h1>请先创建公司</h1><Link href="/">返回 OrgOS</Link></main>;
 
   return (
     <WorkbenchShell

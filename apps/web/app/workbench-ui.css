@@ -322,13 +322,16 @@ code, pre, .hash, .hash-note {
 }
 
 .onboarding-brand {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 10px;
-  color: var(--orgos-ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  margin-bottom: var(--orgos-space-5);
+}
+
+.onboarding-logo {
+  display: block;
+  height: 34px;
+  width: auto;
+  object-fit: contain;
 }
 
 .onboarding-card {
@@ -371,6 +374,13 @@ code, pre, .hash, .hash-note {
   font-size: var(--orgos-text-body);
 }
 
+.loading-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--orgos-space-4);
+}
+
 /* Unified App Shell */
 .shell {
   flex: 1;
@@ -398,12 +408,21 @@ code, pre, .hash, .hash-note {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px;
+  padding: 2px 6px;
   color: var(--orgos-ink);
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
   text-decoration: none;
+}
+
+.brand-logo {
+  display: block;
+  height: 26px;
+  width: auto;
+  max-width: 146px;
+  object-fit: contain;
+  flex: none;
 }
 
 .brand-mark {

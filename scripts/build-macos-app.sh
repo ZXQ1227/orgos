@@ -18,6 +18,12 @@ mkdir -p "$APP/Contents/MacOS" "$RUNTIME"
 cp ".build/${ARCH}-apple-macosx/release/OrgOSLauncher" "$APP/Contents/MacOS/OrgOSLauncher"
 cp ".build/${ARCH}-apple-macosx/release/orgos-runtime-supervisor" "$RESOURCES/orgos-runtime-supervisor"
 chmod 700 "$RESOURCES/orgos-runtime-supervisor"
+if [[ -f "$ROOT/desktop/macos/Resources/AppIcon.icns" ]]; then
+  cp "$ROOT/desktop/macos/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
+fi
+if [[ -f "$ROOT/desktop/macos/Resources/orgos-logo-full.png" ]]; then
+  cp "$ROOT/desktop/macos/Resources/orgos-logo-full.png" "$RESOURCES/orgos-logo-full.png"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -27,6 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.orgos.desktop</string>
 <key>CFBundleName</key><string>OrgOS</string>
 <key>CFBundleDisplayName</key><string>OrgOS</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
@@ -42,6 +49,7 @@ cp docker-compose.yml .env.example pyproject.toml README.md alembic.ini "$RUNTIM
 cp -R services packages apps "$RUNTIME/"
 rm -rf "$RUNTIME/apps/web/node_modules" "$RUNTIME/apps/web/.next"
 find "$RUNTIME" -name .DS_Store -delete
+touch "$APP"
 
 codesign --force --deep --sign - "$APP"
 mkdir -p "$ROOT/dist/dmg-staging"

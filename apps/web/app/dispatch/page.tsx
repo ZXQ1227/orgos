@@ -193,7 +193,7 @@ export default function DispatchWorkspace() {
     {id:"overview",label:"调度总览",icon:"◫"},{id:"agents",label:"Agent 能力",icon:"✳"},{id:"tasks",label:"任务分派",icon:"☷"}
   ];
   if(loading)return <main className="loading">正在加载调度工作台…</main>;
-  if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
+  if(!orgs.length)return <main className="onboarding"><img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" /><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
   return <WorkbenchShell activePath="/dispatch" headerActions={<button type="button" className="icon-button" title="刷新数据" aria-label="刷新数据" onClick={()=>refresh(orgId)}><Icon name="refresh" size={15} /></button>} workspaceSwitcher={<OrganizationSwitcher organizations={orgs} value={orgId} onChange={(nextId)=>{setOrgId(nextId);setProposalByTask({})}} ariaLabel="切换公司" />}>
       <div className="content"><div className="workbench-subnav">{nav.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}{requestedTaskId&&<Link className="text-button" href={returnTo}>← 返回任务工作台</Link>}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}

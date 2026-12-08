@@ -301,20 +301,53 @@ struct ContentView: View {
         .task { await model.refreshStatus() }
     }
 
+    private static let fullLogoImage: NSImage? = {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "orgos-logo-full", withExtension: "png"),
+            Bundle.main.resourceURL?.appendingPathComponent("orgos-logo-full.png"),
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/orgos-logo-full.png")
+        ]
+        for case let url? in candidates {
+            if let image = NSImage(contentsOf: url) {
+                return image
+            }
+        }
+        return nil
+    }()
+
+    @ViewBuilder
+    private func fullBrandLogo(height: CGFloat) -> some View {
+        if let image = Self.fullLogoImage {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(height: height)
+                .accessibilityLabel("OrgOS")
+        } else {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(brandColor)
+                    Text("O")
+                        .font(.system(size: height * 0.62, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: height, height: height)
+                Text("OrgOS").font(.system(size: height * 0.58, weight: .semibold))
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(brandColor)
-                Text("O")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("OrgOS").font(.system(size: 16, weight: .semibold))
-                Text("Agent Operating System").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+            fullBrandLogo(height: 28)
+            Rectangle()
+                .fill(Color.secondary.opacity(0.22))
+                .frame(width: 1, height: 18)
+            Text("Agent Operating System")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
             Spacer()
             connectionIndicator("API", state: model.connection.apiState)
             connectionIndicator("Workspace", state: model.connection.workspaceState)
@@ -367,9 +400,8 @@ struct ContentView: View {
 
     private var disconnectedView: some View {
         VStack(spacing: 15) {
-            Image(systemName: "desktopcomputer")
-                .font(.system(size: 42, weight: .light))
-                .foregroundStyle(.secondary)
+            fullBrandLogo(height: 44)
+                .padding(.bottom, 4)
             Text(model.status).font(.system(size: 19, weight: .semibold))
             Text(model.detail)
                 .font(.system(size: 12))

@@ -256,11 +256,21 @@ export default function Home() {
   }
 
 
-  if (loading) return <main className="loading">正在连接 OrgOS…</main>;
+  if (loading) return (
+    <main className="loading">
+      <div className="loading-inner">
+        <img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" />
+        <span>正在连接 OrgOS…</span>
+      </div>
+    </main>
+  );
 
   if (!organizations.length) return (
     <main className="onboarding">
       <div className="onboarding-card">
+        <div className="onboarding-brand">
+          <img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" />
+        </div>
         <div className="eyebrow">YOUR AI COMPANY STARTS HERE</div>
         <h1>先建立你的第一家公司。</h1>
         <p>创建组织后，你可以定义部门、岗位、经营目标和任务，并通过执行控制台观察和治理 Agent 运行。</p>

@@ -43,9 +43,8 @@ export function WorkbenchSidebar({
 }: Omit<Props, "children">) {
   return (
     <aside className="sidebar">
-      <Link href="/" className="brand">
-        <span className="brand-mark" aria-hidden="true">O</span>
-        <span>OrgOS</span>
+      <Link href="/" className="brand" aria-label="OrgOS 首页">
+        <img src="/orgos-logo.png" alt="OrgOS" className="brand-logo" />
         <span className="brand-tag">BETA</span>
       </Link>
       {workspaceSwitcher}

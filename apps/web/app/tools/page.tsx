@@ -224,7 +224,7 @@ export default function ToolConsole() {
   }
 
   if(loading)return <main className="loading">正在加载工具控制台…</main>;
-  if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
+  if(!orgs.length)return <main className="onboarding"><img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" /><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
   const selectedRun=runs.find(r=>r.id===runId);
   return <WorkbenchShell activePath="/tools" workspaceSwitcher={<OrganizationSwitcher organizations={orgs} value={orgId} onChange={(nextId)=>{setOrgId(nextId);setAgentId("");setRunId("")}} ariaLabel="切换公司" />}>
       <div className="content">
