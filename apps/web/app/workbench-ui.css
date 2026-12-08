@@ -301,10 +301,10 @@ code, pre, .hash, .hash-note {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--orgos-space-5);
   width: 100%;
-  padding: var(--orgos-space-8) var(--orgos-space-6) var(--orgos-space-10);
+  padding: var(--orgos-space-7) var(--orgos-space-6) var(--orgos-space-9);
   background: var(--orgos-canvas);
 }
 
@@ -351,7 +351,8 @@ code, pre, .hash, .hash-note {
 .onboarding-card {
   width: 100%;
   max-width: 560px;
-  padding: var(--orgos-space-8);
+  margin: auto 0;
+  padding: var(--orgos-space-7) var(--orgos-space-8);
   border: 1px solid var(--orgos-line);
   border-radius: var(--orgos-radius-lg);
   background: var(--orgos-surface);

@@ -74,8 +74,8 @@ final class SecretStore {
     }
 
     static func generatedSecret() -> String {
-        let bytes = (0..<48).map { _ in UInt8.random(in: 0...255) }
-        return Data(bytes).base64EncodedString()
+        let bytes = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     /// 确保服务密钥存在；缺失则生成并写入 Keychain。

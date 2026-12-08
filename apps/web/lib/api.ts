@@ -27,5 +27,8 @@ export function formatApiError(detail: unknown, status: number): string {
   if (status === 403 && !raw) {
     return "当前身份缺少执行该操作的权限（403）。";
   }
+  if (status === 503 && /OrgOS API is unavailable/i.test(raw)) {
+    return "本地 OrgOS API 服务（端口 8000）暂未就绪，请检查服务诊断日志或点击底部「重建更新」。";
+  }
   return raw || `请求失败 (${status})`;
 }
