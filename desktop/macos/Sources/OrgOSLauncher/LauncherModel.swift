@@ -260,6 +260,8 @@ enum LauncherError: LocalizedError {
 
 struct ContentView: View {
     @StateObject private var model = LauncherModel()
+    private let brandColor = Color(red: 40.0 / 255.0, green: 92.0 / 255.0, blue: 67.0 / 255.0)
+    private let canvasColor = Color(red: 245.0 / 255.0, green: 247.0 / 255.0, blue: 244.0 / 255.0)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -271,12 +273,13 @@ struct ContentView: View {
                     model.workspaceLoaded = loaded
                     model.workspaceError = error
                 }
+                .background(canvasColor)
                 .overlay(alignment: .top) {
                     if !model.workspaceLoaded {
                         VStack(spacing: 10) {
                             ProgressView()
                             Text(model.workspaceError ?? "正在加载 OrgOS 工作台…")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -289,9 +292,11 @@ struct ContentView: View {
             Divider()
             footer
         }
-        .frame(minWidth: 900, minHeight: 620)
+        .frame(minWidth: 960, minHeight: 660)
+        .tint(brandColor)
         .sheet(isPresented: $model.showSettings) {
             SettingsView(model: model)
+                .tint(brandColor)
         }
         .task { await model.refreshStatus() }
     }
@@ -299,30 +304,30 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11)
-                    .fill(Color(red: 0.13, green: 0.30, blue: 0.21))
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(brandColor)
                 Text("O")
-                    .font(.system(size: 25, weight: .semibold, design: .rounded))
+                    .font(.system(size: 22, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
             }
-            .frame(width: 40, height: 40)
+            .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text("OrgOS").font(.system(size: 17, weight: .semibold))
-                Text("Agent Operating System").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("OrgOS").font(.system(size: 16, weight: .semibold))
+                Text("Agent Operating System").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
             connectionIndicator("API", state: model.connection.apiState)
             connectionIndicator("Workspace", state: model.connection.workspaceState)
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(model.supervisorStatus == "不可用" ? Color.red : Color.green)
                     .frame(width: 7, height: 7)
                 Text("Supervisor")
                 Text(model.supervisorStatus).foregroundStyle(.secondary)
             }
-            .font(.system(size: 10))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .font(.system(size: 11.5))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(Color.secondary.opacity(0.08))
             .clipShape(Capsule())
             .help(model.supervisorDetail)
@@ -333,21 +338,21 @@ struct ContentView: View {
             .help("设置")
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder
     private func connectionIndicator(_ title: String, state: RuntimeConnectionManager.State) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Circle()
                 .fill(stateColor(state))
                 .frame(width: 7, height: 7)
             Text(title)
             Text(state.label).foregroundStyle(.secondary)
         }
-        .font(.system(size: 10))
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
+        .font(.system(size: 11.5))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
         .background(Color.secondary.opacity(0.08))
         .clipShape(Capsule())
     }
@@ -415,9 +420,9 @@ struct ContentView: View {
             Button("诊断") { Task { await model.openLogs() } }
             Button("停止") { model.stop() }.disabled(model.isBusy)
         }
-        .font(.system(size: 10))
+        .font(.system(size: 11.5))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 9)
     }
 }
@@ -427,22 +432,22 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text("模型与服务配置").font(.system(size: 19, weight: .semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            Text("模型与服务配置").font(.system(size: 18, weight: .semibold))
             Text("API Key 保存到 macOS 钥匙串。独立 Supervisor 在启动 Runtime 时按需读取，不写入普通配置文件。")
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
-                Text("OpenAI 兼容 API 地址").font(.system(size: 11, weight: .medium))
+                Text("OpenAI 兼容 API 地址").font(.system(size: 12, weight: .medium))
                 TextField("https://api.openai.com/v1", text: $model.baseURL)
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("API Key").font(.system(size: 11, weight: .medium))
+                Text("API Key").font(.system(size: 12, weight: .medium))
                 SecureField("sk-…", text: $model.apiKey).textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("规划模型 ID").font(.system(size: 11, weight: .medium))
+                Text("规划模型 ID").font(.system(size: 12, weight: .medium))
                 TextField("例如 gpt-4.1", text: $model.model).textFieldStyle(.roundedBorder)
             }
             HStack {
@@ -452,7 +457,7 @@ struct SettingsView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
-        .padding(22)
-        .frame(width: 440)
+        .padding(24)
+        .frame(width: 460)
     }
 }

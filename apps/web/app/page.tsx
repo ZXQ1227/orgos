@@ -1,8 +1,10 @@
 "use client";
 
-import { apiFetch } from "../lib/api";
+import { apiFetch, formatApiError } from "../lib/api";
 import { AgentWorkStatus } from "../components/agent-work-status";
 import { AgentIdentityCard } from "../components/agent-identity-card";
+import { Icon } from "../components/icon";
+import { OrganizationSwitcher } from "../components/organization-switcher";
 import { WorkbenchSidebar } from "../components/workbench-shell";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +28,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || `请求失败 (${response.status})`);
+  if (!response.ok) throw new Error(formatApiError(payload.detail, response.status));
   return payload as T;
 }
 
@@ -111,15 +113,25 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
-    request<Organization[]>("/organizations")
-      .then((rows) => {
-        if (!active) return;
-        setOrganizations(rows);
-        setOrganizationId(rows[0]?.id || "");
-      })
-      .catch((err: Error) => { if (active) setError(err.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const loadOrganizations = () => {
+      request<Organization[]>("/organizations")
+        .then((rows) => {
+          if (!active) return;
+          setError("");
+          setOrganizations(rows);
+          setOrganizationId((current) =>
+            rows.some((item) => item.id === current) ? current : (rows[0]?.id || ""),
+          );
+        })
+        .catch((err: Error) => { if (active) setError(err.message); })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    loadOrganizations();
+    window.addEventListener("orgos-auth-token-change", loadOrganizations);
+    return () => {
+      active = false;
+      window.removeEventListener("orgos-auth-token-change", loadOrganizations);
+    };
   }, []);
 
   useEffect(() => {
@@ -248,7 +260,6 @@ export default function Home() {
 
   if (!organizations.length) return (
     <main className="onboarding">
-      <div className="brand"><span className="brand-mark">O</span><span>OrgOS</span></div>
       <div className="onboarding-card">
         <div className="eyebrow">YOUR AI COMPANY STARTS HERE</div>
         <h1>先建立你的第一家公司。</h1>
@@ -259,23 +270,29 @@ export default function Home() {
           <Field label="公司简介"><textarea value={orgDescription} onChange={(e) => setOrgDescription(e.target.value)} placeholder="这家公司要实现什么目标？" rows={3} /></Field>
           <button className="primary-button" disabled={busy}>{busy ? "创建中…" : "创建公司 →"}</button>
         </form>
-        {error && <div className="alert error">{error}</div>}
+        {error && <div className="alert error" role="alert"><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError("")}>×</button></div>}
       </div>
     </main>
   );
 
   return (
     <main className="shell">
-      <WorkbenchSidebar activePath="/" activeHomeTab={tab} onHomeTabChange={setTab} workspaceSwitcher={
-        <div className="company-switcher">
-          <span className="company-avatar">{selectedOrg?.name.slice(0, 1).toUpperCase()}</span>
-          <span className="company-name">{selectedOrg?.name}</span>
-          <select aria-label="切换公司" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}>{organizations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>
-        </div>
-      } />
+      <WorkbenchSidebar
+        activePath="/"
+        activeHomeTab={tab}
+        onHomeTabChange={setTab}
+        workspaceSwitcher={
+          <OrganizationSwitcher
+            organizations={organizations}
+            value={organizationId}
+            onChange={setOrganizationId}
+            ariaLabel="切换公司"
+          />
+        }
+      />
 
       <section className="main-panel">
-        <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><span className="connection"><i />API 已连接</span><button className="icon-button" title="刷新数据" onClick={() => refreshSnapshot(organizationId)}>↻</button></div></header>
+        <header className="topbar"><div><span className="breadcrumb">ORGOS / WORKSPACE /</span> {selectedOrg?.name || "公司"}</div><div className="topbar-right"><span className="connection"><i />API 已连接</span><button type="button" className="icon-button" title="刷新数据" aria-label="刷新数据" onClick={() => refreshSnapshot(organizationId)}><Icon name="refresh" size={15} /></button></div></header>
         <div className="content">
           {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
           {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}

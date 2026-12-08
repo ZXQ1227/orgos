@@ -1,6 +1,8 @@
 "use client";
 
-import { apiFetch } from "../../lib/api";
+import { apiFetch, formatApiError } from "../../lib/api";
+import { OrganizationSwitcher } from "../../components/organization-switcher";
+import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,7 +50,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
+  if (!response.ok) throw new Error(formatApiError(body.detail, response.status));
   return body as T;
 }
 
@@ -194,22 +196,24 @@ export default function TaskWorkspace() {
   if (!organizations.length) return <main className="onboarding"><h1>请先创建公司</h1><Link href="/">返回 OrgOS</Link></main>;
 
   return (
-    <WorkbenchShell activePath="/tasks" workspaceSwitcher={
-      <div className="company-switcher">
-        <span className="company-avatar">{organizations.find((org) => org.id === orgId)?.name.slice(0, 1)}</span>
-        <span className="company-name">{organizations.find((org) => org.id === orgId)?.name}</span>
-        <select aria-label="切换公司" value={orgId} onChange={(event) => setOrgId(event.target.value)}>
-          {organizations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}
-        </select>
-      </div>
-    }>
+    <WorkbenchShell
+      activePath="/tasks"
+      workspaceSwitcher={
+        <OrganizationSwitcher
+          organizations={organizations}
+          value={orgId}
+          onChange={setOrgId}
+          ariaLabel="切换公司"
+        />
+      }
+    >
       <main className="content task-workspace">
         <div className="section-title">
           <div><div className="eyebrow">TASK LIFECYCLE WORKSPACE</div><h1>任务工作台</h1><p>从任务分派、Agent 执行到交付验收，沿着同一条任务记录跟踪全生命周期。</p></div>
           <div className="task-workspace-actions"><Link className="secondary-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>打开任务调度</Link><Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>打开执行控制台</Link></div>
         </div>
-        {error && <div className="alert error">{error}<button onClick={() => setError("")}>×</button></div>}
-        {notice && <div className="alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}
+        {error && <div className="alert error" role="alert"><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError("")}>×</button></div>}
+        {notice && <div className="alert success" role="status"><span>{notice}</span><button type="button" aria-label="关闭提示" onClick={() => setNotice("")}>×</button></div>}
         <div className="metric-grid task-lifecycle-metrics">
           <div className="metric-card"><span>全部任务</span><strong>{tasks.length}</strong><small>当前组织任务总量</small></div>
           <div className="metric-card"><span>待分派</span><strong>{counts.backlog}</strong><small>等待人工分派 Agent</small></div>
@@ -218,16 +222,16 @@ export default function TaskWorkspace() {
         </div>
         <div className="task-workspace-layout">
           <section className="panel-card task-inbox">
-            <div className="panel-heading"><div><h2>任务列表</h2><p>{visibleTasks.length} / {tasks.length} 项</p></div><button className="text-button" onClick={() => refresh(orgId)}>↻ 刷新</button></div>
+            <div className="panel-heading"><div><h2>任务列表</h2><p>{visibleTasks.length} / {tasks.length} 项</p></div><button type="button" className="text-button" onClick={() => refresh(orgId)}>刷新</button></div>
             <label className="field"><span>搜索任务</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务名称、描述、负责人或岗位" /></label>
             <div className="task-filter-list">
-              {filters.map((key) => <button key={key} className={filter === key ? "active" : ""} onClick={() => setFilter(key)}><span>{key === "all" ? "全部" : statusMeta[key]?.label || key}</span><b>{counts[key]}</b></button>)}
+              {filters.map((key) => <button type="button" key={key} className={filter === key ? "active" : ""} onClick={() => setFilter(key)}><span>{key === "all" ? "全部" : statusMeta[key]?.label || key}</span><b>{counts[key]}</b></button>)}
             </div>
             <div className="task-inbox-list">
-              {visibleTasks.map((task) => <button key={task.id} className={selectedId === task.id ? "task-inbox-item selected" : "task-inbox-item"} onClick={() => setSelectedId(task.id)}>
+              {visibleTasks.map((task) => <button type="button" key={task.id} className={selectedId === task.id ? "task-inbox-item selected" : "task-inbox-item"} onClick={() => setSelectedId(task.id)}>
                 <span className={`status-dot ${task.status}`} />
                 <span className="task-inbox-copy"><strong>{task.title}</strong><small>{agentMap.get(task.owner_agent_id || "") || roleMap.get(task.owner_role_id || "") || "尚未分配负责人"}</small></span>
-                <span className={`pill ${statusMeta[task.status]?.tone || "neutral"}`}>{statusMeta[task.status]?.label || task.status}</span>
+                <StatusBadge status={task.status} label={statusMeta[task.status]?.label || task.status} />
               </button>)}
               {!visibleTasks.length && <div className="empty-state">没有符合条件的任务。试试其他筛选条件，或到任务调度创建任务。</div>}
             </div>
@@ -236,7 +240,7 @@ export default function TaskWorkspace() {
             {selectedTask ? <>
               <div className="panel-heading task-detail-heading">
                 <div><div className="eyebrow">TASK DETAIL</div><h2>{selectedTask.title}</h2><p>{selectedTask.id}</p></div>
-                <span className={`pill ${statusMeta[selectedTask.status]?.tone || "neutral"}`}>{statusMeta[selectedTask.status]?.label || selectedTask.status}</span>
+                <StatusBadge status={selectedTask.status} label={statusMeta[selectedTask.status]?.label || selectedTask.status} dot={selectedTask.status === "running"} />
               </div>
               <p className="task-detail-description">{selectedTask.description || "暂无任务说明"}</p>
               <div className="task-facts">
@@ -258,73 +262,23 @@ export default function TaskWorkspace() {
                   {selectedTask.status === "backlog" && <Link className="primary-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>前往生成分派建议</Link>}
                   {selectedTask.status === "ready" && <Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>前往创建执行</Link>}
                   {(selectedTask.status === "running" || selectedTask.status === "failed") && <Link className="primary-button" href={selectedTask ? `/execution?${handoffQuery}` : "/execution"}>查看执行记录</Link>}
-                  {selectedTask.status === "review" && <><button className="primary-button" disabled={busy} onClick={() => transition("done")}>验收通过</button><button className="secondary-button" disabled={busy} onClick={() => transition("ready")}>退回待执行</button></>}
-                  {selectedTask.status === "blocked" && <button className="primary-button" disabled={busy} onClick={() => transition("ready")}>解除阻塞并重新排队</button>}
-                  {selectedTask.status === "done" && <span className="pill done">已完成交付</span>}
+                  {selectedTask.status === "review" && <><button type="button" className="primary-button" disabled={busy} onClick={() => transition("done")}>验收通过</button><button type="button" className="secondary-button" disabled={busy} onClick={() => transition("ready")}>退回待执行</button></>}
+                  {selectedTask.status === "blocked" && <button type="button" className="primary-button" disabled={busy} onClick={() => transition("ready")}>解除阻塞并重新排队</button>}
+                  {selectedTask.status === "done" && <StatusBadge status="done" label="已完成交付" />}
                   {selectedTask.status === "cancelled" && <span className="muted">任务已取消，不提供快捷状态变更。</span>}
                   {!selectedTask.owner_agent_id && selectedTask.status !== "backlog" && <Link className="text-button" href={selectedTask ? `/dispatch?${handoffQuery}` : "/dispatch"}>查看调度工作台 →</Link>}
                 </div>
               </div>
               {selectedRun && <div className="task-run-reference"><span>最近执行记录</span><strong>{selectedRun.id}</strong><small>{selectedRun.created_at ? new Date(selectedRun.created_at).toLocaleString() : "时间信息不可用"} · 尝试 {selectedRun.attempt_count ?? "未知"}</small></div>}
               <section className="task-detail-section task-timeline"><div className="timeline-heading"><h3>生命周期与证据</h3><span>{timeline.length} 条已加载</span></div>
-                <div className="timeline-filters">{timelineTypes.map(type => <button key={type} className={timelineFilter === type ? "active" : ""} onClick={() => setTimelineFilter(type)}>{type === "all" ? "全部" : timelineLabels[type]}</button>)}</div>
-                {timelineLoading ? <p className="muted">正在加载任务事件…</p> : timelineError && !timeline.length ? <p className="timeline-error">{timelineError}</p> : timeline.length ? <><ol>{timeline.filter(item => timelineFilter === "all" || item.type === timelineFilter).map(item => <li key={`${item.type}:${item.id}`}><span className={`timeline-marker ${item.type}`} /><div className="timeline-copy"><strong>{timelineEventLabels[item.event] || item.event}</strong><small>{new Date(item.occurred_at).toLocaleString()} · {item.actor_type || "system"}{item.actor_id ? ` / ${item.actor_id}` : ""}</small>{(item.from_status || item.to_status) && <small>{item.from_status || "初始"} → {item.to_status || "未知"}</small>}{item.title && <small>交付物：{item.title}</small>}{item.tool_code && <small>工具：{item.tool_code}</small>}{item.error_code && <small>错误代码：{item.error_code}</small>}{item.attempt !== undefined && <small>执行尝试：{item.attempt}</small>}{item.episode !== undefined && <small>恢复轮次：{item.episode}</small>}{item.evidence_hash && <code title={item.evidence_hash}>SHA-256 · {item.evidence_hash.slice(0, 16)}…</code>}{item.reference_id && <small>关联记录：{item.reference_id}</small>}</div><span className="timeline-type">{timelineLabels[item.type] || item.type}</span></li>)}</ol>{timelineHasMore && <button className="secondary-button timeline-more" disabled={timelineLoadingMore} onClick={loadMoreTimeline}>{timelineLoadingMore ? "正在加载…" : "加载更多事件"}</button>}{timelineError && <p className="timeline-error">{timelineError}</p>}</> : <p className="muted">暂无生命周期事件。任务创建、分派、运行与交付记录会在这里汇总。</p>}
+                <div className="timeline-filters">{timelineTypes.map(type => <button type="button" key={type} className={timelineFilter === type ? "active" : ""} onClick={() => setTimelineFilter(type)}>{type === "all" ? "全部" : timelineLabels[type]}</button>)}</div>
+                {timelineLoading ? <p className="muted">正在加载任务事件…</p> : timelineError && !timeline.length ? <p className="timeline-error">{timelineError}</p> : timeline.length ? <><ol>{timeline.filter(item => timelineFilter === "all" || item.type === timelineFilter).map(item => <li key={`${item.type}:${item.id}`}><span className={`timeline-marker ${item.type}`} /><div className="timeline-copy"><strong>{timelineEventLabels[item.event] || item.event}</strong><small>{new Date(item.occurred_at).toLocaleString()} · {item.actor_type || "system"}{item.actor_id ? ` / ${item.actor_id}` : ""}</small>{(item.from_status || item.to_status) && <small>{item.from_status || "初始"} → {item.to_status || "未知"}</small>}{item.title && <small>交付物：{item.title}</small>}{item.tool_code && <small>工具：{item.tool_code}</small>}{item.error_code && <small>错误代码：{item.error_code}</small>}{item.attempt !== undefined && <small>执行尝试：{item.attempt}</small>}{item.episode !== undefined && <small>恢复轮次：{item.episode}</small>}{item.evidence_hash && <code title={item.evidence_hash}>SHA-256 · {item.evidence_hash.slice(0, 16)}…</code>}{item.reference_id && <small>关联记录：{item.reference_id}</small>}</div><span className="timeline-type">{timelineLabels[item.type] || item.type}</span></li>)}</ol>{timelineHasMore && <button type="button" className="secondary-button timeline-more" disabled={timelineLoadingMore} onClick={loadMoreTimeline}>{timelineLoadingMore ? "正在加载…" : "加载更多事件"}</button>}{timelineError && <p className="timeline-error">{timelineError}</p>}</> : <p className="muted">暂无生命周期事件。任务创建、分派、运行与交付记录会在这里汇总。</p>}
               </section>
             </> : <div className="empty-state">选择一项任务，查看它的负责人、能力要求、执行记录和下一步操作。</div>}
           </section>
         </div>
         <footer className="footer-note">任务状态与执行记录来自服务端；分派、运行审批、工具授权和执行治理仍由各自的服务端策略控制。</footer>
       </main>
-      <style jsx>{`
-        .task-workspace-actions,.task-next-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-        .task-workspace-layout{display:grid;grid-template-columns:minmax(290px, .85fr) minmax(0,1.4fr);gap:14px;align-items:start}
-        .task-inbox,.task-detail{min-width:0}
-        .task-timeline ol{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:0}
-        .timeline-heading{display:flex;align-items:center;justify-content:space-between}
-        .timeline-heading span,.timeline-type{font-size:9px;color:#87938a}
-        .timeline-filters{display:flex;gap:5px;flex-wrap:wrap;margin:10px 0}
-        .timeline-filters button{border:1px solid #e5eae5;border-radius:6px;background:#fff;color:#68776c;padding:5px 7px;font-size:9px}
-        .timeline-filters button.active{border-color:#9bb8a1;background:#f1f7f2;color:#2e5b3b}
-        .timeline-more{margin-top:10px}
-        .task-timeline li{position:relative;display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #edf0ed;align-items:flex-start}
-        .timeline-marker{width:8px;height:8px;border-radius:50%;background:#91a99a;margin-top:4px;flex:none}
-        .timeline-copy{display:grid;gap:4px;min-width:0;flex:1}
-        .timeline-copy strong{font-size:10px;color:#34473a;overflow-wrap:anywhere}
-        .timeline-copy small,.timeline-copy code{font-size:9px;color:#87938a;overflow-wrap:anywhere}
-        .timeline-error{font-size:10px;color:#a34b42}
-        .task-inbox{position:sticky;top:14px}
-        .task-filter-list{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
-        .task-filter-list button{display:flex;gap:8px;align-items:center;border:1px solid #e5eae5;border-radius:7px;background:#fff;color:#68776c;padding:7px 9px;font-size:10px}
-        .task-filter-list button.active{border-color:#9bb8a1;background:#f1f7f2;color:#2e5b3b}
-        .task-filter-list b{font-variant-numeric:tabular-nums}
-        .task-inbox-list{display:grid;gap:6px;max-height:680px;overflow:auto}
-        .task-inbox-item{width:100%;display:flex;align-items:center;gap:9px;text-align:left;border:1px solid #edf0ed;border-radius:8px;background:#fff;padding:10px}
-        .task-inbox-item.selected{border-color:#8eae96;background:#f5f9f5}
-        .task-inbox-copy{display:grid;gap:4px;min-width:0;flex:1}
-        .task-inbox-copy strong{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2b3c30}
-        .task-inbox-copy small{font-size:9px;color:#7a887e}
-        .task-detail-heading h2{margin:4px 0;font-size:18px}
-        .task-detail-heading p{margin:0;color:#849087;font-size:9px;overflow-wrap:anywhere}
-        .task-detail-description{font-size:11px;color:#627167;line-height:1.7;margin:15px 0}
-        .task-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-        .task-facts>div{background:#f7f9f7;border:1px solid #edf0ed;border-radius:8px;padding:10px;display:grid;gap:5px;min-width:0}
-        .task-facts small,.task-run-reference span{font-size:9px;color:#87938a}
-        .task-facts strong{font-size:11px;color:#304136;overflow-wrap:anywhere}
-        .task-detail-section{border-top:1px solid #edf0ed;margin-top:17px;padding-top:14px}
-        .task-detail-section h3,.task-next-step>strong{font-size:12px;margin:0 0 9px;color:#34473a}
-        .task-requirement-list{display:flex;gap:6px;flex-wrap:wrap}
-        .task-requirement-list span{font-size:9px;background:#f1f5f1;color:#596b5e;border-radius:5px;padding:5px 7px}
-        .task-detail-section ul{padding-left:18px;margin:0;display:grid;gap:7px;color:#59685e;font-size:10px;line-height:1.6}
-        .task-next-step{border:1px solid #e5ece5;background:#f8faf8;border-radius:9px;padding:13px;margin-top:17px}
-        .task-next-step p{font-size:10px;color:#6d7b71;line-height:1.6;margin:0 0 11px}
-        .task-run-reference{display:grid;gap:4px;border-top:1px solid #edf0ed;margin-top:16px;padding-top:13px}
-        .task-run-reference strong{font-size:10px;overflow-wrap:anywhere}
-        .task-run-reference small{font-size:9px;color:#7b887e}
-        .task-workspace :global(.secondary-button){border:1px solid #dfe7df;background:white;color:#52665a;border-radius:7px;padding:10px 13px;font-size:10px;text-decoration:none}
-        .task-workspace :global(.primary-button){display:inline-flex;align-items:center;text-decoration:none}
-        @media(max-width:900px){.task-workspace-layout{grid-template-columns:1fr}.task-inbox{position:static}.task-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
-        @media(max-width:520px){.task-facts{grid-template-columns:1fr 1fr}.task-workspace-actions{width:100%}}
-      `}</style>
     </WorkbenchShell>
   );
 }

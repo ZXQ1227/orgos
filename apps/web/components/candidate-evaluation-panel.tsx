@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch } from "../lib/api";
+import { apiFetch, formatApiError } from "../lib/api";
+import { StatusBadge } from "./status-badge";
 
 type Evaluation = {
   id: string;
@@ -55,7 +56,7 @@ async function request<T>(path: string, method: "GET" | "POST", payload?: unknow
     body: payload ? JSON.stringify(payload) : undefined,
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(response.status, body.detail || `请求失败 (${response.status})`);
+  if (!response.ok) throw new ApiError(response.status, formatApiError(body.detail, response.status));
   return body as T;
 }
 
@@ -203,20 +204,22 @@ export function CandidateEvaluationPanel({
 
   const selected = evaluations.find((item) => item.id === selectedId);
   return (
-    <div className="action-panel" style={{ marginTop: 16 }}>
+    <div className="action-panel">
       <div className="record-top">
         <strong>Evaluation · P3.4.3 / Human Review · P3.4.4</strong>
-        <span className={`status ${selected?.status || "draft"}`}>{selected?.status || "尚未评估"}</span>
+        <StatusBadge status={selected?.status || "draft"} label={selected?.status || "尚未评估"} />
       </div>
-      <button className="source-link" disabled={busy} onClick={() => void load()}>刷新评估记录</button>
-      {candidateStatus === "approved_for_evaluation" && (
-        <button disabled={busy} onClick={() => void startEvaluation()}>
-          {busy ? "处理中…" : "启动新版本评估"}
-        </button>
-      )}
+      <div className="action-buttons">
+        <button type="button" className="secondary-button compact" disabled={busy} onClick={() => void load()}>刷新评估记录</button>
+        {candidateStatus === "approved_for_evaluation" && (
+          <button type="button" className="primary-button compact" disabled={busy} onClick={() => void startEvaluation()}>
+            {busy ? "处理中…" : "启动新版本评估"}
+          </button>
+        )}
+      </div>
       {evaluations.length > 0 && (
-        <label>
-          评估记录
+        <label className="field">
+          <span>评估记录</span>
           <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
             {evaluations.map((item) => (
               <option key={item.id} value={item.id}>
@@ -227,13 +230,15 @@ export function CandidateEvaluationPanel({
         </label>
       )}
       {!report && reportNotGenerated && selected && ["passed", "failed", "inconclusive", "invalidated"].includes(selected.status) && (
-        <button disabled={busy} onClick={() => void generateReport()}>
-          {busy ? "生成中…" : "生成不可变评估报告"}
-        </button>
+        <div className="action-buttons">
+          <button type="button" className="primary-button compact" disabled={busy} onClick={() => void generateReport()}>
+            {busy ? "生成中…" : "生成不可变评估报告"}
+          </button>
+        </div>
       )}
       {report && (
         <>
-          <div className="assessment">
+          <div className="assessment-box">
             <strong>评估报告：{report.report_json.summary.passed}/{report.report_json.summary.total} 项通过</strong>
             <span>失败项：{report.report_json.summary.failed}</span>
             <span>Suite：{report.report_json.evaluation.suite_version}</span>
@@ -278,7 +283,7 @@ export function CandidateEvaluationPanel({
           </div>
           <small>限制：自动化评估不证明自由文本指令的语义质量，也未执行 Candidate 或任何 Tool。</small>
           {review ? (
-            <div className="assessment">
+            <div className="assessment-box">
               <strong>最终人工决定：{review.decision}</strong>
               <span>{review.reason || "Reviewer 已批准进入 P3.5 Release 准备流程。"}</span>
               <small>{new Date(review.created_at).toLocaleString()}</small>
@@ -286,8 +291,9 @@ export function CandidateEvaluationPanel({
           ) : (
             <div className="action-panel">
               <p>仅允许与作者不同、持有有效显式授权的 Reviewer 提交最终决定。批准仅进入 P3.5，不会发布 Skill。</p>
-              <label>审核意见（变更要求或拒绝时必填）
+              <label className="field"><span>审核意见（变更要求或拒绝时必填）</span>
                 <textarea
+                  rows={3}
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
                   maxLength={4000}
@@ -295,19 +301,24 @@ export function CandidateEvaluationPanel({
               </label>
               <div className="action-buttons">
                 <button
+                  type="button"
+                  className="primary-button compact"
                   disabled={busy || selected?.status !== "passed"}
                   onClick={() => void submitDecision("approved_for_release")}
                 >
                   批准进入 P3.5
                 </button>
                 <button
+                  type="button"
+                  className="secondary-button compact"
                   disabled={busy || !reason.trim()}
                   onClick={() => void submitDecision("changes_requested")}
                 >
                   要求修改
                 </button>
                 <button
-                  className="danger"
+                  type="button"
+                  className="danger-button compact"
                   disabled={busy || !reason.trim()}
                   onClick={() => void submitDecision("rejected")}
                 >
@@ -318,7 +329,7 @@ export function CandidateEvaluationPanel({
           )}
         </>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="alert error" role="alert"><span>{error}</span></div>}
     </div>
   );
 }

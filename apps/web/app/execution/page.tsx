@@ -1,6 +1,8 @@
 "use client";
 
-import { apiFetch } from "../../lib/api";
+import { apiFetch, formatApiError } from "../../lib/api";
+import { Icon } from "../../components/icon";
+import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import Link from "next/link";
 
@@ -51,7 +53,7 @@ async function api<T>(path:string, init?:RequestInit):Promise<T> {
     ...init, headers:{"Content-Type":"application/json",...(init?.headers||{})}, cache:"no-store",
   });
   const body = await res.json().catch(()=>({}));
-  if (!res.ok) throw new Error(body.detail || `请求失败 (${res.status})`);
+  if (!res.ok) throw new Error(formatApiError(body.detail, res.status));
   return body as T;
 }
 function money(micros:number | null | undefined) {
@@ -222,7 +224,7 @@ export default function ExecutionConsole() {
 
   if(loading)return <main className="loading">正在加载执行控制台…</main>;
   if(!orgs.length)return <main className="onboarding"><h1>请先创建公司</h1><a href="/">返回 OrgOS</a></main>;
-  return <WorkbenchShell activePath="/execution" headerActions={<button className="icon-button" title="刷新数据" onClick={()=>refresh(orgId)}>↻</button>} workspaceSwitcher={<div className="company-switcher"><span className="company-avatar">{orgs.find(o=>o.id===orgId)?.name.slice(0,1)}</span><span className="company-name">{orgs.find(o=>o.id===orgId)?.name}</span><select aria-label="切换公司" value={orgId} onChange={e=>{setOrgId(e.target.value);setSelected("")}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>}>
+  return <WorkbenchShell activePath="/execution" headerActions={<button type="button" className="icon-button" title="刷新数据" aria-label="刷新数据" onClick={()=>refresh(orgId)}><Icon name="refresh" size={15} /></button>} workspaceSwitcher={<OrganizationSwitcher organizations={orgs} value={orgId} onChange={(nextId)=>{setOrgId(nextId);setSelected("")}} ariaLabel="切换公司" />}>
       <div className="content"><div className="workbench-subnav">{([{id:"overview",label:"运行总览"},{id:"runs",label:"执行中心"},{id:"governance",label:"预算与治理"}] as const).map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)}>{item.label}</button>)}{requestedTaskId&&<Link className="text-button" href={returnTo}>← 返回任务工作台</Link>}</div>
         {error&&<div className="alert error">{error}<button onClick={()=>setError("")}>×</button></div>}
         {notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
