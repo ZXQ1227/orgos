@@ -50,7 +50,7 @@ async function refreshBootstrap() {
   state.bootstrap = await api("/api/bootstrap");
   const cfg = state.bootstrap.config;
   document.documentElement.dataset.theme = cfg.theme || "auto";
-  $("companyName").textContent = cfg.company_name || "OrgOS Studio";
+  $("companyName").textContent = cfg.company_name || "OrgOS";
   $("countRoles").textContent = state.bootstrap.roles.length;
   $("countSkills").textContent = state.bootstrap.skills.length;
   $("countMemory").textContent = state.bootstrap.memory.length;

@@ -44,11 +44,18 @@ class HTTPServerIntegrationTest(unittest.TestCase):
             return resp.status, json.loads(resp.read().decode("utf-8"))
 
     def test_web_ui_and_full_api_lifecycle(self) -> None:
-        # 1. Embedded HTML/CSS/JS served directly
+        # 1. Embedded HTML/CSS/JS and official logo served directly
         with urllib.request.urlopen(f"{self.base}/", timeout=5) as resp:
             html = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
             self.assertIn("OrgOS — Autonomous AI Company", html)
+            self.assertIn("/orgos-icon.png", html)
+            self.assertNotIn("OrgOS Studio", html)
+
+        with urllib.request.urlopen(f"{self.base}/orgos-icon.png", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/png")
+            self.assertTrue(resp.read().startswith(b"\x89PNG"))
 
         # 2. Bootstrap state
         code, boot = self._req("GET", "/api/bootstrap")

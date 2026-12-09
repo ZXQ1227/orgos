@@ -40,7 +40,7 @@ class OrgOSConfig:
     api_key: str = ""
     model: str = "gpt-4o-mini"
     model_catalog: list[str] = field(default_factory=lambda: ["gpt-4o-mini", "gpt-4.1-mini", "deepseek-chat"])
-    company_name: str = "OrgOS Studio"
+    company_name: str = "OrgOS"
     self_evolution_mode: bool = True
     auto_recruit_roles: bool = True
     max_concurrent_tasks: int = 3

@@ -63,9 +63,11 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
         ctype, _ = mimetypes.guess_type(str(safe))
+        ctype = ctype or "application/octet-stream"
+        content_type = f"{ctype}; charset=utf-8" if ctype.startswith(("text/", "application/javascript", "application/json")) else ctype
         data = safe.read_bytes()
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{ctype or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
@@ -110,7 +112,7 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 self._serve_static("index.html")
                 return
-            if path in ("/style.css", "/app.js"):
+            if path in ("/style.css", "/app.js", "/orgos-icon.png", "/orgos-logo.png"):
                 self._serve_static(path.lstrip("/"))
                 return
             if path == "/api/health":

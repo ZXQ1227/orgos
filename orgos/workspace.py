@@ -14,7 +14,7 @@ BACKUP_PREFIXES = ("skills/", "org/roles/", "company.md")
 
 
 DEFAULT_COMPANY_MD = """---
-name: OrgOS Studio
+name: OrgOS
 mission: Operate as an autonomous, self-evolving AI company that turns high-level goals into verified deliverables.
 ---
 
