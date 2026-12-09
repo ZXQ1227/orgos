@@ -291,7 +291,22 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
         f"/api/v1/organizations/{org_id}/operations/inbox?category=recovery"
     )
     assert filtered.status_code == 200, filtered.text
-    assert all(item["category"] == "recovery" for item in filtered.json()["items"])
+    recovery_items = filtered.json()["items"]
+    assert recovery_items and all(item["category"] == "recovery" for item in recovery_items)
+    assert all(
+        item["href"].startswith(f"/execution?orgId={org_id}&tab=recovery&recoveryCaseId=")
+        for item in recovery_items
+    )
+
+    dispatch_filtered = client.get(
+        f"/api/v1/organizations/{org_id}/operations/inbox?category=dispatch"
+    )
+    assert dispatch_filtered.status_code == 200, dispatch_filtered.text
+    dispatch_items = dispatch_filtered.json()["items"]
+    assert dispatch_items and all(
+        item["href"].startswith(f"/tasks?orgId={org_id}&selected=")
+        for item in dispatch_items
+    )
 
     other = create_org(client, "operations-inbox-other")
     isolated = client.get(f"/api/v1/organizations/{other['id']}/operations/inbox")

@@ -100,13 +100,13 @@ OrgOS 将“失败”与“结果待核实（`unknown_outcome`）”视为一等
 | 参数名 | 用途 | 适用路由 |
 |---|---|---|
 | `orgId` | 显式传递组织上下文，避免落地后切错组织 | 全部路由 |
-| `tab` | 指定首页或页内初始 Tab | `/`、`/dispatch`、`/execution`、`/capabilities` |
-| `taskId` | 定位具体任务（如在 Dispatch 展开候选快照、在 Execution 自动选中最近 Run） | `/tasks`、`/dispatch`、`/execution` |
+| `tab` | 指定页内初始 Tab（`/?tab=...` 历史链接自动重定向） | `/planning`、`/execution`、`/organization`、`/capabilities` |
+| `selected` / `taskId` | 定位具体任务（任务页内嵌分派与执行入口，执行页自动选中最近 Run） | `/tasks`、`/execution`（`/dispatch?taskId=` 自动重定向至 `/tasks?selected=`） |
 | `runId` | 定位具体执行记录 | `/execution`、`/tools` |
 | `proposalId` | 定位具体 AI 计划提案 | `/planning` |
-| `recoveryCaseId` | 定位具体异常恢复案例 | `/tools` |
+| `recoveryCaseId` | 定位具体异常恢复案例 | `/execution?tab=recovery`（`/tools?recoveryCaseId=` 自动重定向） |
 | `experienceId` | 定位具体执行经验（支持从 Candidate 就地打开来源经验） | `/capabilities` |
-| `returnTo` | 返回路径（携带原筛选条件与选中项） | `/dispatch`、`/execution` 等上下文子流 |
+| `returnTo` | 返回路径（携带原筛选条件与选中项） | `/execution` 等上下文子流 |
 
 **安全约束（防开放重定向）**：解析 `returnTo` 时必须在前端做相对路径白名单校验（仅允许以已知工作台内部路径开头，如 `/tasks`、`/tasks?...`、`/operations`、`/capabilities`，严禁接受 `http://`、`https://` 或 `//` 外部跳转）。
 

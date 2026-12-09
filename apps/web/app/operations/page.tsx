@@ -1,13 +1,15 @@
 "use client";
 
-import { apiFetch, formatApiError } from "../../lib/api";
-import { OrganizationSwitcher } from "../../components/organization-switcher";
-import { StatusBadge } from "../../components/status-badge";
-import { WorkbenchShell } from "../../components/workbench-shell";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "../../components/icon";
+import { OrganizationSwitcher } from "../../components/organization-switcher";
+import { Notices, PageHeader } from "../../components/page-parts";
+import { StatusBadge } from "../../components/status-badge";
+import { WorkbenchShell } from "../../components/workbench-shell";
+import { apiJson, errorMessage } from "../../lib/api";
+import { useOrganizations } from "../../lib/use-organizations";
 
-type Org = { id: string; name: string };
 type InboxItem = {
   id: string;
   kind: string;
@@ -73,21 +75,10 @@ const kindLabels: Record<string, string> = {
   recovery_required: "待核实恢复", unpriced_usage: "待计价成本",
 };
 
-async function api<T>(path: string): Promise<T> {
-  const response = await apiFetch(`/api/orgos/api/v1${path}`, { cache: "no-store" });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(formatApiError(body.detail, response.status));
-  return body as T;
-}
-
-function date(value: string) {
-  return new Date(value).toLocaleString();
-}
-
 export default function OperationsInboxPage() {
+  const { organizations, orgId, setOrgId, loading: orgsLoading, error: orgsError } = useOrganizations();
   const sequence = useRef(0);
-  const [organizations, setOrganizations] = useState<Org[]>([]);
-  const [orgId, setOrgId] = useState("");
+
   const [items, setItems] = useState<InboxItem[]>([]);
   const [summary, setSummary] = useState<InboxSummary | null>(null);
   const [category, setCategory] = useState<(typeof categories)[number]["id"]>("all");
@@ -97,20 +88,6 @@ export default function OperationsInboxPage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    api<Org[]>("/organizations")
-      .then((orgs) => {
-        if (!active) return;
-        setOrganizations(orgs);
-        const requested = new URLSearchParams(window.location.search).get("orgId");
-        setOrgId(orgs.find((org) => org.id === requested)?.id || orgs[0]?.id || "");
-      })
-      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "组织加载失败"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
 
   const loadInbox = useCallback(async (organizationId: string, nextCategory: string, nextPriority: string) => {
     if (!organizationId) return;
@@ -124,21 +101,24 @@ export default function OperationsInboxPage() {
       const params = new URLSearchParams({ limit: "50", offset: "0" });
       if (nextCategory !== "all") params.set("category", nextCategory);
       if (nextPriority !== "all") params.set("priority", nextPriority);
-      const page = await api<InboxPage>(`/organizations/${organizationId}/operations/inbox?${params}`);
+      const page = await apiJson<InboxPage>(`/organizations/${organizationId}/operations/inbox?${params}`);
       if (requestId !== sequence.current) return;
       setItems(page.items);
       setFilteredTotal(page.total);
       setSummary(page.summary);
       setHasMore(page.has_more);
     } catch (cause) {
-      if (requestId === sequence.current) setError(cause instanceof Error ? cause.message : "运营待办加载失败");
+      if (requestId === sequence.current) setError(errorMessage(cause, "运营待办加载失败"));
     } finally {
       if (requestId === sequence.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    setSummary(null);
+    setItems([]);
     if (orgId) void loadInbox(orgId, category, priority);
+    else setLoading(false);
     return () => { sequence.current += 1; };
   }, [orgId, category, priority, loadInbox]);
 
@@ -150,42 +130,49 @@ export default function OperationsInboxPage() {
       const params = new URLSearchParams({ limit: "50", offset: String(items.length) });
       if (category !== "all") params.set("category", category);
       if (priority !== "all") params.set("priority", priority);
-      const page = await api<InboxPage>(`/organizations/${orgId}/operations/inbox?${params}`);
+      const page = await apiJson<InboxPage>(`/organizations/${orgId}/operations/inbox?${params}`);
       if (requestId !== sequence.current) return;
       setItems((current) => [...current, ...page.items]);
       setHasMore(page.has_more);
     } catch (cause) {
-      if (requestId === sequence.current) setError(cause instanceof Error ? cause.message : "加载更多待办失败");
+      if (requestId === sequence.current) setError(errorMessage(cause, "加载更多待办失败"));
     } finally {
       if (requestId === sequence.current) setLoadingMore(false);
     }
   }
 
-  if (loading && !organizations.length) return <main className="loading">正在加载运营待办…</main>;
-  if (!organizations.length) return <main className="onboarding"><img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" /><h1>请先创建公司</h1><Link href="/">返回 OrgOS</Link></main>;
+  if (orgsLoading) return <main className="loading">正在加载待办…</main>;
+  if (!organizations.length) {
+    return (
+      <main className="onboarding">
+        <img src="/orgos-logo.png" alt="OrgOS" className="onboarding-logo" />
+        <h1>请先创建公司</h1>
+        <Link href="/">返回 OrgOS</Link>
+      </main>
+    );
+  }
 
   return (
     <WorkbenchShell
       activePath="/operations"
-      workspaceSwitcher={
-        <OrganizationSwitcher organizations={organizations} value={orgId} onChange={setOrgId} />
+      workspaceSwitcher={<OrganizationSwitcher organizations={organizations} value={orgId} onChange={setOrgId} />}
+      headerActions={
+        <button type="button" className="icon-button" title="刷新队列" aria-label="刷新队列" onClick={() => void loadInbox(orgId, category, priority)}>
+          <Icon name="refresh" size={15} />
+        </button>
       }
     >
       <main className="content">
-        <section className="section-title">
-          <div>
-            <div className="eyebrow">OPERATIONS / ATTENTION QUEUE</div>
-            <h1>运营待办</h1>
-            <p>把审批、任务异常、执行故障、恢复和成本问题集中到一个入口。</p>
-          </div>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void loadInbox(orgId, category, priority)}
-          >
-            刷新队列
-          </button>
-        </section>
+        <PageHeader
+          eyebrow="OPERATIONS / ATTENTION QUEUE"
+          title="待办"
+          detail="把审批、任务异常、执行故障、恢复和成本问题集中到一个入口。"
+          actions={
+            <button type="button" className="secondary-button" onClick={() => void loadInbox(orgId, category, priority)}>
+              刷新队列
+            </button>
+          }
+        />
 
         <section className="metric-grid">
           <article className="metric-card"><span>待处理总量</span><strong>{summary?.total ?? "—"}</strong><small>当前组织的运营关注事项</small></article>
@@ -201,12 +188,7 @@ export default function OperationsInboxPage() {
           </div>
           <div className="filter-row" aria-label="事项类型">
             {categories.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                className={category === item.id ? "selected" : ""}
-                onClick={() => setCategory(item.id)}
-              >
+              <button type="button" key={item.id} className={category === item.id ? "selected" : ""} onClick={() => setCategory(item.id)}>
                 {item.label}
                 {item.id !== "all" && summary ? <small>{summary.by_category[item.id] || 0}</small> : null}
               </button>
@@ -214,12 +196,7 @@ export default function OperationsInboxPage() {
           </div>
           <div className="filter-row priority-filters" aria-label="优先级">
             {priorities.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                className={priority === item.id ? "selected" : ""}
-                onClick={() => setPriority(item.id)}
-              >
+              <button type="button" key={item.id} className={priority === item.id ? "selected" : ""} onClick={() => setPriority(item.id)}>
                 {item.label}
               </button>
             ))}
@@ -227,10 +204,10 @@ export default function OperationsInboxPage() {
 
           {summary && !summary.is_complete && (
             <div className="alert warning">
-              <span>部分事项来源达到单类读取上限，当前汇总为截断视图。请缩小筛选范围后继续检查。</span>
+              <span>部分事项来源达到单类读取上限，当前汇总为截断视图（{summary.truncated_sources.join("、") || "多源"}）。请缩小筛选范围后继续检查。</span>
             </div>
           )}
-          {error && <div className="alert error" role="alert"><span>{error}</span></div>}
+          <Notices error={error || orgsError} onClearError={() => setError("")} />
           {loading ? (
             <div className="empty-state">正在汇总组织待办…</div>
           ) : items.length ? (
@@ -242,7 +219,7 @@ export default function OperationsInboxPage() {
                     <div className="inbox-meta">
                       <span>{categoryLabels[item.category]}</span>
                       <span>{kindLabels[item.kind] || item.kind}</span>
-                      <span>{date(item.occurred_at)}</span>
+                      <span>{new Date(item.occurred_at).toLocaleString()}</span>
                     </div>
                     <h3>{item.title}</h3>
                     <p>{item.description}</p>
@@ -252,14 +229,8 @@ export default function OperationsInboxPage() {
                     </small>
                   </div>
                   <div className="inbox-action">
-                    <StatusBadge
-                      status={item.priority}
-                      label={priorityLabels[item.priority]}
-                      tone={item.priority === "low" ? "neutral" : undefined}
-                    />
-                    <Link href={item.href}>
-                      {item.action_label} <span aria-hidden="true">→</span>
-                    </Link>
+                    <StatusBadge status={item.priority} label={priorityLabels[item.priority]} tone={item.priority === "low" ? "neutral" : undefined} />
+                    <Link href={item.href}>{item.action_label} <span aria-hidden="true">→</span></Link>
                   </div>
                 </article>
               ))}
@@ -272,12 +243,7 @@ export default function OperationsInboxPage() {
 
           {hasMore && (
             <div style={{ display: "flex", justifyContent: "center" }}>
-              <button
-                type="button"
-                className="secondary-button load-more"
-                disabled={loadingMore}
-                onClick={() => void loadMore()}
-              >
+              <button type="button" className="secondary-button load-more" disabled={loadingMore} onClick={() => void loadMore()}>
                 {loadingMore ? "正在加载…" : "加载更多"}
               </button>
             </div>

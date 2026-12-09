@@ -4,32 +4,38 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "./icon";
 
-const homeSections: ReadonlyArray<{
-  id: "overview" | "goals" | "tasks" | "organization" | "agents";
+export type NavItem = {
+  href: string;
   label: string;
   icon: IconName;
-}> = [
-  { id: "overview", label: "公司指挥中心", icon: "home" },
-  { id: "goals", label: "经营目标", icon: "target" },
-  { id: "tasks", label: "任务中心", icon: "list-checks" },
-  { id: "organization", label: "组织架构", icon: "building" },
-  { id: "agents", label: "Agent 名册", icon: "bot" },
+};
+
+const navGroups: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }> = [
+  {
+    label: "工作",
+    items: [
+      { href: "/", label: "总览", icon: "home" },
+      { href: "/operations", label: "待办", icon: "inbox" },
+      { href: "/planning", label: "目标与计划", icon: "target" },
+      { href: "/tasks", label: "任务", icon: "clipboard-list" },
+      { href: "/execution", label: "执行", icon: "play-circle" },
+      { href: "/capabilities", label: "能力进化", icon: "sparkles" },
+    ],
+  },
+  {
+    label: "组织与配置",
+    items: [
+      { href: "/organization", label: "组织与 Agent", icon: "building" },
+      { href: "/tools", label: "工具与授权", icon: "shield-check" },
+    ],
+  },
 ];
 
-const operations: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
-  { href: "/operations", label: "运营待办", icon: "inbox" },
-  { href: "/capabilities", label: "能力进化中心", icon: "sparkles" },
-  { href: "/planning", label: "AI 计划审批", icon: "file-check" },
-  { href: "/tasks", label: "任务工作台", icon: "clipboard-list" },
-  { href: "/dispatch", label: "任务调度", icon: "git-fork" },
-  { href: "/execution", label: "执行控制台", icon: "play-circle" },
-  { href: "/tools", label: "Tools 与 Sandbox", icon: "shield-check" },
-];
+const allNavItems: ReadonlyArray<NavItem> = navGroups.flatMap((group) => group.items);
 
 type Props = {
   activePath?: string;
-  activeHomeTab?: string;
-  onHomeTabChange?: (tab: "overview" | "goals" | "tasks" | "organization" | "agents") => void;
+  title?: string;
   workspaceSwitcher?: ReactNode;
   headerActions?: ReactNode;
   children?: ReactNode;
@@ -37,82 +43,33 @@ type Props = {
 
 export function WorkbenchSidebar({
   activePath = "/",
-  activeHomeTab = "overview",
-  onHomeTabChange,
   workspaceSwitcher,
-}: Omit<Props, "children">) {
+}: Pick<Props, "activePath" | "workspaceSwitcher">) {
   return (
     <aside className="sidebar">
-      <Link href="/" className="brand" aria-label="OrgOS 首页">
+      <Link href="/" className="brand" aria-label="OrgOS 总览">
         <img src="/orgos-logo.png" alt="OrgOS" className="brand-logo" />
         <span className="brand-tag">BETA</span>
       </Link>
       {workspaceSwitcher}
-      <div className="nav-group">
-        <div className="nav-label">公司经营</div>
-        <nav aria-label="公司经营">
-          {homeSections.slice(0, 3).map((item) =>
-            onHomeTabChange ? (
-              <button
-                type="button"
-                key={item.id}
-                className={activePath === "/" && activeHomeTab === item.id ? "nav-item active" : "nav-item"}
-                onClick={() => onHomeTabChange(item.id)}
-              >
-                <span className="nav-item-icon"><Icon name={item.icon} /></span>
-                <span>{item.label}</span>
-              </button>
-            ) : (
+      {navGroups.map((group) => (
+        <div className="nav-group" key={group.label}>
+          <div className="nav-label">{group.label}</div>
+          <nav aria-label={group.label}>
+            {group.items.map((item) => (
               <Link
-                key={item.id}
-                className={activePath === "/" && activeHomeTab === item.id ? "nav-item active" : "nav-item"}
-                href={`/?tab=${item.id}`}
+                key={item.href}
+                href={item.href}
+                className={activePath === item.href ? "nav-item active" : "nav-item"}
+                aria-current={activePath === item.href ? "page" : undefined}
               >
                 <span className="nav-item-icon"><Icon name={item.icon} /></span>
                 <span>{item.label}</span>
               </Link>
-            ),
-          )}
-        </nav>
-      </div>
-      <div className="nav-group">
-        <div className="nav-label">组织管理</div>
-        <nav aria-label="组织管理">
-          {homeSections.slice(3).map((item) =>
-            onHomeTabChange ? (
-              <button
-                type="button"
-                key={item.id}
-                className={activePath === "/" && activeHomeTab === item.id ? "nav-item active" : "nav-item"}
-                onClick={() => onHomeTabChange(item.id)}
-              >
-                <span className="nav-item-icon"><Icon name={item.icon} /></span>
-                <span>{item.label}</span>
-              </button>
-            ) : (
-              <Link key={item.id} className="nav-item" href={`/?tab=${item.id}`}>
-                <span className="nav-item-icon"><Icon name={item.icon} /></span>
-                <span>{item.label}</span>
-              </Link>
-            ),
-          )}
-        </nav>
-      </div>
-      <div className="nav-group">
-        <div className="nav-label">智能体运营</div>
-        <nav aria-label="智能体运营">
-          {operations.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={activePath === item.href ? "nav-item active" : "nav-item"}
-            >
-              <span className="nav-item-icon"><Icon name={item.icon} /></span>
-              <span>{item.label}</span>
-            </Link>
-          ))}
-        </nav>
-      </div>
+            ))}
+          </nav>
+        </div>
+      ))}
       <div className="sidebar-bottom">
         <span className="status-dot" aria-hidden="true" />
         本机运行环境
@@ -122,20 +79,19 @@ export function WorkbenchSidebar({
   );
 }
 
-export function WorkbenchShell({ activePath, children, workspaceSwitcher, headerActions }: Props) {
-  const title = operations.find((item) => item.href === activePath)?.label || "工作台";
+export function WorkbenchShell({ activePath = "/", title, children, workspaceSwitcher, headerActions }: Props) {
+  const resolvedTitle = title || allNavItems.find((item) => item.href === activePath)?.label || "工作台";
   return (
     <div className="shell">
       <WorkbenchSidebar activePath={activePath} workspaceSwitcher={workspaceSwitcher} />
       <section className="main-panel">
         <header className="topbar">
           <div>
-            <span className="breadcrumb">ORGOS / WORKSPACE /</span> {title}
+            <span className="breadcrumb">ORGOS / WORKSPACE /</span> {resolvedTitle}
           </div>
           <div className="topbar-right">
             <span className="workbench-topbar-label">ORGOS WORKBENCH</span>
             {headerActions}
-            <Link className="text-button" href="/">返回公司指挥中心</Link>
           </div>
         </header>
         {children}

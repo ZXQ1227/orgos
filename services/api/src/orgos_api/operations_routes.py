@@ -125,7 +125,7 @@ async def get_operations_inbox(
             occurred_at=proposal.updated_at or proposal.created_at,
             organization_id=organization_id, task_id=task.id,
             reference_id=proposal.id, status=proposal.status,
-            href=f"/dispatch?orgId={organization_id}&taskId={task.id}",
+            href=f"/tasks?orgId={organization_id}&selected={task.id}",
             action_label="确认分派",
         ))
 
@@ -163,7 +163,7 @@ async def get_operations_inbox(
                     title=task.title, description="任务尚未分派负责人 Agent",
                     occurred_at=task.updated_at, organization_id=organization_id,
                     task_id=task.id, status=task.status,
-                    href=f"/dispatch?orgId={organization_id}&taskId={task.id}",
+                    href=f"/tasks?orgId={organization_id}&selected={task.id}",
                     action_label="开始分派",
                 ))
             elif task_status == "review":
@@ -292,7 +292,7 @@ async def get_operations_inbox(
             occurred_at=case.opened_at, organization_id=organization_id,
             task_id=task.id, run_id=run.id, reference_id=case.id,
             status=case.status,
-            href=f"/tools?orgId={organization_id}&recoveryCaseId={case.id}",
+            href=f"/execution?orgId={organization_id}&tab=recovery&recoveryCaseId={case.id}",
             action_label="处理恢复",
         ))
 

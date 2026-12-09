@@ -14,20 +14,17 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 
 | 导航分组 | 入口名称 | 路由 / Tab | 核心职责 | 推荐唯一图标语义 |
 |---|---|---|---|---|
-| **公司经营** | 公司指挥中心 | `/?tab=overview` | 组织总览、快速起步引导、近期目标与任务概览 | `home` / `layout-dashboard` |
-| | 经营目标 | `/?tab=goals` | 目标登记、成功指标、截止时间与目标状态 | `target` |
-| | 任务中心 | `/?tab=tasks` | 组织级任务概览与快速创建入口 | `list-checks` |
-| **组织管理** | 组织架构 | `/?tab=organization` | 部门、岗位（Role）、风险上限与能力盘点 | `network` / `building` |
-| | Agent 名册 | `/?tab=agents` | Agent 身份卡、Provider/Model、已登记与已验证能力 | `bot` / `id-card` |
-| **智能体运营** | 运营待办 | `/operations` | 跨领域聚合待办（审批、分派、任务/执行异常、恢复、成本） | `inbox` |
-| | 能力进化中心 | `/capabilities` | 经验审核、确定性质量评估、Skill Candidates（P3.3 起扩展 Memory） | `sparkles` |
-| | AI 计划审批 | `/planning` | 基于目标生成计划草案、内容哈希绑定的人工审批与落盘 | `file-check` |
-| | 任务工作台 | `/tasks` | 任务全生命周期主从检视、验收/重排操作、生命周期证据时间轴 | `kanban` / `clipboard-list` |
-| | 任务调度 | `/dispatch` | Agent 能力登记验证、确定性候选评分与人工分派确认 | `git-fork` |
-| | 执行控制台 | `/execution` | Durable AgentRuns、运行审批、交付物、工具调用审计、预算与组织暂停策略 | `play-circle` |
-| | Tools 与 Sandbox | `/tools` | Tool Registry、Agent Tool Grants、ToolCalls 与异常恢复案例（Recovery Cases） | `wrench` / `shield-check` |
+| **工作** | 总览 | `/` | 组织总览、快速开始引导、待处理事项 Top 5、Agent 状态与近期任务 | `home` |
+| | 待办 | `/operations` | 跨领域聚合待办（审批、分派、任务/执行异常、恢复、成本） | `inbox` |
+| | 目标与计划 | `/planning` | 经营目标管理（`?tab=goals`）、AI 计划草案生成、内容哈希绑定审批与任务落地（`?tab=plans`） | `target` |
+| | 任务 | `/tasks` | 统一任务创建、全生命周期主从检视、内嵌可解释分派、启动执行、验收与证据时间轴 | `clipboard-list` |
+| | 执行 | `/execution` | Durable AgentRuns（`?tab=runs`）、`unknown_outcome` 异常恢复（`?tab=recovery`）、预算与组织暂停治理（`?tab=governance`） | `play-circle` |
+| | 能力进化 | `/capabilities` | 经验审核、确定性质量评估、Skill Candidates（后续 Skill Release / Memory 作为页内 Tab 接入） | `sparkles` |
+| **组织与配置** | 组织与 Agent | `/organization` | 部门与岗位架构（`?tab=structure`）、Agent 名册、并发负载与能力登记验证（`?tab=agents`） | `building` |
+| | 工具与授权 | `/tools` | Tool Registry 启停、Agent 显式 Tool Grants、调试调用与工具调用审批 | `shield-check` |
 
-> **导航演进规则**：未来新增 P3.3（Memory）或 P3.5（Skill Release）界面时，优先作为 `/capabilities`（能力进化中心）内的一级 Tab 接入，避免侧栏超过 12 个顶层入口造成认知过载。
+> **历史路由兼容**：`/?tab=goals|tasks|organization|agents`、`/dispatch`（含 `?taskId=`）以及 `/tools?recoveryCaseId=` 均保留客户端重定向至对应收敛路由。
+> **导航演进规则**：未来新增 P3.3（Memory）或 P3.5（Skill Release）界面时，优先作为 `/capabilities`（能力进化）内的一级 Tab 接入，避免侧栏超过 10 个顶层入口造成认知过载。
 
 ### 1.2 壳层固定区域规范
 
