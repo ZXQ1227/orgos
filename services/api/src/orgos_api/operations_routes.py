@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context
@@ -12,10 +12,15 @@ from orgos_api.models import (
     AgentToolCall,
     AssignmentProposal,
     PlanProposal,
+    SkillCandidate,
+    SkillCandidateEvaluation,
+    SkillCandidateRevision,
     Task,
     ToolRecoveryCase,
 )
 from orgos_api.services import require_organization
+from orgos_api.skill_release_governance_service import get_release_lifecycle_state
+from orgos_api.skill_release_models import SkillRelease
 
 router = APIRouter(
     prefix="/api/v1/organizations/{organization_id}/operations",
@@ -40,8 +45,9 @@ def _item(
     status: str | None = None,
     href: str,
     action_label: str,
+    content_hash: str | None = None,
 ) -> dict:
-    return {
+    payload = {
         "id": f"{kind}:{reference_id or task_id}",
         "kind": kind,
         "category": category,
@@ -56,6 +62,9 @@ def _item(
         "href": href,
         "action_label": action_label,
     }
+    if content_hash is not None:
+        payload["content_hash"] = content_hash
+    return payload
 
 
 @router.get("/inbox")
@@ -93,12 +102,13 @@ async def get_operations_inbox(
     for proposal in plans_rows if can("planning.approve") else []:
         items.append(_item(
             kind="plan_approval", category="approval", priority="high",
-            title=proposal.title, description="AI 计划等待人工审批",
+            title=proposal.title, description="AI 计划等待确认开跑",
             occurred_at=proposal.updated_at or proposal.created_at,
             organization_id=organization_id, reference_id=proposal.id,
             status=proposal.status,
-            href=f"/planning?orgId={organization_id}&proposalId={proposal.id}",
-            action_label="审阅计划",
+            href=f"/?orgId={organization_id}&goalId={proposal.goal_id}",
+            action_label="确认并执行",
+            content_hash=proposal.content_hash,
         ))
 
     proposals = await session.execute(
@@ -155,7 +165,8 @@ async def get_operations_inbox(
                 reason = task.attention_reason or "需要人工确认或处理异常"
                 items.append(_item(
                     kind="attention_task",
-                    category="task", priority="high",
+                    category="task",
+                    priority="normal" if reason == "legacy_unstarted" else "high",
                     title=task.title,
                     description=f"任务待介入：{reason}",
                     occurred_at=task.updated_at, organization_id=organization_id,
@@ -266,6 +277,71 @@ async def get_operations_inbox(
             href=f"/execution?orgId={organization_id}&tab=recovery&recoveryCaseId={case.id}",
             action_label="处理恢复",
         ))
+
+    if can("skill_release.publish"):
+        passed_evals = (
+            await session.execute(
+                select(SkillCandidate, SkillCandidateEvaluation)
+                .join(
+                    SkillCandidateEvaluation,
+                    (SkillCandidateEvaluation.candidate_id == SkillCandidate.id)
+                    & (
+                        SkillCandidateEvaluation.candidate_revision
+                        == SkillCandidate.current_revision
+                    ),
+                )
+                .where(
+                    SkillCandidate.organization_id == organization_id,
+                    SkillCandidate.status == "approved_for_evaluation",
+                    SkillCandidateEvaluation.organization_id == organization_id,
+                    SkillCandidateEvaluation.status == "passed",
+                )
+                .order_by(SkillCandidateEvaluation.completed_at.desc())
+                .limit(50)
+            )
+        ).all()
+        seen_candidates: set[UUID] = set()
+        for cand, ev in passed_evals:
+            if cand.id in seen_candidates:
+                continue
+            seen_candidates.add(cand.id)
+            rel = await session.scalar(
+                select(SkillRelease)
+                .where(
+                    SkillRelease.organization_id == organization_id,
+                    SkillRelease.candidate_id == cand.id,
+                )
+                .order_by(SkillRelease.created_at.desc())
+                .limit(1)
+            )
+            if rel is not None:
+                rel_state = await get_release_lifecycle_state(session, organization_id, rel.id)
+                if rel_state == "published":
+                    continue
+            rev = await session.scalar(
+                select(SkillCandidateRevision).where(
+                    SkillCandidateRevision.candidate_id == cand.id,
+                    SkillCandidateRevision.revision == cand.current_revision,
+                )
+            )
+            skill_name = (
+                str((rev.proposal_json or {}).get("display_name") or "新沉淀技能")
+                if rev
+                else "新沉淀技能"
+            )
+            items.append(_item(
+                kind="skill_ready_to_enable",
+                category="approval",
+                priority="normal",
+                title=skill_name,
+                description="后台沙箱评估已通过并生成不可变报告，可一键启用为组织技能",
+                occurred_at=ev.completed_at or ev.created_at,
+                organization_id=organization_id,
+                reference_id=cand.id,
+                status="ready_to_enable",
+                href=f"/team?orgId={organization_id}&tab=skills",
+                action_label="一键启用技能",
+            ))
 
     items.sort(
         key=lambda item: (

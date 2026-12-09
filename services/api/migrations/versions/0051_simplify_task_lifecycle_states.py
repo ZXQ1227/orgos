@@ -5,8 +5,8 @@ Revises: 0050_remove_runtime_cost_metering
 Create Date: 2026-12-09
 """
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0051_simplify_task_lifecycle_states"
 down_revision = "0050_remove_runtime_cost_metering"

@@ -7,7 +7,7 @@ from orgos_domain.tasks import TaskStatus
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from orgos_api.api_authorization import current_actor_context, current_actor_identity
+from orgos_api.api_authorization import current_actor_identity
 from orgos_api.config import settings
 from orgos_api.dispatch_service import _candidate_pool, _requirements
 from orgos_api.execution_service import create_run

@@ -445,8 +445,8 @@ export default function TaskWorkspace() {
       confirmLabel: "批准并开始执行",
       reasonPlaceholder: "例如：已核对风险边界与验收标准，允许执行",
       onConfirm: async ({ reason }) => {
-        await postJson(`/organizations/${orgId}/execution-runs/${run.id}/approval`, {
-          decision: "approve",
+        await postJson(`/organizations/${orgId}/tasks/${run.task_id}/execution-runs/${run.id}/approval`, {
+          approved: true,
           reason,
         });
         await refresh(orgId, selectedTask?.id);

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from uuid import UUID
 
 import pytest
-from orgos_domain.tasks import ALLOWED_TRANSITIONS, Task as DomainTask, TaskStatus, transition
+from orgos_domain.tasks import ALLOWED_TRANSITIONS, TaskStatus, transition
+from orgos_domain.tasks import Task as DomainTask
 
 
 def test_converged_task_status_set_has_five_states() -> None:
@@ -61,7 +61,7 @@ def test_auto_dispatch_auto_provision_and_acceptance_api_loop(
     from orgos_api.config import settings
     from orgos_api.database import get_session_factory
     from orgos_api.main import app
-    from orgos_api.models import AgentToolGrant, Task
+    from orgos_api.models import AgentToolGrant
     from sqlalchemy import create_engine, select
 
     monkeypatch.setattr(
@@ -81,7 +81,7 @@ def test_auto_dispatch_auto_provision_and_acceptance_api_loop(
             assert org.status_code == 201, org.text
             org_id = org.json()["id"]
 
-            # 1. Low-risk task with no pre-existing Agent auto-provisions a least-privilege Agent + draft skill.
+            # 1. Low-risk task with no pre-existing Agent auto-provisions Agent + draft skill.
             low_task = client.post(
                 f"/api/v1/organizations/{org_id}/tasks",
                 json={
@@ -126,7 +126,7 @@ def test_auto_dispatch_auto_provision_and_acceptance_api_loop(
             assert high_payload["attention_reason"] == "high_risk_no_eligible_agent"
             assert high_payload["owner_agent_id"] is None
 
-            # 3. Move low task to review, inspect review-context, reject with feedback -> bumps draft_skill v2 & reruns.
+            # 3. Move low task to review, reject with feedback -> bumps draft_skill v2 & reruns.
             moved = client.post(
                 f"/api/v1/organizations/{org_id}/tasks/{low_payload['id']}/transitions",
                 json={"target_status": "review", "expected_status": "running"},

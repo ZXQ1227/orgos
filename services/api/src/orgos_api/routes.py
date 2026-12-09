@@ -50,6 +50,7 @@ from orgos_api.services import (
     create_task,
     ensure_dependency_is_acyclic,
     require_organization,
+    slugify_identifier,
     transition_task,
 )
 
@@ -60,7 +61,10 @@ router = APIRouter(prefix="/api/v1", tags=["organization"])
 async def create_organization(
     data: OrganizationCreate, session: AsyncSession = Depends(get_session)
 ) -> Organization:
-    item = Organization(**data.model_dump())
+    payload = data.model_dump()
+    if not payload.get("slug"):
+        payload["slug"] = slugify_identifier(payload["name"], prefix="org", sep="-")
+    item = Organization(**payload)
     session.add(item)
     await session.flush()
     await audit(session, item.id, "organization.created", "organization", item.id)

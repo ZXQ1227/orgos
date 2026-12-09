@@ -1,4 +1,5 @@
-from uuid import UUID
+import re
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from orgos_domain.tasks import Task as TaskRecord
@@ -8,6 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import current_actor_context, require_current_agent_scope
 from orgos_api.models import AgentInstance, AuditEvent, Department, Goal, Organization, Role, Task
+
+
+def slugify_identifier(name: str, *, prefix: str, sep: str = "-", max_len: int = 80) -> str:
+    """Derive a clean lowercase ASCII slug/code from any display name."""
+    raw = re.sub(r"[^a-z0-9]+", sep, name.lower()).strip(sep)
+    suffix = uuid4().hex[:6]
+    if not raw:
+        return f"{prefix}{sep}{suffix}"[:max_len]
+    trimmed = raw[: max_len - len(suffix) - 1].rstrip(sep)
+    return f"{trimmed}{sep}{suffix}" if trimmed else f"{prefix}{sep}{suffix}"
 
 
 async def require_organization(session: AsyncSession, organization_id: UUID) -> Organization:
@@ -72,7 +83,10 @@ async def create_department(
     session: AsyncSession, organization_id: UUID, data: dict
 ) -> Department:
     await require_organization(session, organization_id)
-    parent_id = data.get("parent_id")
+    payload = dict(data)
+    if not payload.get("slug"):
+        payload["slug"] = slugify_identifier(payload["name"], prefix="dept", sep="-")
+    parent_id = payload.get("parent_id")
     if parent_id:
         parent = await session.scalar(
             select(Department).where(
@@ -81,7 +95,7 @@ async def create_department(
         )
         if parent is None:
             raise HTTPException(status_code=422, detail="Parent department is outside organization")
-    item = Department(organization_id=organization_id, **data)
+    item = Department(organization_id=organization_id, **payload)
     session.add(item)
     await session.flush()
     await audit(session, organization_id, "department.created", "department", item.id)
@@ -90,7 +104,10 @@ async def create_department(
 
 async def create_role(session: AsyncSession, organization_id: UUID, data: dict) -> Role:
     await require_organization(session, organization_id)
-    department_id = data.get("department_id")
+    payload = dict(data)
+    if not payload.get("code"):
+        payload["code"] = slugify_identifier(payload["name"], prefix="role", sep="_")
+    department_id = payload.get("department_id")
     if department_id:
         department = await session.scalar(
             select(Department).where(
@@ -99,7 +116,7 @@ async def create_role(session: AsyncSession, organization_id: UUID, data: dict) 
         )
         if department is None:
             raise HTTPException(status_code=422, detail="Department is outside organization")
-    item = Role(organization_id=organization_id, **data)
+    item = Role(organization_id=organization_id, **payload)
     session.add(item)
     await session.flush()
     await audit(session, organization_id, "role.created", "role", item.id)
@@ -118,7 +135,10 @@ async def create_agent(session: AsyncSession, organization_id: UUID, data: dict)
 
 async def create_goal(session: AsyncSession, organization_id: UUID, data: dict) -> Goal:
     await require_organization(session, organization_id)
-    item = Goal(organization_id=organization_id, **data)
+    payload = dict(data)
+    if not (payload.get("description") or "").strip():
+        payload["description"] = payload["title"]
+    item = Goal(organization_id=organization_id, **payload)
     session.add(item)
     await session.flush()
     await audit(session, organization_id, "goal.created", "goal", item.id)
@@ -127,31 +147,38 @@ async def create_goal(session: AsyncSession, organization_id: UUID, data: dict) 
 
 async def create_task(session: AsyncSession, organization_id: UUID, data: dict) -> Task:
     await require_organization(session, organization_id)
-    await validate_role(session, organization_id, data.get("owner_role_id"))
-    if data.get("owner_agent_id") is not None:
-        require_current_agent_scope(str(data["owner_agent_id"]))
-    await validate_agent(session, organization_id, data.get("owner_agent_id"))
-    if data.get("goal_id"):
+    payload = dict(data)
+    cleaned_criteria = [
+        str(c).strip() for c in (payload.get("acceptance_criteria") or []) if str(c).strip()
+    ]
+    if not cleaned_criteria:
+        cleaned_criteria = [f"完成「{payload['title'][:80]}」并产出结构化可核验交付物"]
+    payload["acceptance_criteria"] = cleaned_criteria
+    await validate_role(session, organization_id, payload.get("owner_role_id"))
+    if payload.get("owner_agent_id") is not None:
+        require_current_agent_scope(str(payload["owner_agent_id"]))
+    await validate_agent(session, organization_id, payload.get("owner_agent_id"))
+    if payload.get("goal_id"):
         goal = await session.scalar(
             select(Goal).where(
-                Goal.id == data["goal_id"], Goal.organization_id == organization_id
+                Goal.id == payload["goal_id"], Goal.organization_id == organization_id
             )
         )
         if goal is None:
             raise HTTPException(status_code=422, detail="Goal is outside organization")
-    if data.get("parent_task_id"):
+    if payload.get("parent_task_id"):
         parent = await session.scalar(
             select(Task).where(
-                Task.id == data["parent_task_id"], Task.organization_id == organization_id
+                Task.id == payload["parent_task_id"], Task.organization_id == organization_id
             )
         )
         if parent is None:
             raise HTTPException(status_code=422, detail="Parent task is outside organization")
-    if data.get("owner_role_id") and data.get("owner_agent_id"):
-        agent = await session.get(AgentInstance, data["owner_agent_id"])
-        if agent.role_id != data["owner_role_id"]:
+    if payload.get("owner_role_id") and payload.get("owner_agent_id"):
+        agent = await session.get(AgentInstance, payload["owner_agent_id"])
+        if agent.role_id != payload["owner_role_id"]:
             raise HTTPException(status_code=422, detail="Agent does not hold the assigned role")
-    item = Task(organization_id=organization_id, **data)
+    item = Task(organization_id=organization_id, **payload)
     session.add(item)
     await session.flush()
     await audit(session, organization_id, "task.created", "task", item.id)

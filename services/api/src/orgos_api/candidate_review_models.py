@@ -86,9 +86,8 @@ class SkillCandidateEvaluationReview(Base):
         ),
         CheckConstraint(
             "length(trim(reviewer_issuer)) > 0 AND length(trim(reviewer_subject_id)) > 0 "
-            "AND length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0 "
-            "AND (reviewer_issuer <> owner_issuer OR reviewer_subject_id <> owner_subject_id)",
-            name="ck_candidate_evaluation_reviews_distinct_humans",
+            "AND length(trim(owner_issuer)) > 0 AND length(trim(owner_subject_id)) > 0",
+            name="ck_candidate_evaluation_reviews_identities",
         ),
         CheckConstraint(
             "decision = 'approved_for_release' OR length(trim(coalesce(reason, ''))) > 0",

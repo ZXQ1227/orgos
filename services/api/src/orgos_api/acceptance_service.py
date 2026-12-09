@@ -118,7 +118,10 @@ def _build_candidate_proposal(task: Task, experience: Experience) -> SkillCandid
         failure_modes=["Incomplete evidence or unmet acceptance criteria."],
         stop_conditions=["Acceptance criteria verified and deliverable produced."],
         escalation_conditions=["High-risk action or missing authorization requires human approval."],
-        limitations=["Declarative skill proposal; requires evaluation and governed release before runtime binding."],
+        limitations=[
+            "Declarative skill proposal; requires evaluation and governed release "
+            "before runtime binding."
+        ],
         excluded_scenarios=["Unapproved privileged tool execution."],
     )
 
@@ -171,7 +174,7 @@ async def get_task_review_context(
     organization_id: UUID,
     task_id: UUID,
 ) -> dict:
-    """Return deliverables, auto-captured experiences, assessments, candidates, and agent capabilities for task review."""
+    """Return deliverables, experiences, assessments, candidates, and capabilities for review."""
     task = await session.scalar(
         select(Task).where(Task.id == task_id, Task.organization_id == organization_id)
     )
@@ -214,7 +217,7 @@ async def get_task_review_context(
                 "run_id": str(item.run_id),
                 "kind": item.kind,
                 "title": item.title,
-                "content_markdown": item.content_markdown,
+                "content_markdown": item.content,
                 "content_hash": item.content_hash,
                 "created_at": item.created_at.isoformat() if item.created_at else None,
             }
@@ -559,8 +562,11 @@ async def accept_task(
                 )
             )
 
-    # 4. Wake downstream tasks waiting on this task
+    # 4. Wake downstream tasks waiting on this task & synthesize goal if complete
     woken_ids = await wake_dependent_tasks(session, organization_id, task.id)
+    from orgos_api.goal_synthesis_service import maybe_synthesize_goal
+
+    goal_completed = await maybe_synthesize_goal(session, organization_id, task.goal_id)
 
     await session.commit()
     await session.refresh(task)
@@ -591,7 +597,8 @@ async def accept_task(
 
         if policy_version is None:
             promotion_notes.append(
-                "任务已验收，经验已接纳；当前组织尚未审批通过 Candidate 策略，请在「能力进化」页审批策略后再提升为 Skill Candidate。"
+                "任务已验收，经验已接纳；当前组织尚未审批通过 Candidate 策略，"
+                "请在「AI 团队 → 能力成长」启用策略后再提升为技能提案。"
             )
         else:
             for exp_id, exp_title, exp_version, proposal in promotion_targets:
@@ -622,7 +629,8 @@ async def accept_task(
                     if isinstance(detail, dict):
                         codes = detail.get("reason_codes") or [detail.get("code", "ineligible")]
                         promotion_notes.append(
-                            f"经验「{exp_title[:36]}」暂未满足候选策略（{', '.join(map(str, codes))}），已在经验池中保留。"
+                            f"经验「{exp_title[:36]}」暂未满足候选策略"
+                            f"（{', '.join(map(str, codes))}），已在经验池中保留。"
                         )
                     else:
                         promotion_notes.append(
@@ -630,7 +638,7 @@ async def accept_task(
                         )
     elif data.promote_to_skill_candidate and not promotion_targets:
         promotion_notes.append(
-            "当前任务暂无已完成提取的可复用经验（后台提取完成后可在「能力进化」页查看并提升）。"
+            "当前任务暂无已完成提取的可复用经验（后台提取完成后可在「AI 团队」查看）。"
         )
 
     return {
@@ -640,6 +648,7 @@ async def accept_task(
         "created_candidate_ids": created_candidate_ids,
         "promotion_notes": promotion_notes,
         "woken_task_ids": [str(wid) for wid in woken_ids],
+        "goal_completed": goal_completed,
     }
 
 
@@ -684,6 +693,29 @@ async def reject_task(
     )
     task.status = TaskStatus.RUNNING.value
     task.attention_reason = None
+    task.auto_qa_attempts = 0
+
+    # Supersede any stale non-running active runs on this task so the fresh rework can start cleanly.
+    stale_runs = list(
+        (
+            await session.scalars(
+                select(AgentRun)
+                .where(
+                    AgentRun.organization_id == organization_id,
+                    AgentRun.task_id == task.id,
+                    AgentRun.status.in_(("queued", "awaiting_approval", "retry_wait")),
+                )
+                .with_for_update()
+            )
+        ).all()
+    )
+    now_cancel = datetime.now(UTC)
+    for stale in stale_runs:
+        stale.status = "cancelled"
+        stale.completed_at = now_cancel
+        stale.cancel_requested_at = now_cancel
+        stale.cancel_requested_by = actor_id
+        stale.cancel_reason = "Superseded by review rejection rework."
 
     session.add(
         AuditEvent(

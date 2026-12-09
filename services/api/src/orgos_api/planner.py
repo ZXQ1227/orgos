@@ -16,10 +16,74 @@ class PlannerProviderError(RuntimeError):
     pass
 
 
+def _local_mock_plan(context: dict[str, Any]) -> PlanDraft:
+    """Deterministic fallback plan for local development when LLM keys are not configured."""
+    goal = context.get("goal") or {}
+    title = str(goal.get("title") or "新经营目标").strip()
+    description = str(goal.get("description") or title).strip()
+    extra = str(context.get("additional_user_context") or "").strip()
+    roles = (context.get("organization_structure") or {}).get("roles") or []
+    first_role_code = roles[0]["code"] if roles else None
+
+    scope_desc = f"明确「{title}」的目标边界、关键约束与执行路径。"
+    if extra:
+        scope_desc += f" 重点参考补充要求：{extra[:300]}"
+
+    return PlanDraft.model_validate(
+        {
+            "title": f"{title[:180]} · 执行方案",
+            "goal_interpretation": f"围绕「{title}」拆解为端到端可执行阶段：{description[:400]}",
+            "summary": "系统按 3 个衔接阶段自动推进：方案拆解 → 核心交付产出 → 综合复核与汇总。",
+            "assumptions": ["本方案由本地确定性规划器生成（配置 LLM API Key 后可切换大模型深度规划）。"],
+            "risks": ["若涉及外部高风险动作，系统将在执行前自动暂停并交由人工确认。"],
+            "tasks": [
+                {
+                    "title": f"调研与方案设计：{title[:60]}",
+                    "description": scope_desc,
+                    "owner_role_code": first_role_code,
+                    "risk_level": "low",
+                    "required_capabilities": [],
+                    "acceptance_criteria": [
+                        "输出结构化分析框架与执行要点",
+                        "明确关键产出物标准与潜在风险",
+                    ],
+                    "depends_on": [],
+                },
+                {
+                    "title": f"核心执行与内容交付：{title[:60]}",
+                    "description": f"基于前置方案，完成「{title}」的主体内容产出与可落地交付物。",
+                    "owner_role_code": first_role_code,
+                    "risk_level": "low",
+                    "required_capabilities": [],
+                    "acceptance_criteria": [
+                        "交付物内容完整、结构清晰且可直接审阅",
+                        "逐项回应目标核心要求",
+                    ],
+                    "depends_on": [0],
+                },
+                {
+                    "title": f"结论复核与落地清单：{title[:60]}",
+                    "description": "复核前序产出的一致性与完整性，提炼可执行结论与下一步行动清单。",
+                    "owner_role_code": first_role_code,
+                    "risk_level": "low",
+                    "required_capabilities": [],
+                    "acceptance_criteria": [
+                        "形成面向决策者的执行结论摘要",
+                        "列出清晰的后续行动项与注意事项",
+                    ],
+                    "depends_on": [1],
+                },
+            ],
+        }
+    )
+
+
 async def generate_goal_plan(context: dict[str, Any]) -> tuple[PlanDraft, str, str]:
     api_key = settings.resolved_llm_api_key
     model = settings.resolved_llm_model
     if not api_key or not model:
+        if settings.app_env != "production":
+            return _local_mock_plan(context), "mock", "local-mock"
         raise PlannerNotConfiguredError(
             "AI planner is not configured. Set LLM_API_KEY and LLM_MODEL."
         )

@@ -275,6 +275,8 @@ async def approve_release_publication(
         idempotency_key=data.idempotency_key, request_hash=request_hash,
     )
     session.add(approval)
+    if hasattr(session, "flush"):
+        await session.flush()
     event = SkillReleaseLifecycleEvent(
         id=uuid4(), organization_id=organization_id, skill_id=release.skill_id,
         release_id=release_id, event_type="publication_approved", from_state=state,

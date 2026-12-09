@@ -91,14 +91,20 @@ def permission_for_request(method: str, path: str) -> str:
         return "dispatch.approve"
     if normalized.endswith("/dispatch/recommendations") and verb == "POST":
         return "dispatch.recommend"
+    if "/skill-candidates/" in normalized and normalized.endswith("/one-click-enable") and verb == "POST":
+        return "skill_release.publish"
+    if normalized.endswith("/goals/launch") and verb == "POST":
+        return "planning.write"
     if normalized.endswith("/plans") and verb == "POST":
         return "planning.write"
+    if "/plans/" in normalized and normalized.endswith("/approve-and-apply"):
+        return "planning.approve"
     if "/plans/" in normalized and normalized.endswith("/decision"):
         return "planning.approve"
     if "/plans/" in normalized and normalized.endswith("/apply"):
         return "planning.apply"
     if "/plans/" in normalized and (
-        normalized.endswith("/revise") or verb == "POST"
+        normalized.endswith("/revise") or normalized.endswith("/regenerate") or verb == "POST"
     ):
         return "planning.write"
     if "/tasks/" in normalized and (

@@ -1,10 +1,15 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.dependencies import get_session
+from orgos_api.evolution_autopilot import (
+    get_capabilities_evolution_summary,
+    one_click_enable_skill_candidate,
+)
 from orgos_api.services import require_organization
 from orgos_api.skill_release_governance_models import SkillReleaseChannel
 from orgos_api.skill_release_governance_service import (
@@ -39,6 +44,45 @@ from orgos_api.skill_release_service import (
 )
 
 router = APIRouter(tags=["capability-evolution"])
+
+
+class OneClickEnableRequest(BaseModel):
+    channel: str = Field(
+        default="stable",
+        min_length=1,
+        max_length=40,
+        pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+    )
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+@router.get("/api/v1/organizations/{organization_id}/capabilities/summary")
+async def get_capabilities_summary(
+    organization_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await require_organization(session, organization_id)
+    return await get_capabilities_evolution_summary(session, organization_id)
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/skill-candidates/{candidate_id}/one-click-enable"
+)
+async def post_one_click_enable_candidate(
+    organization_id: UUID,
+    candidate_id: UUID,
+    data: OneClickEnableRequest | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await require_organization(session, organization_id)
+    req = data or OneClickEnableRequest()
+    return await one_click_enable_skill_candidate(
+        session,
+        organization_id,
+        candidate_id,
+        channel=req.channel,
+        comment=req.comment,
+    )
 
 
 @router.post(

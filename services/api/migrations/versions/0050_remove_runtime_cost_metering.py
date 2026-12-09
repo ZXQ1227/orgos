@@ -5,8 +5,8 @@ Revises: 0049_governance_acceptance_fixes
 Create Date: 2026-12-09
 """
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0050_remove_runtime_cost_metering"
 down_revision = "0049_governance_acceptance_fixes"

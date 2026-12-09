@@ -23,7 +23,6 @@ from orgos_api.models import (
     SkillCandidate,
     SkillCandidateEvaluation,
     SkillCandidateEvaluationCheck,
-    SkillCandidateReviewGrant,
     SkillCandidateRevision,
 )
 

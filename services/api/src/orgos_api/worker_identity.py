@@ -121,7 +121,11 @@ def verify_worker_delegation_provenance(run: Any) -> dict[str, Any]:
     permissions = payload.get("permissions")
     if not isinstance(permissions, list) or not all(isinstance(item, str) and item for item in permissions):
         permissions = ["org.read", "org.write", "tool.invoke"]
-    jti = payload.get("jti") if isinstance(payload.get("jti"), str) and payload.get("jti") else f"run:{run_id}"
+    jti = (
+        payload.get("jti")
+        if isinstance(payload.get("jti"), str) and payload.get("jti")
+        else f"run:{run_id}"
+    )
 
     return {
         "iss": source_iss.strip(),

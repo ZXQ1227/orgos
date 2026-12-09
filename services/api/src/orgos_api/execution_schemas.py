@@ -10,11 +10,11 @@ class ExecutionRunCreate(BaseModel):
 
 class ExecutionApprovalRequest(BaseModel):
     approved: bool
-    reason: str = Field(min_length=3, max_length=2000)
+    reason: str = Field(default="操作员在工作台确认", min_length=1, max_length=2000)
 
 
 class ExecutionCancelRequest(BaseModel):
-    reason: str = Field(min_length=3, max_length=2000)
+    reason: str = Field(default="操作员取消执行", min_length=1, max_length=2000)
 
 
 class RuntimePolicyUpdate(BaseModel):

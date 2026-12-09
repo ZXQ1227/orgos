@@ -11,7 +11,7 @@ class ORMModel(BaseModel):
 
 class OrganizationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=80)
+    slug: str | None = Field(default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=80)
     description: str | None = None
 
 
@@ -26,7 +26,7 @@ class OrganizationRead(ORMModel):
 
 class DepartmentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=80)
+    slug: str | None = Field(default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=80)
     parent_id: UUID | None = None
     description: str | None = None
 
@@ -42,7 +42,7 @@ class DepartmentRead(ORMModel):
 
 class RoleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    code: str = Field(pattern=r"^[a-z0-9_.-]+$", max_length=80)
+    code: str | None = Field(default=None, pattern=r"^[a-z0-9_.-]+$", max_length=80)
     department_id: UUID | None = None
     description: str | None = None
     responsibility: str = Field(min_length=1)
@@ -91,7 +91,7 @@ class SkillRequirement(BaseModel):
 
 class GoalCreate(BaseModel):
     title: str = Field(min_length=1, max_length=240)
-    description: str = Field(min_length=1)
+    description: str = Field(default="", max_length=5000)
     success_metrics: list[dict] = Field(default_factory=list)
     due_at: datetime | None = None
 
@@ -104,6 +104,10 @@ class GoalRead(ORMModel):
     success_metrics: list[dict]
     status: str
     due_at: datetime | None
+    final_summary_markdown: str | None = None
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class TaskCreate(BaseModel):
@@ -113,10 +117,11 @@ class TaskCreate(BaseModel):
     parent_task_id: UUID | None = None
     owner_role_id: UUID | None = None
     owner_agent_id: UUID | None = None
-    acceptance_criteria: list[str] = Field(min_length=1)
+    acceptance_criteria: list[str] = Field(default_factory=list)
     due_at: datetime | None = None
     risk_level: Literal["low", "medium", "high", "critical"] = "low"
     required_capabilities: list[SkillRequirement] = Field(default_factory=list, max_length=20)
+    requires_human_review: bool = False
 
 
 class TaskRead(ORMModel):
@@ -131,12 +136,17 @@ class TaskRead(ORMModel):
     auto_provisioned_agent: bool = False
     draft_skill_json: dict | None = None
     last_review_feedback: str | None = None
+    requires_human_review: bool = False
+    auto_qa_attempts: int = 0
+    auto_qa_report_json: dict | None = None
     owner_role_id: UUID | None
     owner_agent_id: UUID | None
     acceptance_criteria: list[str]
     due_at: datetime | None
     risk_level: str
     required_capabilities: list[SkillRequirement]
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class TaskTransition(BaseModel):

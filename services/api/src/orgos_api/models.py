@@ -112,6 +112,8 @@ class Goal(TimestampMixin, Base):
     success_metrics: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    final_summary_markdown: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Task(TimestampMixin, Base):
@@ -138,6 +140,9 @@ class Task(TimestampMixin, Base):
     auto_provisioned_agent: Mapped[bool] = mapped_column(default=False, nullable=False)
     draft_skill_json: Mapped[dict | None] = mapped_column(JSON)
     last_review_feedback: Mapped[str | None] = mapped_column(Text)
+    requires_human_review: Mapped[bool] = mapped_column(default=False, nullable=False)
+    auto_qa_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    auto_qa_report_json: Mapped[dict | None] = mapped_column(JSON)
     owner_role_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("roles.id", ondelete="RESTRICT")
     )
