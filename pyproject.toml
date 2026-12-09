@@ -1,42 +1,20 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "orgos"
-version = "0.2.0"
-description = "Autonomous AI company runtime"
-requires-python = ">=3.12"
-dependencies = [
-  "fastapi>=0.115,<1",
-  "uvicorn[standard]>=0.30,<1",
-  "pydantic-settings>=2.5,<3",
-  "httpx>=0.27,<1",
-  "sqlalchemy[asyncio]>=2.0,<3",
-  "psycopg[binary]>=3.2,<4",
-  "alembic>=1.14,<2",
-  "jsonschema>=4.23,<5",
-  "cryptography>=45,<46",
-  "cryptography>=44,<47",
-]
+version = "2.0.0"
+description = "Minimal Viable Autonomous AI Company OS — zero-infra, local-first, self-evolving"
+requires-python = ">=3.10"
+dependencies = []
 
-[project.optional-dependencies]
-dev = ["pytest>=8.3,<9", "pytest-asyncio>=0.24,<2", "httpx>=0.27,<1", "ruff>=0.6,<1"]
+[project.scripts]
+orgos = "orgos.__main__:main"
 
 [tool.setuptools.packages.find]
-where = ["services/api/src", "packages/domain/src"]
-include = ["orgos_api*", "orgos_domain*"]
+where = ["."]
+include = ["orgos*"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["services/api/src", "packages/domain/src", "services/sandbox/src"]
-addopts = "-ra"
-asyncio_mode = "auto"
-
-[tool.ruff]
-line-length = 110
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
-ignore = ["B008"]
+[tool.setuptools.package-data]
+orgos = ["web/*"]

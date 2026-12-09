@@ -6,15 +6,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
-node_modules/
-.next/
 dist/
 build/
 .DS_Store
 orgos.egg-info/
-.coverage
-htmlcov/
-
-# Desktop build artifacts
-desktop/macos/.build/
-dist/
+workspace/
