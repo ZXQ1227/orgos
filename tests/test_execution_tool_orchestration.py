@@ -336,7 +336,7 @@ async def test_agent_run_completes_provider_tool_provider_round_trip(
     async with factory() as session:
         task_record = await session.get(Task, UUID(task_id))
         assert task_record is not None
-        task_record.status = "ready"
+        task_record.status = "running"
         await session.commit()
 
     queued_run = client.post(

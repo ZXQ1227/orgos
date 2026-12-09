@@ -37,7 +37,8 @@ const statusToneMap: Record<string, BadgeTone> = {
   paused: "warning",
   changes_requested: "warning",
   high: "warning",
-  // Strong warning (truthful ambiguous outcome — never red)
+  // Strong warning (truthful ambiguous outcome or human intervention required — never red)
+  needs_attention: "warning-strong",
   unknown_outcome: "warning-strong",
   inconclusive: "warning-strong",
   // Danger

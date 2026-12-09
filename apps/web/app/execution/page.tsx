@@ -571,11 +571,11 @@ export default function ExecutionConsole() {
                   <div className="runtime-banner">
                     <strong>该任务尚无执行记录</strong>
                     <span>
-                      {requestedTask.status === "ready" && requestedTask.owner_agent_id
-                        ? "任务已分派，可直接创建一次受控执行。"
-                        : "当前任务尚未分派或未就绪，请先在任务页完成分派。"}
+                      {["running", "needs_attention"].includes(requestedTask.status) && requestedTask.owner_agent_id
+                        ? "任务已分派，可直接启动一次受控执行。"
+                        : "当前任务尚未分配负责 Agent 或处于终态，请在任务页处理。"}
                     </span>
-                    {requestedTask.status === "ready" && requestedTask.owner_agent_id && (
+                    {["running", "needs_attention"].includes(requestedTask.status) && requestedTask.owner_agent_id && (
                       <button type="button" className="primary-button compact" disabled={busy || policy?.paused} onClick={() => void createRun(requestedTask)}>
                         创建执行
                       </button>

@@ -81,7 +81,7 @@ async def seed() -> str:
         task = Task(
             id=task_id, organization_id=org_id, title="Worker crash recovery",
             description="CI-only forced process termination during Sandbox execution",
-            status="ready", risk_level="high", acceptance_criteria=[],
+            status="running", risk_level="high", acceptance_criteria=[],
             required_capabilities=[],
         )
         session.add(task)

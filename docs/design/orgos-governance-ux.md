@@ -45,7 +45,7 @@ OrgOS 是一个**可问责的自主 AI 组织运行时**，前端只是展示与
 
 - **AI 计划审批（`/planning`）**：审批前必须展示计划摘要、假设（`assumptions`）、风险（`risks`）、任务依赖列表及 `content_hash`。若用户在草稿中修改了内容，界面必须明确提示“修改将生成新哈希，原有审批不适用”。
 - **ToolCall 审批（`/tools` & `/execution`）**：必须展示 `tool_code`、`tool_version`、`risk_level`、`input_json`（只读脱敏格式）、`input_hash` 与审批有效期（`approval_expires_at`）。
-- **审批人/授权边界透明**：如果某个动作只能由服务端 Runtime 触发（如 `ready → running`）或需要独立审批人（如 Skill Candidate Policy 的双人审批规则），界面应通过禁用态 + 明确原因文案解释，而不是隐藏入口让用户困惑。
+- **审批人/授权边界透明**：如果某个动作需要人工审批（如高风险任务进入 `needs_attention` 等待运行审批、Skill Candidate Policy 的双人审批规则或 Skill Release 发布审批），界面应通过明确的状态标签与原因说明解释边界，而不是隐藏入口或绕过治理。
 
 ### 3.2 拒绝、归档与高危操作的必填理由
 

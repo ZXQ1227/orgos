@@ -68,8 +68,8 @@ const priorityLabels: Record<string, string> = {
 };
 const kindLabels: Record<string, string> = {
   plan_approval: "计划审批", dispatch_approval: "分派确认",
-  unassigned_task: "待分派任务", blocked_task: "阻塞任务",
-  failed_task: "失败任务", review_task: "交付待验收", execution_approval: "执行审批",
+  attention_task: "待介入任务", review_task: "交付待验收",
+  execution_approval: "执行审批",
   failed_run: "失败执行", tool_approval: "工具审批",
   recovery_required: "待核实恢复",
 };

@@ -101,7 +101,11 @@ def permission_for_request(method: str, path: str) -> str:
         normalized.endswith("/revise") or verb == "POST"
     ):
         return "planning.write"
-    if "/tasks/" in normalized and normalized.endswith("/transitions"):
+    if "/tasks/" in normalized and (
+        normalized.endswith("/transitions")
+        or normalized.endswith("/accept")
+        or normalized.endswith("/reject")
+    ):
         return "task.transition"
     return "org.read" if verb in {"GET", "HEAD", "OPTIONS"} else "org.write"
 

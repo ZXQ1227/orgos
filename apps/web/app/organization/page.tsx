@@ -46,7 +46,7 @@ const riskLabels: Record<string, string> = {
   high: "高风险",
   critical: "关键风险",
 };
-const activeTaskStatuses = new Set(["backlog", "ready", "running", "review", "blocked"]);
+const activeTaskStatuses = new Set(["running", "needs_attention", "review"]);
 
 export default function OrganizationPage() {
   const { organizations, orgId, setOrgId, loading: orgsLoading, error: orgsError } = useOrganizations();

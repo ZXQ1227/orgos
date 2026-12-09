@@ -83,7 +83,8 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
             blocked = Task(
                 organization_id=org.id,
                 title="Blocked task",
-                status="blocked",
+                status="needs_attention",
+                attention_reason="execution_failed:provider_timeout",
                 owner_agent_id=agent.id,
                 acceptance_criteria=[],
                 risk_level="low",
@@ -92,7 +93,8 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
             backlog = Task(
                 organization_id=org.id,
                 title="Dispatch proposal task",
-                status="backlog",
+                status="needs_attention",
+                attention_reason="high_risk_no_eligible_agent",
                 acceptance_criteria=[],
                 risk_level="low",
                 required_capabilities=[],
@@ -100,7 +102,8 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
             unassigned = Task(
                 organization_id=org.id,
                 title="Unassigned task",
-                status="backlog",
+                status="needs_attention",
+                attention_reason="high_risk_no_eligible_agent",
                 acceptance_criteria=[],
                 risk_level="low",
                 required_capabilities=[],
@@ -116,13 +119,14 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
             )
             session.add_all([blocked, backlog, unassigned, review])
             await session.flush()
-            # More than one source page of backlog must not crowd out higher
-            # priority blocked/review tasks from the inbox.
+            # More than one source page of needs_attention tasks must not crowd out
+            # review tasks from the inbox.
             session.add_all([
                 Task(
                     organization_id=org.id,
-                    title=f"Backlog load {index:03d}",
-                    status="backlog",
+                    title=f"Attention load {index:03d}",
+                    status="needs_attention",
+                    attention_reason="legacy_unstarted",
                     acceptance_criteria=[],
                     risk_level="low",
                     required_capabilities=[],
@@ -246,8 +250,7 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
     assert {
         "plan_approval",
         "dispatch_approval",
-        "unassigned_task",
-        "blocked_task",
+        "attention_task",
         "review_task",
         "execution_approval",
         "failed_run",
@@ -257,9 +260,9 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
     assert payload["summary"]["critical"] >= 2
     assert payload["summary"]["total"] >= len(kinds)
     assert "never return" not in response.text
-    assert "blocked_task" in kinds
+    assert "attention_task" in kinds
     assert "review_task" in kinds
-    assert "tasks_backlog" in payload["summary"]["truncated_sources"]
+    assert "tasks_needs_attention" in payload["summary"]["truncated_sources"]
 
     first = client.get(
         f"/api/v1/organizations/{org_id}/operations/inbox?limit=2&offset=0"

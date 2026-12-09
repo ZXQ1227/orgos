@@ -133,7 +133,11 @@ class Task(TimestampMixin, Base):
     )
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(24), default="backlog", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="running", nullable=False)
+    attention_reason: Mapped[str | None] = mapped_column(Text)
+    auto_provisioned_agent: Mapped[bool] = mapped_column(default=False, nullable=False)
+    draft_skill_json: Mapped[dict | None] = mapped_column(JSON)
+    last_review_feedback: Mapped[str | None] = mapped_column(Text)
     owner_role_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("roles.id", ondelete="RESTRICT")
     )

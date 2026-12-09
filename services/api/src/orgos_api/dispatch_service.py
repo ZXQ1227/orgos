@@ -222,8 +222,9 @@ async def _candidate_pool(
         select(Task.owner_agent_id, func.count(Task.id))
         .where(
             Task.organization_id == organization_id,
+            Task.id != task.id,
             Task.owner_agent_id.in_(agent_ids),
-            Task.status.in_(["backlog", "ready", "running", "review", "blocked"]),
+            Task.status.in_(["running", "needs_attention", "review"]),
         )
         .group_by(Task.owner_agent_id)
     )
@@ -267,10 +268,8 @@ async def recommend_assignment(
     )
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    if task.status not in {"backlog", "ready"}:
-        raise HTTPException(status_code=409, detail="Only unstarted tasks can be assigned")
-    if task.owner_agent_id is not None:
-        raise HTTPException(status_code=409, detail="Task already has an assigned Agent")
+    if task.status not in {"running", "needs_attention"}:
+        raise HTTPException(status_code=409, detail="Only active or paused tasks can be assigned")
     candidates = await _candidate_pool(session, organization_id, task)
     ranked = rank_candidates(
         candidates,
@@ -384,7 +383,7 @@ async def confirm_assignment(
     )
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    if task.status not in {"backlog", "ready"} or task.owner_agent_id is not None:
+    if task.status not in {"running", "needs_attention"}:
         raise HTTPException(status_code=409, detail="Task is no longer assignable")
 
     candidate = next(
@@ -430,7 +429,9 @@ async def confirm_assignment(
     task.owner_agent_id = agent.id
     if task.owner_role_id is None:
         task.owner_role_id = agent.role_id
-    task.status = "ready"
+    task.auto_provisioned_agent = False
+    task.status = "running"
+    task.attention_reason = None
     proposal.status = "assigned"
     proposal.selected_agent_id = agent.id
     proposal.decision_reason = data.reason

@@ -137,7 +137,7 @@ def test_recommendation_requires_verified_skill_and_confirmation_assigns_agent(
 
     task = client.get(f"/api/v1/organizations/{org_id}/tasks").json()[0]
     assert task["owner_agent_id"] == agent_id
-    assert task["status"] == "ready"
+    assert task["status"] == "running"
 
 
 def test_unverified_skill_is_not_dispatchable(client: TestClient) -> None:

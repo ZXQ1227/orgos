@@ -122,7 +122,7 @@ def test_plan_must_be_approved_before_tasks_are_created(
 
     tasks = client.get(f"/api/v1/organizations/{org_id}/tasks").json()
     assert len(tasks) == 2
-    assert tasks[0]["status"] == "backlog"
+    assert tasks[0]["status"] in {"running", "needs_attention"}
     assert all(task["owner_role_id"] is not None for task in tasks)
 
     repeated = client.post(f"/api/v1/organizations/{org_id}/plans/{plan['id']}/apply")

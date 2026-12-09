@@ -128,25 +128,13 @@ async def get_operations_inbox(
             action_label="确认分派",
         ))
 
-    # Bound each task state independently so a large backlog cannot hide
-    # blocked, failed, or review work from the attention queue.
-    for task_status in ("blocked", "failed", "review", "backlog"):
+    # Bound each actionable task state independently so a large queue cannot hide
+    # needs_attention or review work from the attention queue.
+    for task_status in ("needs_attention", "review"):
         task_query = select(Task).where(
             Task.organization_id == organization_id,
             Task.status == task_status,
         )
-        if task_status == "backlog":
-            has_pending_proposal = exists(
-                select(AssignmentProposal.id).where(
-                    AssignmentProposal.organization_id == organization_id,
-                    AssignmentProposal.task_id == Task.id,
-                    AssignmentProposal.status == "pending",
-                )
-            )
-            task_query = task_query.where(
-                Task.owner_agent_id.is_(None),
-                ~has_pending_proposal,
-            )
         task_result = await session.scalars(
             task_query.order_by(Task.updated_at.desc(), Task.id.desc()).limit(SOURCE_LIMIT)
         )
@@ -154,42 +142,26 @@ async def get_operations_inbox(
         if len(task_rows) == SOURCE_LIMIT:
             truncated_sources.append(f"tasks_{task_status}")
         for task in task_rows:
-            if task_status == "backlog":
-                if not can("dispatch.recommend"):
-                    continue
-                items.append(_item(
-                    kind="unassigned_task", category="dispatch", priority="normal",
-                    title=task.title, description="任务尚未分派负责人 Agent",
-                    occurred_at=task.updated_at, organization_id=organization_id,
-                    task_id=task.id, status=task.status,
-                    href=f"/tasks?orgId={organization_id}&selected={task.id}",
-                    action_label="开始分派",
-                ))
-            elif task_status == "review":
+            if task_status == "review":
                 items.append(_item(
                     kind="review_task", category="task", priority="high",
-                    title=task.title, description="交付物等待人工验收",
+                    title=task.title, description="交付物与沉淀能力等待人工验收",
                     occurred_at=task.updated_at, organization_id=organization_id,
                     task_id=task.id, status=task.status,
                     href=f"/tasks?orgId={organization_id}&status=review&selected={task.id}",
                     action_label="验收交付物",
                 ))
             else:
-                is_blocked = task_status == "blocked"
-                description = (
-                    "任务处于阻塞状态，需要排除阻塞"
-                    if is_blocked
-                    else "任务已失败，需要检查原因并决定后续处理"
-                )
+                reason = task.attention_reason or "需要人工确认或处理异常"
                 items.append(_item(
-                    kind="blocked_task" if is_blocked else "failed_task",
+                    kind="attention_task",
                     category="task", priority="high",
                     title=task.title,
-                    description=description,
+                    description=f"任务待介入：{reason}",
                     occurred_at=task.updated_at, organization_id=organization_id,
                     task_id=task.id, status=task.status,
-                    href=f"/tasks?orgId={organization_id}&status={task.status}&selected={task.id}",
-                    action_label="查看任务",
+                    href=f"/tasks?orgId={organization_id}&status=needs_attention&selected={task.id}",
+                    action_label="立即处理",
                 ))
 
     runs = await session.execute(

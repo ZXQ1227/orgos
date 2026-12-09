@@ -3,29 +3,29 @@ from enum import StrEnum
 
 
 class TaskStatus(StrEnum):
-    BACKLOG = "backlog"
-    READY = "ready"
     RUNNING = "running"
-    BLOCKED = "blocked"
+    NEEDS_ATTENTION = "needs_attention"
     REVIEW = "review"
     DONE = "done"
-    FAILED = "failed"
     CANCELLED = "cancelled"
 
 
 ALLOWED_TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
-    TaskStatus.BACKLOG: {TaskStatus.READY, TaskStatus.CANCELLED},
-    TaskStatus.READY: {TaskStatus.RUNNING, TaskStatus.CANCELLED},
     TaskStatus.RUNNING: {
-        TaskStatus.BLOCKED,
         TaskStatus.REVIEW,
-        TaskStatus.FAILED,
+        TaskStatus.NEEDS_ATTENTION,
         TaskStatus.CANCELLED,
     },
-    TaskStatus.BLOCKED: {TaskStatus.READY, TaskStatus.CANCELLED, TaskStatus.FAILED},
-    TaskStatus.REVIEW: {TaskStatus.DONE, TaskStatus.READY, TaskStatus.FAILED},
+    TaskStatus.NEEDS_ATTENTION: {
+        TaskStatus.RUNNING,
+        TaskStatus.CANCELLED,
+    },
+    TaskStatus.REVIEW: {
+        TaskStatus.DONE,
+        TaskStatus.RUNNING,
+        TaskStatus.CANCELLED,
+    },
     TaskStatus.DONE: set(),
-    TaskStatus.FAILED: {TaskStatus.READY, TaskStatus.CANCELLED},
     TaskStatus.CANCELLED: set(),
 }
 
@@ -34,7 +34,7 @@ ALLOWED_TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
 class Task:
     id: str
     title: str
-    status: TaskStatus = TaskStatus.BACKLOG
+    status: TaskStatus = TaskStatus.RUNNING
 
 
 def transition(task: Task, target: TaskStatus) -> Task:

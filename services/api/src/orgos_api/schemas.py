@@ -127,6 +127,10 @@ class TaskRead(ORMModel):
     title: str
     description: str | None
     status: str
+    attention_reason: str | None = None
+    auto_provisioned_agent: bool = False
+    draft_skill_json: dict | None = None
+    last_review_feedback: str | None = None
     owner_role_id: UUID | None
     owner_agent_id: UUID | None
     acceptance_criteria: list[str]
@@ -139,8 +143,24 @@ class TaskTransition(BaseModel):
     target_status: str
     expected_status: str | None = Field(
         default=None,
-        pattern=r"^(backlog|ready|running|blocked|review|done|failed|cancelled)$",
+        pattern=r"^(running|needs_attention|review|done|cancelled)$",
     )
+
+
+class TaskAcceptRequest(BaseModel):
+    expected_status: str = Field(default="review", pattern=r"^review$")
+    comment: str | None = Field(default=None, max_length=2000)
+    accept_experience_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    verify_agent_capabilities: bool = True
+    promote_to_skill_candidate: bool = True
+    candidate_policy_version: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+    )
+
+
+class TaskRejectRequest(BaseModel):
+    expected_status: str = Field(default="review", pattern=r"^review$")
+    feedback: str = Field(min_length=3, max_length=2000)
 
 
 class AuditEventRead(ORMModel):

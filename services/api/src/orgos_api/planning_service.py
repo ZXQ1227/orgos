@@ -280,7 +280,7 @@ async def apply_approved_plan(
             acceptance_criteria=item["acceptance_criteria"],
             risk_level=item.get("risk_level", "low"),
             required_capabilities=item.get("required_capabilities", []),
-            status="backlog",
+            status="running",
         )
         session.add(task)
         created.append(task)
@@ -294,6 +294,13 @@ async def apply_approved_plan(
                     depends_on_task_id=created[dependency_index].id,
                 )
             )
+    await session.flush()
+
+    from orgos_api.task_orchestrator import orchestrate_task_start
+
+    for task in created:
+        await orchestrate_task_start(session, organization_id, task)
+
     proposal.status = "applied"
     proposal.applied_task_ids = [str(task.id) for task in created]
     session.add(

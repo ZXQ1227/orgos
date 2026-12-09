@@ -99,13 +99,10 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 
 | 业务域 | 后端状态枚举 | 规范中文文案 | 语义色系 | 视觉形态 |
 |---|---|---|---|---|
-| **Task** | `backlog` | 待规划 / 待分派 | Neutral | Pill |
-| | `ready` | 待执行 | Success（柔色）或 Info | Pill |
-| | `running` | 执行中 | Info | Pill + 状态点 |
+| **Task** | `running` | 执行中 | Info | Pill + 状态点 |
+| | `needs_attention` | 待介入 | Warning（强描边） | Pill + 警示点（高风险审批、失败重试、缺合规 Agent 或暂停） |
 | | `review` | 待验收 | Warning | Pill |
-| | `blocked` | 受阻 | Danger | Pill |
 | | `done` | 已完成 | Success | Pill |
-| | `failed` | 失败 | Danger | Pill |
 | | `cancelled` | 已取消 | Neutral | Pill |
 | **AgentRun / ToolCall** | `awaiting_approval` | 待审批 | Warning | Pill + 状态点 |
 | | `queued` | 排队中 | Warning | Pill + 状态点 |

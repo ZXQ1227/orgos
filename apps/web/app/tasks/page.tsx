@@ -6,8 +6,10 @@ import { DispatchPanel } from "../../components/dispatch-panel";
 import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Field, Notices, PageHeader } from "../../components/page-parts";
+import { useReasonDialog } from "../../components/reason-dialog";
 import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
+import { TaskAcceptancePanel } from "../../components/task-acceptance-panel";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
 import { patchQuery, readQueryParam, useOrganizations } from "../../lib/use-organizations";
@@ -16,11 +18,25 @@ type Goal = { id: string; title: string };
 type Role = { id: string; name: string; risk_ceiling: string };
 type Agent = { id: string; display_name: string };
 type Requirement = { code: string; min_proficiency: number };
+type DraftSkill = {
+  kind?: string;
+  executable?: boolean;
+  revision?: number;
+  code?: string;
+  display_name?: string;
+  purpose?: string;
+  feedback_incorporated?: string | null;
+  updated_at?: string | null;
+};
 type Task = {
   id: string;
   title: string;
   description?: string | null;
   status: string;
+  attention_reason?: string | null;
+  auto_provisioned_agent?: boolean;
+  draft_skill_json?: DraftSkill | null;
+  last_review_feedback?: string | null;
   goal_id?: string | null;
   owner_role_id?: string | null;
   owner_agent_id?: string | null;
@@ -35,6 +51,8 @@ type Run = {
   status: string;
   created_at?: string | null;
   attempt_count?: number;
+  error_code?: string | null;
+  error_message?: string | null;
 };
 type RuntimePolicy = { paused: boolean; pause_reason?: string | null };
 type TimelineEvent = {
@@ -71,19 +89,37 @@ const timelineLabels: Record<string, string> = {
 const timelineEventLabels: Record<string, string> = {
   "task.created": "任务创建",
   "task.status_changed": "任务状态变更",
+  "task.accepted": "任务验收通过",
+  "task.review_rejected": "验收退回并优化重跑",
+  "task.auto_provisioned": "自动装配执行 Agent 与技能草案",
+  "task.auto_provision_blocked_high_risk": "高风险任务拦截自动装配",
+  "dispatch.auto_assigned": "自动分派 Agent",
   "deliverable.created": "提交交付物",
 };
 
 const statusMeta: Record<string, { label: string; hint: string }> = {
-  backlog: { label: "待分派", hint: "任务尚未分派 Agent。直接在下方生成候选建议并人工确认分派。" },
-  ready: { label: "待执行", hint: "任务已明确负责 Agent，可直接在此创建一次受控运行。" },
-  running: { label: "执行中", hint: "Agent 正在处理任务，可前往执行页查看实时事件与工具调用。" },
-  review: { label: "待验收", hint: "已有执行结果等待人工核对验收标准并决定通过或退回。" },
-  blocked: { label: "受阻", hint: "任务当前受阻，排除阻塞后可重新放回待执行。" },
-  done: { label: "已完成", hint: "任务已通过验收。" },
-  failed: { label: "执行失败", hint: "最近一次执行失败，可在执行页检查原因、重试或重新放回待执行。" },
-  cancelled: { label: "已取消", hint: "任务已取消，保留历史执行记录。" },
+  running: {
+    label: "执行中",
+    hint: "任务已自动分派（或装配最小权限 Agent）并进入受控执行；可前往执行页查看实时事件，或按需改派 Agent。",
+  },
+  needs_attention: {
+    label: "待介入",
+    hint: "任务需要人工处理（高风险审批、执行失败、缺少可用 Agent 或组织执行暂停），处理后会自动恢复执行。",
+  },
+  review: {
+    label: "待验收",
+    hint: "交付物已生成，后台已自动提取可复用经验。请核对验收标准并决定固化能力或退回优化重跑。",
+  },
+  done: {
+    label: "已完成",
+    hint: "任务已通过验收，相关经验与 Agent 能力已完成校准，可在「能力进化」页继续评估与发布技能。",
+  },
+  cancelled: {
+    label: "已取消",
+    hint: "任务已取消，保留历史执行与审计记录。",
+  },
 };
+
 const runStatusLabel: Record<string, string> = {
   awaiting_approval: "待审批",
   queued: "排队中",
@@ -95,12 +131,49 @@ const runStatusLabel: Record<string, string> = {
   cancelled: "已取消",
   rejected: "已拒绝",
 };
-const riskLabels: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "关键风险" };
-const filters = ["all", "backlog", "ready", "running", "review", "blocked", "failed", "done"] as const;
+
+const riskLabels: Record<string, string> = {
+  low: "低风险",
+  medium: "中风险",
+  high: "高风险",
+  critical: "关键风险",
+};
+
+function describeAttentionReason(reason?: string | null): string {
+  if (!reason) return "该任务当前处于待介入状态，请检查负责人、执行审批或运行日志。";
+  if (reason === "high_risk_no_eligible_agent") {
+    return "高/关键风险任务无匹配的高权限 Agent（安全边界禁止自动装配）；请手动分派合规 Agent 或调整岗位风险上限。";
+  }
+  if (reason === "awaiting_execution_approval") {
+    return "高风险任务运行正等待人工审批，批准后将立即进入执行队列。";
+  }
+  if (reason === "execution_rejected") {
+    return "最近一次执行审批被拒绝；修改方案或改派后可重新启动执行。";
+  }
+  if (reason === "role_risk_ceiling_insufficient") {
+    return "指定岗位的风险上限低于当前任务风险等级，请改派更高权限的岗位或 Agent。";
+  }
+  if (reason === "org_paused_or_concurrency_limit") {
+    return "组织运行已暂停或达到并发上限，恢复运行或空闲后可立即启动执行。";
+  }
+  if (reason === "legacy_unstarted") {
+    return "历史未启动任务已自动归入待介入，可直接分派或启动执行。";
+  }
+  if (reason.startsWith("execution_failed:")) {
+    return `最近一次执行失败（错误代码：${reason.slice("execution_failed:".length)}），请查看原因后重试或改派 Agent。`;
+  }
+  if (reason.startsWith("auto_start_deferred:")) {
+    return `自动启动被策略暂缓（${reason.slice("auto_start_deferred:".length)}），处理后可手动触发执行。`;
+  }
+  return `待介入原因：${reason}`;
+}
+
+const filters = ["all", "running", "needs_attention", "review", "done"] as const;
 type Filter = (typeof filters)[number];
 
 export default function TaskWorkspace() {
   const { organizations, orgId, setOrgId, loading: orgsLoading, error: orgsError } = useOrganizations();
+  const { open: openReason, dialog: reasonDialog } = useReasonDialog();
   const requestSequence = useRef(0);
   const timelineSequence = useRef(0);
 
@@ -114,6 +187,7 @@ export default function TaskWorkspace() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showReassignDrawer, setShowReassignDrawer] = useState(false);
   const [createError, setCreateError] = useState("");
 
   const [taskTitle, setTaskTitle] = useState("");
@@ -178,6 +252,7 @@ export default function TaskWorkspace() {
     setTimeline([]);
     setTimelineHasMore(false);
     setShowCreateForm(false);
+    setShowReassignDrawer(false);
     setCreateError("");
     setError("");
     setNotice("");
@@ -266,6 +341,7 @@ export default function TaskWorkspace() {
 
   const selectTask = (taskId: string) => {
     setSelectedId(taskId);
+    setShowReassignDrawer(false);
     patchQuery({ selected: taskId, taskId: null });
   };
 
@@ -309,7 +385,13 @@ export default function TaskWorkspace() {
       setTaskCaps("");
       setTaskAcceptance("");
       setShowCreateForm(false);
-      setNotice("任务已创建，可在右侧直接生成候选分派");
+      if (created.status === "needs_attention") {
+        setNotice(`任务已创建，因「${describeAttentionReason(created.attention_reason)}」进入待介入。`);
+      } else if (created.auto_provisioned_agent) {
+        setNotice("任务已创建：无匹配 Agent，系统已自动装配最小权限新 Agent 与技能草案并启动执行。");
+      } else {
+        setNotice("任务已创建并自动分派给最匹配 Agent 启动执行。");
+      }
     } catch (cause) {
       setCreateError(errorMessage(cause, "创建任务失败"));
     } finally {
@@ -317,26 +399,19 @@ export default function TaskWorkspace() {
     }
   }
 
-  async function transition(targetStatus: string) {
-    if (!selectedTask) return;
+  async function cancelTask(task: Task) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await postJson(`/organizations/${orgId}/tasks/${selectedTask.id}/transitions`, {
-        target_status: targetStatus,
-        expected_status: selectedTask.status,
+      await postJson(`/organizations/${orgId}/tasks/${task.id}/transitions`, {
+        target_status: "cancelled",
+        expected_status: task.status,
       });
-      await refresh(orgId, selectedTask.id);
-      setNotice(
-        targetStatus === "done"
-          ? "任务已验收完成"
-          : targetStatus === "ready"
-            ? "任务已放回待执行"
-            : "任务状态已更新",
-      );
+      await refresh(orgId, task.id);
+      setNotice("任务已取消");
     } catch (cause) {
-      setError(errorMessage(cause, "任务状态更新失败"));
+      setError(errorMessage(cause, "取消任务失败"));
     } finally {
       setBusy(false);
     }
@@ -353,14 +428,45 @@ export default function TaskWorkspace() {
       await refresh(orgId, task.id);
       setNotice(
         run.status === "awaiting_approval"
-          ? "已创建执行记录，因风险策略要求正等待人工审批（可前往「执行」页审批）"
-          : `已创建执行记录 ${run.id.slice(0, 8)}`,
+          ? "已创建执行记录，因高风险策略正等待人工审批"
+          : `已启动新执行 ${run.id.slice(0, 8)}`,
       );
     } catch (cause) {
-      setError(errorMessage(cause, "创建执行失败"));
+      setError(errorMessage(cause, "启动执行失败"));
     } finally {
       setBusy(false);
     }
+  }
+
+  function approveSelectedRun(run: Run) {
+    openReason({
+      title: "批准高风险任务执行",
+      description: `批准执行记录 ${run.id.slice(0, 8)} 后，任务将自动恢复为执行中并由受控执行器运行。`,
+      confirmLabel: "批准并开始执行",
+      reasonPlaceholder: "例如：已核对风险边界与验收标准，允许执行",
+      onConfirm: async ({ reason }) => {
+        await postJson(`/organizations/${orgId}/execution-runs/${run.id}/approval`, {
+          decision: "approve",
+          reason,
+        });
+        await refresh(orgId, selectedTask?.id);
+        setNotice(`已批准执行 ${run.id.slice(0, 8)}，任务已恢复执行中`);
+      },
+    });
+  }
+
+  function retrySelectedRun(run: Run) {
+    openReason({
+      title: "重试失败的执行",
+      description: `为失败的执行记录 ${run.id.slice(0, 8)} 触发新一轮受控重试。`,
+      confirmLabel: "立即重试",
+      reasonPlaceholder: "例如：外部模型超时已恢复，重新执行",
+      onConfirm: async ({ reason }) => {
+        await postJson(`/organizations/${orgId}/execution-runs/${run.id}/retry`, { reason });
+        await refresh(orgId, selectedTask?.id);
+        setNotice(`已重新排队执行 ${run.id.slice(0, 8)}`);
+      },
+    });
   }
 
   const executionLink = selectedTask
@@ -395,9 +501,9 @@ export default function TaskWorkspace() {
     >
       <main className="content task-workspace">
         <PageHeader
-          eyebrow="TASK LIFECYCLE"
+          eyebrow="TASK AUTOLOOP"
           title="任务"
-          detail="创建任务、生成可解释分派、启动执行并完成交付验收，全生命周期在同一页闭环。"
+          detail="创建任务后自动分派或装配最小权限 Agent 立即执行；执行中自动沉淀经验，验收中固化并优化组织能力。"
           actions={
             <button type="button" className="primary-button compact" onClick={() => { setCreateError(""); setShowCreateForm(true); }}>
               ＋ 新建任务
@@ -409,9 +515,9 @@ export default function TaskWorkspace() {
 
         <div className="metric-grid task-lifecycle-metrics">
           <div className="metric-card"><span>全部任务</span><strong>{tasks.length}</strong><small>当前组织任务总量</small></div>
-          <div className="metric-card"><span>待分派</span><strong>{counts.backlog}</strong><small>等待生成候选并分派</small></div>
-          <div className="metric-card"><span>执行中</span><strong>{counts.running}</strong><small>正在运行的任务</small></div>
-          <div className="metric-card"><span>待验收</span><strong>{counts.review}</strong><small>等待人工确认交付</small></div>
+          <div className="metric-card"><span>执行中</span><strong>{counts.running}</strong><small>自动分派并运行中的任务</small></div>
+          <div className="metric-card"><span>待介入</span><strong>{counts.needs_attention}</strong><small>需审批、失败重试或补配 Agent</small></div>
+          <div className="metric-card"><span>待验收</span><strong>{counts.review}</strong><small>等待验收并固化沉淀的能力</small></div>
         </div>
 
         <div className="task-workspace-layout">
@@ -443,7 +549,10 @@ export default function TaskWorkspace() {
                   <span className={`status-dot ${task.status}`} />
                   <span className="task-inbox-copy">
                     <strong>{task.title}</strong>
-                    <small>{agentMap.get(task.owner_agent_id || "") || roleMap.get(task.owner_role_id || "") || "尚未分配负责人"}</small>
+                    <small>
+                      {agentMap.get(task.owner_agent_id || "") || roleMap.get(task.owner_role_id || "") || "待分配负责人"}
+                      {task.auto_provisioned_agent ? " · 自动装配" : ""}
+                    </small>
                   </span>
                   <StatusBadge status={task.status} label={statusMeta[task.status]?.label || task.status} />
                 </button>
@@ -469,18 +578,42 @@ export default function TaskWorkspace() {
                 <p className="task-detail-description">{selectedTask.description || "暂无任务说明"}</p>
 
                 <div className="task-facts">
-                  <div><small>负责人 Agent</small><strong>{agentMap.get(selectedTask.owner_agent_id || "") || "尚未分配"}</strong></div>
-                  <div><small>责任岗位</small><strong>{roleMap.get(selectedTask.owner_role_id || "") || "未限定岗位"}</strong></div>
+                  <div>
+                    <small>负责 Agent</small>
+                    <strong>
+                      {agentMap.get(selectedTask.owner_agent_id || "") || "尚未分配"}
+                      {selectedTask.auto_provisioned_agent ? "（自动装配）" : ""}
+                    </strong>
+                  </div>
+                  <div><small>责任岗位</small><strong>{roleMap.get(selectedTask.owner_role_id || "") || "通用自动匹配"}</strong></div>
                   <div><small>风险等级</small><strong>{riskLabels[selectedTask.risk_level] || selectedTask.risk_level}</strong></div>
-                  <div><small>最近运行</small><strong>{selectedRun ? runStatusLabel[selectedRun.status] || selectedRun.status : "尚无运行记录"}</strong></div>
+                  <div><small>最近运行</small><strong>{selectedRun ? runStatusLabel[selectedRun.status] || selectedRun.status : "等待创建"}</strong></div>
                 </div>
+
+                {selectedTask.draft_skill_json && (
+                  <div className="task-draft-skill-card">
+                    <div className="task-draft-skill-head">
+                      <strong>
+                        执行技能草案 · {selectedTask.draft_skill_json.code || "task.draft"}
+                      </strong>
+                      <StatusBadge
+                        status="draft"
+                        label={`v${selectedTask.draft_skill_json.revision || 1} · 声明式参考`}
+                      />
+                    </div>
+                    <small>{selectedTask.draft_skill_json.purpose || selectedTask.title}</small>
+                    {selectedTask.last_review_feedback && (
+                      <small>最近退回优化反馈：{selectedTask.last_review_feedback}</small>
+                    )}
+                  </div>
+                )}
 
                 <section className="task-detail-section">
                   <h3>能力要求</h3>
                   <div className="task-requirement-list">
                     {(selectedTask.required_capabilities || []).length
                       ? selectedTask.required_capabilities.map((item) => <span key={item.code}>{item.code} · ≥{item.min_proficiency}/5</span>)
-                      : <span className="muted">未指定任务级能力要求</span>}
+                      : <span className="muted">未指定任务级能力要求（按通用执行能力匹配）</span>}
                   </div>
                 </section>
 
@@ -492,60 +625,92 @@ export default function TaskWorkspace() {
                 </section>
 
                 <div className="task-next-step">
-                  <strong>下一步操作</strong>
+                  <strong>当前阶段与操作</strong>
                   <p>{statusMeta[selectedTask.status]?.hint || "请查看任务状态并选择下一步操作。"}</p>
 
-                  {!selectedTask.owner_agent_id && ["backlog", "ready"].includes(selectedTask.status) ? (
-                    <DispatchPanel
-                      organizationId={orgId}
-                      taskId={selectedTask.id}
-                      agentNameById={agentMap}
-                      onDispatched={async (msg) => {
-                        await refresh(orgId, selectedTask.id);
-                        setNotice(msg);
-                      }}
-                    />
+                  {selectedTask.status === "needs_attention" && (
+                    <div className="task-attention-banner">
+                      {describeAttentionReason(selectedTask.attention_reason)}
+                    </div>
+                  )}
+
+                  {selectedTask.status === "review" ? (
+                    <>
+                      <TaskAcceptancePanel
+                        organizationId={orgId}
+                        taskId={selectedTask.id}
+                        onCompleted={async (msg) => {
+                          await refresh(orgId, selectedTask.id);
+                          setNotice(msg);
+                        }}
+                      />
+                      <div className="task-next-actions" style={{ marginTop: 8 }}>
+                        <button type="button" className="text-button" onClick={() => setShowReassignDrawer(true)}>
+                          改派 Agent
+                        </button>
+                        {selectedRun && <Link className="text-button" href={executionLink}>查看完整运行与工具日志 →</Link>}
+                      </div>
+                    </>
                   ) : (
                     <div className="task-next-actions">
-                      {selectedTask.status === "ready" && selectedTask.owner_agent_id && (
+                      {selectedTask.status === "running" && (
                         <>
-                          <button
-                            type="button"
-                            className="primary-button"
-                            disabled={busy || Boolean(policy?.paused)}
-                            onClick={() => void startExecution(selectedTask)}
-                          >
-                            {busy ? "创建中…" : "创建执行"}
+                          <Link className="primary-button" href={executionLink}>在执行页查看实时运行 →</Link>
+                          <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowReassignDrawer(true)}>
+                            改派 Agent
+                          </button>
+                          <button type="button" className="text-button" disabled={busy} onClick={() => void cancelTask(selectedTask)}>
+                            取消任务
+                          </button>
+                        </>
+                      )}
+
+                      {selectedTask.status === "needs_attention" && (
+                        <>
+                          {selectedRun?.status === "awaiting_approval" && (
+                            <button type="button" className="primary-button" disabled={busy} onClick={() => approveSelectedRun(selectedRun)}>
+                              批准并开始执行
+                            </button>
+                          )}
+                          {selectedRun?.status === "failed" && (
+                            <button type="button" className="primary-button" disabled={busy} onClick={() => retrySelectedRun(selectedRun)}>
+                              重试执行
+                            </button>
+                          )}
+                          {selectedTask.owner_agent_id && selectedRun?.status !== "awaiting_approval" && selectedRun?.status !== "failed" && (
+                            <button
+                              type="button"
+                              className="primary-button"
+                              disabled={busy || Boolean(policy?.paused)}
+                              onClick={() => void startExecution(selectedTask)}
+                            >
+                              {busy ? "启动中…" : "立即启动执行"}
+                            </button>
+                          )}
+                          <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowReassignDrawer(true)}>
+                            {selectedTask.owner_agent_id ? "改派 Agent" : "手动分派 Agent"}
+                          </button>
+                          <Link className="text-button" href={executionLink}>查看执行详情 →</Link>
+                          <button type="button" className="text-button" disabled={busy} onClick={() => void cancelTask(selectedTask)}>
+                            取消任务
                           </button>
                           {policy?.paused && <small className="muted">组织执行已暂停：{policy.pause_reason || "请先在「执行」页恢复"}</small>}
                         </>
                       )}
-                      {selectedTask.status === "running" && (
-                        <Link className="primary-button" href={executionLink}>在执行页查看运行 →</Link>
-                      )}
-                      {selectedTask.status === "failed" && (
-                        <>
-                          <Link className="primary-button" href={executionLink}>查看失败原因与重试 →</Link>
-                          <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("ready")}>放回待执行</button>
-                        </>
-                      )}
-                      {selectedTask.status === "review" && (
-                        <>
-                          <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("done")}>验收通过</button>
-                          <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("ready")}>退回待执行</button>
-                          {selectedRun && <Link className="text-button" href={executionLink}>查看交付物与日志 →</Link>}
-                        </>
-                      )}
-                      {selectedTask.status === "blocked" && (
-                        <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("ready")}>解除阻塞并重新排队</button>
-                      )}
+
                       {selectedTask.status === "done" && (
                         <>
-                          <StatusBadge status="done" label="已完成交付" />
+                          <StatusBadge status="done" label="已完成交付并校准能力" />
+                          <Link className="secondary-button" href={`/capabilities?orgId=${encodeURIComponent(orgId)}`}>
+                            前往能力进化页评估/发布 →
+                          </Link>
                           {selectedRun && <Link className="text-button" href={executionLink}>查看历史运行 →</Link>}
                         </>
                       )}
-                      {selectedTask.status === "cancelled" && <span className="muted">任务已取消，不提供状态变更。</span>}
+
+                      {selectedTask.status === "cancelled" && (
+                        <span className="muted">任务已取消，保留历史执行与审计记录。</span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -616,31 +781,32 @@ export default function TaskWorkspace() {
                       {timelineError && <p className="timeline-error">{timelineError}</p>}
                     </>
                   ) : (
-                    <p className="muted">暂无生命周期事件。任务创建、分派、运行与交付记录会在这里汇总。</p>
+                    <p className="muted">暂无生命周期事件。任务自动分派、执行、经验沉淀与验收记录会在这里汇总。</p>
                   )}
                 </section>
               </>
             ) : (
-              <div className="empty-state">选择一项任务，查看负责人、生成分派、创建执行和验收交付物。</div>
+              <div className="empty-state">选择一项任务，查看自动分派与执行状态、验收交付物并固化组织能力。</div>
             )}
           </section>
         </div>
 
-        <footer className="footer-note">任务状态与执行记录来自服务端；分派、运行审批、工具授权和执行治理仍由各自的服务端策略控制。</footer>
+        <footer className="footer-note">任务创建后自动分派与启动，但高风险审批、工具授权与 Skill 发布仍由服务端治理策略严格把关。</footer>
       </main>
+
       <SideDrawer
         open={showCreateForm}
         onClose={() => setShowCreateForm(false)}
         size="sm"
         eyebrow="NEW TASK"
         title="新建任务"
-        subtitle="任务创建后保持待分派状态，在任务详情中通过候选评分与人工确认分派 Agent。"
+        subtitle="任务创建后将自动匹配最合适 Agent 或装配最小权限新 Agent 与技能草案并立即启动执行（高风险任务将进入待介入等待审批）。"
         busy={busy}
         footer={
           <>
             <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowCreateForm(false)}>取消</button>
             <button type="submit" form="create-task-drawer-form" className="primary-button" disabled={busy}>
-              {busy ? "创建中…" : "创建任务"}
+              {busy ? "创建并启动中…" : "创建并自动执行"}
             </button>
           </>
         }
@@ -656,7 +822,7 @@ export default function TaskWorkspace() {
           </Field>
           <Field label="责任岗位（可选）">
             <select value={taskRoleId} onChange={(e) => setTaskRoleId(e.target.value)}>
-              <option value="">由调度策略匹配</option>
+              <option value="">由系统自动匹配或装配</option>
               {roles.map((r) => <option key={r.id} value={r.id}>{r.name} · 风险上限 {riskLabels[r.risk_ceiling] || r.risk_ceiling}</option>)}
             </select>
           </Field>
@@ -670,6 +836,30 @@ export default function TaskWorkspace() {
           <Field label="验收标准（每行一项）"><textarea required rows={3} value={taskAcceptance} onChange={(e) => setTaskAcceptance(e.target.value)} placeholder={"交付研究报告\n结论附有可核验来源"} /></Field>
         </form>
       </SideDrawer>
+
+      <SideDrawer
+        open={showReassignDrawer && Boolean(selectedTask)}
+        onClose={() => setShowReassignDrawer(false)}
+        size="md"
+        eyebrow="REASSIGN AGENT"
+        title="手动分派 / 改派 Agent"
+        subtitle="按候选能力评分、剩余并发与岗位风险上限人工指定执行 Agent；确认后任务将归属所选 Agent。"
+      >
+        {selectedTask && (
+          <DispatchPanel
+            organizationId={orgId}
+            taskId={selectedTask.id}
+            agentNameById={agentMap}
+            onDispatched={async (msg) => {
+              await refresh(orgId, selectedTask.id);
+              setShowReassignDrawer(false);
+              setNotice(msg);
+            }}
+          />
+        )}
+      </SideDrawer>
+
+      {reasonDialog}
     </WorkbenchShell>
   );
 }

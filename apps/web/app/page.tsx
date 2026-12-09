@@ -60,13 +60,10 @@ const emptySnapshot: Snapshot = {
 };
 
 const statusLabel: Record<string, string> = {
-  backlog: "待分派",
-  ready: "待执行",
   running: "执行中",
-  blocked: "受阻",
+  needs_attention: "待介入",
   review: "待验收",
   done: "已完成",
-  failed: "失败",
   cancelled: "已取消",
 };
 
@@ -143,7 +140,7 @@ export default function Home() {
 
   const selectedOrg = organizations.find((item) => item.id === orgId);
   const completedTasks = snapshot.tasks.filter((item) => item.status === "done").length;
-  const activeTasks = snapshot.tasks.filter((item) => ["ready", "running", "review"].includes(item.status)).length;
+  const activeTasks = snapshot.tasks.filter((item) => ["running", "needs_attention", "review"].includes(item.status)).length;
   const progress = snapshot.tasks.length ? Math.round((completedTasks / snapshot.tasks.length) * 100) : 0;
   const roleById = useMemo(() => new Map(snapshot.roles.map((item) => [item.id, item.name])), [snapshot.roles]);
   const agentById = useMemo(() => new Map(snapshot.agents.map((item) => [item.id, item.display_name])), [snapshot.agents]);
@@ -208,7 +205,7 @@ export default function Home() {
     { done: snapshot.roles.length > 0, title: "定义组织与岗位", detail: "建立部门和职责边界", href: "/organization", action: "设置组织" },
     { done: snapshot.agents.length > 0, title: "登记 Agent 与能力", detail: "将 Agent 绑定岗位并验证能力", href: "/organization?tab=agents", action: "管理 Agent" },
     { done: snapshot.goals.length > 0, title: "创建经营目标", detail: "明确预期结果并生成 AI 计划", href: "/planning?tab=goals", action: "创建目标" },
-    { done: snapshot.tasks.length > 0, title: "分派并推进任务", detail: "确认负责人、启动执行与验收", href: "/tasks", action: "打开任务" },
+    { done: snapshot.tasks.length > 0, title: "创建并验收任务", detail: "自动分派执行、沉淀经验并验收固化能力", href: "/tasks", action: "打开任务" },
   ];
   const completedSteps = quickStartSteps.filter((s) => s.done).length;
 
@@ -352,7 +349,7 @@ export default function Home() {
             </div>
             <div className="mini-stats">
               <div><strong>{activeTasks}</strong><span>推进中</span></div>
-              <div><strong>{snapshot.tasks.filter((t) => t.status === "blocked").length}</strong><span>受阻</span></div>
+              <div><strong>{snapshot.tasks.filter((t) => t.status === "needs_attention").length}</strong><span>待介入</span></div>
               <div><strong>{completedTasks}</strong><span>已完成</span></div>
             </div>
           </section>

@@ -216,6 +216,74 @@ async def create_extraction_job(
     return job
 
 
+async def enqueue_system_extraction_job(
+    session: AsyncSession, run: AgentRun
+) -> ExperienceExtractionJob | None:
+    """
+    Idempotently enqueue a deterministic ExperienceExtractionJob when a Run reaches
+    a terminal state (`completed` or `failed`), without blocking task delivery.
+    """
+    if run.status not in TERMINAL_RUN_STATUSES or run.delegation_revoked_at is not None:
+        return None
+    try:
+        provenance = verify_worker_delegation_provenance(run)
+    except WorkerDelegationError:
+        return None
+    if provenance.get("actor_type") != "human":
+        return None
+
+    existing = await session.scalar(
+        select(ExperienceExtractionJob).where(
+            ExperienceExtractionJob.organization_id == run.organization_id,
+            ExperienceExtractionJob.source_run_id == run.id,
+            ExperienceExtractionJob.extractor_version == EXTRACTOR_VERSION,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    binding = await session.scalar(
+        select(ExperienceOwnerBinding).where(
+            ExperienceOwnerBinding.organization_id == run.organization_id,
+            ExperienceOwnerBinding.owner_issuer == provenance["iss"],
+            ExperienceOwnerBinding.owner_subject_id == provenance["sub"],
+            ExperienceOwnerBinding.status == "active",
+        )
+    )
+    now = datetime.now(UTC)
+    job = ExperienceExtractionJob(
+        id=uuid4(),
+        organization_id=run.organization_id,
+        source_run_id=run.id,
+        source_agent_id=run.agent_id,
+        owner_issuer=provenance["iss"],
+        owner_subject_id=provenance["sub"],
+        owner_actor_type="human",
+        owner_model="user_agent" if binding is not None else "legacy_human",
+        owner_agent_id=binding.user_agent_id if binding is not None else None,
+        requested_by="orgos:auto-capture",
+        extractor_version=EXTRACTOR_VERSION,
+        idempotency_key=f"auto-extract:{run.id}",
+        status="queued",
+        next_attempt_at=now,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        AgentRunEvent(
+            organization_id=run.organization_id,
+            run_id=run.id,
+            event_type="experience.extraction_requested",
+            payload={
+                "job_id": str(job.id),
+                "extractor_version": EXTRACTOR_VERSION,
+                "trigger": "auto_capture",
+            },
+        )
+    )
+    return job
+
+
 async def get_owned_job(
     session: AsyncSession, organization_id: UUID, job_id: UUID
 ) -> ExperienceExtractionJob:
@@ -800,6 +868,25 @@ async def process_extraction_job(
         },
     ))
     await session.commit()
+
+    # Best-effort deterministic quality assessment for freshly extracted/observed
+    # experiences so review-time capability panels show verified scores immediately.
+    if created_experience_ids:
+        try:
+            from orgos_api.experience_assessment_service import create_or_get_experience_assessment
+
+            unique_ids = list(dict.fromkeys(created_experience_ids))
+            for exp_id_str in unique_ids:
+                exp = await session.scalar(
+                    select(Experience).where(
+                        Experience.id == UUID(exp_id_str),
+                        Experience.organization_id == job.organization_id,
+                    )
+                )
+                if exp is not None:
+                    await create_or_get_experience_assessment(session, job.organization_id, exp)
+        except Exception:
+            await session.rollback()
     return True
 
 

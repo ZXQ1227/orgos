@@ -96,21 +96,19 @@ def test_create_org_department_role_agent_and_goal(client: TestClient) -> None:
 def test_task_requires_owner_to_start_and_records_audit(client: TestClient) -> None:
     organization = create_org(client)
     org_id = organization["id"]
+    # High-risk tasks without an eligible high-risk agent stay in needs_attention with no owner.
     task = client.post(
         f"/api/v1/organizations/{org_id}/tasks",
         json={
-            "title": "Write product brief",
+            "title": "High-risk production release",
+            "risk_level": "high",
             "acceptance_criteria": ["Brief reviewed", "Risks listed"],
         },
     )
     assert task.status_code == 201, task.text
+    assert task.json()["status"] == "needs_attention"
+    assert task.json()["owner_agent_id"] is None
     task_id = task.json()["id"]
-
-    ready = client.post(
-        f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
-        json={"target_status": "ready"},
-    )
-    assert ready.status_code == 200, ready.text
 
     blocked_start = client.post(
         f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
@@ -136,10 +134,12 @@ def test_task_requires_owner_to_start_and_records_audit(client: TestClient) -> N
         },
     )
     assert assigned.status_code == 201, assigned.text
+    assert assigned.json()["status"] == "running"
+    assert assigned.json()["owner_agent_id"] is not None
 
     audit = client.get(f"/api/v1/organizations/{org_id}/audit-events")
     assert audit.status_code == 200
-    assert any(event["action"] == "task.status_changed" for event in audit.json())
+    assert any(event["action"] == "task.auto_provisioned" for event in audit.json())
 
 
 def test_cross_organization_role_assignment_is_rejected(client: TestClient) -> None:
@@ -192,11 +192,11 @@ def test_task_transition_rejects_stale_expected_status(client: TestClient) -> No
         "title": "Versioned task", "acceptance_criteria": ["Review evidence"]})
     assert task.status_code == 201, task.text
     task_id = task.json()["id"]
-    ready = client.post(f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions", json={
-        "target_status": "ready", "expected_status": "backlog"})
-    assert ready.status_code == 200, ready.text
+    moved = client.post(f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions", json={
+        "target_status": "needs_attention", "expected_status": "running"})
+    assert moved.status_code == 200, moved.text
     stale = client.post(f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions", json={
-        "target_status": "cancelled", "expected_status": "backlog"})
+        "target_status": "cancelled", "expected_status": "running"})
     assert stale.status_code == 409
     assert "Task status changed" in stale.text
 
@@ -240,12 +240,12 @@ def test_task_transition_rejects_illegal_and_terminal_changes(client: TestClient
 
     cancelled = client.post(
         f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
-        json={"target_status": "cancelled", "expected_status": "backlog"},
+        json={"target_status": "cancelled", "expected_status": "running"},
     )
     assert cancelled.status_code == 200
     terminal = client.post(
         f"/api/v1/organizations/{org_id}/tasks/{task_id}/transitions",
-        json={"target_status": "ready", "expected_status": "cancelled"},
+        json={"target_status": "running", "expected_status": "cancelled"},
     )
     assert terminal.status_code == 422
 

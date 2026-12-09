@@ -160,12 +160,13 @@ async def retry_run(
     )
     if task is None or task.owner_agent_id != run.agent_id:
         raise HTTPException(409, "Task assignment changed; dispatch the task again")
-    if task.status in {"failed", "cancelled"}:
+    if task.status == TaskStatus.NEEDS_ATTENTION.value:
         task.status = transition(
-            DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.READY
+            DomainTask(str(task.id), task.title, TaskStatus(task.status)), TaskStatus.RUNNING
         ).status.value
-    if task.status != "ready":
-        raise HTTPException(409, "Task must be ready before retry")
+        task.attention_reason = None
+    if task.status != TaskStatus.RUNNING.value:
+        raise HTTPException(409, "Task must be active or paused before retry")
     run.max_attempts = run.attempt_count + 3
     run.error_code = None
     run.error_message = None
@@ -184,6 +185,9 @@ async def retry_run(
     run.status = (
         RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
     )
+    if approval_required:
+        task.status = TaskStatus.NEEDS_ATTENTION.value
+        task.attention_reason = "awaiting_execution_approval"
     add_event(
         session,
         run,

@@ -144,7 +144,7 @@ print(json.dumps(result, sort_keys=True))
         )
         task = Task(
             id=task_id, organization_id=org_id, title="Execute signed Sandbox E2E",
-            description="CI-only task", status="ready", risk_level="high",
+            description="CI-only task", status="running", risk_level="high",
             acceptance_criteria=[], required_capabilities=[],
         )
         session.add(organization)

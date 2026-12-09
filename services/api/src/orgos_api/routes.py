@@ -35,8 +35,10 @@ from orgos_api.schemas import (
     OrganizationRead,
     RoleCreate,
     RoleRead,
+    TaskAcceptRequest,
     TaskCreate,
     TaskRead,
+    TaskRejectRequest,
     TaskTransition,
 )
 from orgos_api.services import (
@@ -204,7 +206,10 @@ async def list_goals(
 async def post_task(
     organization_id: UUID, data: TaskCreate, session: AsyncSession = Depends(get_session)
 ) -> Task:
+    from orgos_api.task_orchestrator import orchestrate_task_start
+
     item = await create_task(session, organization_id, data.model_dump())
+    await orchestrate_task_start(session, organization_id, item)
     await session.commit()
     await session.refresh(item)
     return item
@@ -474,6 +479,44 @@ async def post_task_dependency(
     )
     await session.commit()
     return {"task_id": str(task_id), "depends_on_task_id": str(depends_on_id)}
+
+
+@router.get("/organizations/{organization_id}/tasks/{task_id}/review-context")
+async def get_task_review_context_route(
+    organization_id: UUID,
+    task_id: UUID,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    from orgos_api.acceptance_service import get_task_review_context
+
+    await require_organization(session, organization_id)
+    return await get_task_review_context(session, organization_id, task_id)
+
+
+@router.post("/organizations/{organization_id}/tasks/{task_id}/accept")
+async def post_task_accept(
+    organization_id: UUID,
+    task_id: UUID,
+    data: TaskAcceptRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    from orgos_api.acceptance_service import accept_task
+
+    await require_organization(session, organization_id)
+    return await accept_task(session, organization_id, task_id, data)
+
+
+@router.post("/organizations/{organization_id}/tasks/{task_id}/reject")
+async def post_task_reject(
+    organization_id: UUID,
+    task_id: UUID,
+    data: TaskRejectRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    from orgos_api.acceptance_service import reject_task
+
+    await require_organization(session, organization_id)
+    return await reject_task(session, organization_id, task_id, data)
 
 
 @router.get(

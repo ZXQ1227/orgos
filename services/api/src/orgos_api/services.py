@@ -186,6 +186,8 @@ async def transition_task(
         raise HTTPException(status_code=422, detail="A task requires acceptance criteria")
     previous = item.status
     item.status = updated.status.value
+    if updated.status in {TaskStatus.RUNNING, TaskStatus.DONE, TaskStatus.REVIEW, TaskStatus.CANCELLED}:
+        item.attention_reason = None
     await audit(
         session,
         organization_id,
@@ -195,6 +197,10 @@ async def transition_task(
         {"from": previous, "to": item.status},
     )
     await session.flush()
+    if updated.status == TaskStatus.DONE:
+        from orgos_api.task_orchestrator import wake_dependent_tasks
+
+        await wake_dependent_tasks(session, organization_id, item.id)
     return item
 
 
