@@ -10,8 +10,6 @@ from orgos_api.config import settings
 @dataclass(frozen=True)
 class ProviderResult:
     content: str
-    input_tokens: int | None
-    output_tokens: int | None
 
 
 @dataclass(frozen=True)
@@ -34,8 +32,6 @@ class ProviderTurnResult:
     content: str | None
     tool_calls: tuple[ProviderToolCall, ...]
     finish_reason: str | None
-    input_tokens: int | None
-    output_tokens: int | None
     assistant_message: dict[str, Any]
 
 
@@ -69,7 +65,7 @@ class MockProvider(AgentProvider):
             f"## Acceptance criteria\n{items}\n\n"
             "## Limitations\nMock output only; no external research or side effects were performed."
         )
-        return ProviderResult(content=content, input_tokens=0, output_tokens=0)
+        return ProviderResult(content=content)
 
     async def generate_turn(
         self,
@@ -94,8 +90,6 @@ class MockProvider(AgentProvider):
             content=content,
             tool_calls=(),
             finish_reason="stop",
-            input_tokens=0,
-            output_tokens=0,
             assistant_message=assistant_message,
         )
 
@@ -107,14 +101,6 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"Duplicate JSON key: {key}")
         result[key] = value
     return result
-
-
-def _usage_count(value: Any, field: str) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ProviderError("invalid_provider_usage", f"Provider returned invalid {field}.")
-    return value
 
 
 def parse_chat_completion(payload: Any) -> ProviderTurnResult:
@@ -185,18 +171,10 @@ def parse_chat_completion(payload: Any) -> ProviderTurnResult:
     if not calls and (not isinstance(content, str) or not content.strip()):
         raise ProviderError("empty_output", "Provider returned neither text nor a tool call.")
 
-    usage = payload.get("usage") or {}
-    if not isinstance(usage, dict):
-        raise ProviderError("invalid_provider_usage", "Provider usage must be an object.")
-    input_tokens = _usage_count(usage.get("prompt_tokens"), "prompt_tokens")
-    output_tokens = _usage_count(usage.get("completion_tokens"), "completion_tokens")
-
     return ProviderTurnResult(
         content=content,
         tool_calls=tuple(calls),
         finish_reason=finish_reason,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
         assistant_message=dict(message),
     )
 
@@ -251,11 +229,7 @@ class OpenAICompatibleProvider(AgentProvider):
                 "unexpected_tool_call",
                 "Provider requested a tool when no tools were supplied.",
             )
-        return ProviderResult(
-            content=turn.content or "",
-            input_tokens=turn.input_tokens,
-            output_tokens=turn.output_tokens,
-        )
+        return ProviderResult(content=turn.content or "")
 
     async def generate_turn(
         self,
@@ -263,18 +237,20 @@ class OpenAICompatibleProvider(AgentProvider):
         messages: list[dict[str, Any]],
         tools: tuple[ProviderTool, ...] | list[ProviderTool] = (),
     ) -> ProviderTurnResult:
-        if not settings.agent_runtime_api_key:
-            raise ProviderError("provider_not_configured", "AGENT_RUNTIME_API_KEY is not configured.")
-        if not agent.get("model"):
-            raise ProviderError("model_not_configured", "Agent model is not configured.")
+        api_key = settings.resolved_llm_api_key
+        if not api_key:
+            raise ProviderError("provider_not_configured", "LLM_API_KEY is not configured.")
+        model = agent.get("model") or settings.resolved_llm_model
+        if not model:
+            raise ProviderError("model_not_configured", "Model is not configured.")
         try:
             async with httpx.AsyncClient(
                 timeout=settings.agent_runtime_timeout_seconds, transport=self._transport
             ) as client:
                 response = await client.post(
-                    f"{settings.agent_runtime_api_base_url.rstrip('/')}/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.agent_runtime_api_key}"},
-                    json=build_chat_completion_request(agent["model"], messages, tools),
+                    f"{settings.resolved_llm_api_base_url.rstrip('/')}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=build_chat_completion_request(model, messages, tools),
                 )
                 response.raise_for_status()
                 return parse_chat_completion(response.json())

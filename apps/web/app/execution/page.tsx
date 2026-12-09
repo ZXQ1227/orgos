@@ -22,10 +22,6 @@ type Run = {
   risk_level: string;
   attempt_count: number;
   max_attempts: number;
-  input_tokens: number;
-  output_tokens: number;
-  total_cost_micros: number | null;
-  cost_status: string;
   error_code?: string | null;
   error_message?: string | null;
   approved_by?: string | null;
@@ -68,24 +64,9 @@ type ToolAuditEvent = {
 };
 type Policy = {
   organization_id: string;
-  monthly_budget_micros: number | null;
-  max_run_cost_micros: number | null;
   max_active_runs: number;
   paused: boolean;
   pause_reason: string | null;
-};
-type Usage = {
-  currency: string;
-  total_cost_micros: number;
-  priced_cost_micros: number;
-  unpriced_runs: number;
-  input_tokens: number;
-  output_tokens: number;
-  active_runs: number;
-  completed_runs: number;
-  failed_runs: number;
-  period_start: string;
-  period_end: string;
 };
 type RecoveryEvent = {
   id: string;
@@ -126,14 +107,8 @@ const labels: Record<string, string> = {
 const riskLabels: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "关键风险" };
 const activeStatuses = ["awaiting_approval", "queued", "running", "retry_wait"];
 
-function money(micros: number | null | undefined) {
-  return micros === null || micros === undefined ? "未计价" : `$${(micros / 1_000_000).toFixed(4)}`;
-}
 function formatDate(value?: string | null) {
   return value ? new Date(value).toLocaleString() : "尚未发生";
-}
-function dollars(value: number | null) {
-  return value === null ? "" : (value / 1_000_000).toFixed(2);
 }
 
 export default function ExecutionConsole() {
@@ -143,8 +118,8 @@ export default function ExecutionConsole() {
   const detailSeq = useRef(0);
 
   const [tab, setTab] = useState<ExecTab>("runs");
-  const [governanceOpen, setGovernanceOpen] = useState(false);
-  const [governanceError, setGovernanceError] = useState("");
+  const [controlOpen, setControlOpen] = useState(false);
+  const [controlError, setControlError] = useState("");
   const [runFilter, setRunFilter] = useState<RunFilter>("all");
   const [requestedTaskId, setRequestedTaskId] = useState("");
   const [requestedRunId, setRequestedRunId] = useState("");
@@ -155,7 +130,6 @@ export default function ExecutionConsole() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [policy, setPolicy] = useState<Policy | null>(null);
-  const [usage, setUsage] = useState<Usage | null>(null);
 
   const [selectedRunId, setSelectedRunId] = useState("");
   const [events, setEvents] = useState<Event[]>([]);
@@ -171,8 +145,6 @@ export default function ExecutionConsole() {
   const [evidenceReference, setEvidenceReference] = useState("");
   const [evidenceDetails, setEvidenceDetails] = useState("{}");
 
-  const [monthly, setMonthly] = useState("");
-  const [perRun, setPerRun] = useState("");
   const [maxActive, setMaxActive] = useState("5");
   const [paused, setPaused] = useState(false);
   const [pauseReason, setPauseReason] = useState("");
@@ -197,7 +169,7 @@ export default function ExecutionConsole() {
     }
     if (recId || t === "recovery") setTab("recovery");
     else setTab("runs");
-    if (t === "governance" || drawer === "governance") setGovernanceOpen(true);
+    if (t === "governance" || drawer === "governance" || drawer === "control") setControlOpen(true);
   }, []);
 
   const switchTab = (next: ExecTab) => {
@@ -205,15 +177,15 @@ export default function ExecutionConsole() {
     patchQuery({ tab: next === "runs" ? null : next });
   };
 
-  const openGovernanceDrawer = () => {
-    setGovernanceError("");
-    setGovernanceOpen(true);
-    patchQuery({ drawer: "governance" });
+  const openControlDrawer = () => {
+    setControlError("");
+    setControlOpen(true);
+    patchQuery({ drawer: "control" });
   };
 
-  const closeGovernanceDrawer = () => {
-    setGovernanceOpen(false);
-    setGovernanceError("");
+  const closeControlDrawer = () => {
+    setControlOpen(false);
+    setControlError("");
     patchQuery({ drawer: null, tab: tab === "runs" ? null : tab });
   };
 
@@ -221,22 +193,18 @@ export default function ExecutionConsole() {
     if (!id) return;
     const seq = ++loadSeq.current;
     const root = `/organizations/${id}`;
-    const [a, t, r, p, u] = await Promise.all([
+    const [a, t, r, p] = await Promise.all([
       apiJson<Agent[]>(`${root}/agents`),
       apiJson<Task[]>(`${root}/tasks`),
       apiJson<Run[]>(`${root}/execution-runs?limit=200`),
       apiJson<Policy>(`${root}/runtime-policy`),
-      apiJson<Usage>(`${root}/runtime-usage`),
     ]);
     if (seq !== loadSeq.current) return;
     setAgents(a);
     setTasks(t);
     setRuns(r);
     setPolicy(p);
-    setUsage(u);
     if (syncPolicyForm) {
-      setMonthly(dollars(p.monthly_budget_micros));
-      setPerRun(dollars(p.max_run_cost_micros));
       setMaxActive(String(p.max_active_runs));
       setPaused(p.paused);
       setPauseReason(p.pause_reason || "");
@@ -251,7 +219,6 @@ export default function ExecutionConsole() {
       return r[0]?.id || "";
     });
 
-    // Load open recovery cases independently so missing recovery scope never blocks the execution console.
     try {
       const cases = await apiJson<RecoveryCase[]>(`${root}/tool-recovery/cases?status=open`);
       if (seq !== loadSeq.current) return;
@@ -278,7 +245,6 @@ export default function ExecutionConsole() {
     setTasks([]);
     setRuns([]);
     setPolicy(null);
-    setUsage(null);
     setSelectedRunId("");
     setEvents([]);
     setDeliverables([]);
@@ -287,8 +253,8 @@ export default function ExecutionConsole() {
     setRecoveryCases([]);
     setSelectedRecoveryId("");
     setRecoveryError("");
-    setGovernanceOpen(false);
-    setGovernanceError("");
+    setControlOpen(false);
+    setControlError("");
     setError("");
     setNotice("");
     if (!orgId) {
@@ -347,6 +313,8 @@ export default function ExecutionConsole() {
 
   const pendingRuns = useMemo(() => runs.filter((r) => r.status === "awaiting_approval"), [runs]);
   const runningCount = useMemo(() => runs.filter((r) => r.status === "running").length, [runs]);
+  const completedCount = useMemo(() => runs.filter((r) => r.status === "completed").length, [runs]);
+  const failedCount = useMemo(() => runs.filter((r) => r.status === "failed").length, [runs]);
   const visibleRuns = useMemo(() => {
     if (runFilter === "all") return runs;
     if (runFilter === "active") return runs.filter((r) => activeStatuses.includes(r.status));
@@ -494,21 +462,15 @@ export default function ExecutionConsole() {
 
   async function savePolicy() {
     setBusy(true);
-    setGovernanceError("");
+    setControlError("");
     setError("");
     setNotice("");
     try {
-      const monthlyValue = monthly.trim() ? Math.round(Number(monthly) * 1_000_000) : null;
-      const runValue = perRun.trim() ? Math.round(Number(perRun) * 1_000_000) : null;
-      if (monthlyValue !== null && runValue === null) throw new Error("启用月度预算时必须设置单次运行成本上限");
-      if (monthlyValue !== null && runValue !== null && runValue > monthlyValue) throw new Error("单次运行上限不能大于月度预算");
       if (!Number.isFinite(Number(maxActive)) || Number(maxActive) < 1) throw new Error("最大并发数必须大于 0");
       if (paused && !pauseReason.trim()) throw new Error("暂停组织执行时请填写暂停原因");
       await postJson(
         `/organizations/${orgId}/runtime-policy`,
         {
-          monthly_budget_micros: monthlyValue,
-          max_run_cost_micros: runValue,
           max_active_runs: Number(maxActive),
           paused,
           pause_reason: paused ? pauseReason.trim() : null,
@@ -516,10 +478,10 @@ export default function ExecutionConsole() {
         "PUT",
       );
       await refresh(orgId, true);
-      setNotice("治理策略已保存");
-      closeGovernanceDrawer();
+      setNotice("运行控制策略已保存");
+      closeControlDrawer();
     } catch (cause) {
-      setGovernanceError(errorMessage(cause, "治理策略保存失败"));
+      setControlError(errorMessage(cause, "运行控制策略保存失败"));
     } finally {
       setBusy(false);
     }
@@ -554,8 +516,8 @@ export default function ExecutionConsole() {
           title="执行"
           detail="检视 Durable AgentRuns、执行审批、交付物与异常恢复（unknown_outcome）。每 10 秒自动同步。"
           actions={
-            <button type="button" className="secondary-button compact" onClick={openGovernanceDrawer}>
-              预算与治理
+            <button type="button" className="secondary-button compact" onClick={openControlDrawer}>
+              运行控制
             </button>
           }
         />
@@ -567,8 +529,8 @@ export default function ExecutionConsole() {
             <span>待核实恢复</span><strong>{recoveryCases.length}</strong><small>unknown_outcome 案例</small>
           </article>
           <article className="metric-card">
-            <span>本月已计价成本</span><strong>{money(usage?.priced_cost_micros)}</strong>
-            <small>{usage?.unpriced_runs || 0} 次未计价运行</small>
+            <span>已完成</span><strong>{completedCount}</strong>
+            <small>{failedCount} 次失败 · 最近 200 条范围内</small>
           </article>
         </section>
 
@@ -576,7 +538,7 @@ export default function ExecutionConsole() {
           <div className="runtime-banner danger" role="alert">
             <strong>组织执行已暂停</strong>
             <span>{policy.pause_reason || "管理员暂停了 Agent 执行"}</span>
-            <button type="button" className="secondary-button compact" onClick={openGovernanceDrawer}>调整策略 →</button>
+            <button type="button" className="secondary-button compact" onClick={openControlDrawer}>调整控制 →</button>
           </div>
         )}
 
@@ -679,9 +641,7 @@ export default function ExecutionConsole() {
                       <div><small>Agent</small><strong>{agentMap.get(selectedRun.agent_id) || selectedRun.agent_id}</strong></div>
                       <div><small>风险</small><strong>{riskLabels[selectedRun.risk_level] || selectedRun.risk_level}</strong></div>
                       <div><small>尝试次数</small><strong>{selectedRun.attempt_count}/{selectedRun.max_attempts}</strong></div>
-                      <div><small>成本</small><strong>{money(selectedRun.total_cost_micros)}</strong></div>
-                      <div><small>输入 Token</small><strong>{selectedRun.input_tokens.toLocaleString()}</strong></div>
-                      <div><small>输出 Token</small><strong>{selectedRun.output_tokens.toLocaleString()}</strong></div>
+                      <div><small>开始时间</small><strong>{formatDate(selectedRun.started_at)}</strong></div>
                     </div>
 
                     {selectedRun.status === "unknown_outcome" && (
@@ -746,9 +706,7 @@ export default function ExecutionConsole() {
                               <small>{formatDate(ev.occurred_at)}</small>
                             </div>
                             <div className="provider-turn-metrics">
-                              <span>输入 {String(turn.input_tokens ?? "未知")} tokens</span>
-                              <span>输出 {String(turn.output_tokens ?? "未知")} tokens</span>
-                              <span>成本 {turn.cost_micros === null || turn.cost_micros === undefined ? "未计价" : money(Number(turn.cost_micros))}</span>
+                              <span>工具调用 {String(turn.tool_call_count ?? 0)} 次</span>
                               <span>模型耗时 {providerDuration === null ? "未知" : providerDuration < 1000 ? `${providerDuration} ms` : `${(providerDuration / 1000).toFixed(2)} s`}</span>
                             </div>
                             {linkedTool && (
@@ -913,51 +871,32 @@ export default function ExecutionConsole() {
           </section>
         )}
 
-        <footer className="footer-note">OrgOS · 所有运行状态、预算与恢复裁决均由服务端策略与审计链权威控制</footer>
+        <footer className="footer-note">OrgOS · 所有运行状态、并发限制与恢复裁决均由服务端策略与审计链权威控制</footer>
       </main>
+
       <SideDrawer
-        open={governanceOpen}
-        onClose={closeGovernanceDrawer}
-        size="md"
-        eyebrow="RUNTIME GOVERNANCE"
-        title="预算与运行治理"
-        subtitle="预算、并发上限与紧急暂停由服务端策略执行。缺少 Token 定价时不允许启用月度预算。"
+        open={controlOpen}
+        onClose={closeControlDrawer}
+        size="sm"
+        eyebrow="RUNTIME CONTROL"
+        title="运行控制"
+        subtitle="控制组织的并发上限与紧急暂停状态，策略在服务端权威执行。所有模型调用共用统一的 LLM API Key。"
         badge={policy?.paused ? <StatusBadge status="paused" label="已暂停" /> : <StatusBadge status="active" label="运行中" />}
         busy={busy}
         footer={
           <>
-            <button type="button" className="secondary-button" disabled={busy} onClick={closeGovernanceDrawer}>取消</button>
+            <button type="button" className="secondary-button" disabled={busy} onClick={closeControlDrawer}>取消</button>
             <button type="button" className="primary-button" disabled={busy} onClick={() => void savePolicy()}>
-              {busy ? "保存中…" : "保存治理策略"}
+              {busy ? "保存中…" : "保存运行控制"}
             </button>
           </>
         }
       >
-        <Notices error={governanceError} onClearError={() => setGovernanceError("")} />
+        <Notices error={controlError} onClearError={() => setControlError("")} />
 
         <section className="drawer-section">
-          <h3>本月资源使用</h3>
-          <div className="usage-number">{money(usage?.total_cost_micros)}</div>
-          <div className="usage-caption">已计价成本 · USD（1 USD = 1,000,000 micros）</div>
-          <div className="usage-split">
-            <div><strong>{(usage?.input_tokens || 0).toLocaleString()}</strong><small>输入 Token</small></div>
-            <div><strong>{(usage?.output_tokens || 0).toLocaleString()}</strong><small>输出 Token</small></div>
-          </div>
-          <div className="usage-split">
-            <div><strong>{usage?.active_runs || 0}</strong><small>活跃运行</small></div>
-            <div><strong>{usage?.unpriced_runs || 0}</strong><small>未计价运行</small></div>
-          </div>
-        </section>
-
-        <section className="drawer-section">
-          <h3>组织运行策略</h3>
+          <h3>并发与启停控制</h3>
           <div className="drawer-form-grid">
-            <Field label="月度预算（USD，可留空）">
-              <input type="number" min="0" step="0.01" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="例如 100.00" />
-            </Field>
-            <Field label="单次运行成本上限（USD，可留空）">
-              <input type="number" min="0" step="0.01" value={perRun} onChange={(e) => setPerRun(e.target.value)} placeholder="例如 5.00" />
-            </Field>
             <Field label="组织最大活跃运行数">
               <input type="number" min="1" max="100" value={maxActive} onChange={(e) => setMaxActive(e.target.value)} />
             </Field>
@@ -972,19 +911,6 @@ export default function ExecutionConsole() {
               </span>
             </label>
           </div>
-        </section>
-
-        <section className="drawer-section">
-          <h3>计量配置说明</h3>
-          <div className="runtime-config">
-            <code>AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS</code>
-            <span>每 100 万输入 Token 的微美元价格</span>
-            <code>AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS</code>
-            <span>每 100 万输出 Token 的微美元价格</span>
-          </div>
-          <p className="runtime-note">
-            若启用月度预算，必须同时设置单次运行成本上限和两项 Token 单价。历史未计价运行会阻止继续使用月度预算，直到人工核对账单。
-          </p>
         </section>
       </SideDrawer>
       {dialog}

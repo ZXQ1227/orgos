@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from orgos_domain.execution import RunStatus
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import (
@@ -13,12 +13,11 @@ from orgos_api.api_authorization import (
     current_actor_identity,
     require_current_agent_scope,
 )
-from orgos_api.execution_service import ACTIVE_RUNS, add_event, enforce_runtime_policy, month_window
+from orgos_api.execution_service import add_event, enforce_runtime_policy
 from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
-    AgentUsageRecord,
     AuditEvent,
     OrganizationRuntimePolicy,
     Task,
@@ -34,8 +33,6 @@ async def get_policy(session: AsyncSession, organization_id: UUID) -> dict:
     if item is None:
         return {
             "organization_id": organization_id,
-            "monthly_budget_micros": None,
-            "max_run_cost_micros": None,
             "max_active_runs": 5,
             "paused": False,
             "pause_reason": None,
@@ -75,61 +72,6 @@ async def update_policy(
     await session.commit()
     await session.refresh(item)
     return item
-
-
-async def usage_summary(session: AsyncSession, organization_id: UUID) -> dict:
-    if current_actor_agent_ids() is not None:
-        raise HTTPException(403, "Organization-wide usage requires access to all Agents.")
-    start, end = month_window()
-    records = await session.execute(
-        select(
-            func.coalesce(func.sum(AgentUsageRecord.cost_micros), 0),
-            func.coalesce(func.sum(AgentUsageRecord.input_tokens), 0),
-            func.coalesce(func.sum(AgentUsageRecord.output_tokens), 0),
-        ).where(
-            AgentUsageRecord.organization_id == organization_id,
-            AgentUsageRecord.recorded_at >= start,
-            AgentUsageRecord.recorded_at < end,
-        )
-    )
-    cost, input_tokens, output_tokens = records.one()
-    unpriced = await session.scalar(
-        select(func.count(AgentRun.id)).where(
-            AgentRun.organization_id == organization_id,
-            AgentRun.created_at >= start,
-            AgentRun.created_at < end,
-            AgentRun.status.in_(
-                [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
-            ),
-            AgentRun.attempt_count > 0,
-            AgentRun.cost_status == "unpriced",
-        )
-    )
-    counts = await session.execute(
-        select(AgentRun.status, func.count(AgentRun.id))
-        .where(
-            AgentRun.organization_id == organization_id,
-            AgentRun.created_at >= start,
-            AgentRun.created_at < end,
-        )
-        .group_by(AgentRun.status)
-    )
-    by_status = dict(counts.all())
-    priced = int(cost or 0)
-    return {
-        "organization_id": organization_id,
-        "currency": "USD",
-        "period_start": start,
-        "period_end": end,
-        "total_cost_micros": priced,
-        "priced_cost_micros": priced,
-        "unpriced_runs": int(unpriced or 0),
-        "input_tokens": int(input_tokens or 0),
-        "output_tokens": int(output_tokens or 0),
-        "active_runs": sum(int(by_status.get(status, 0)) for status in ACTIVE_RUNS),
-        "completed_runs": int(by_status.get("completed", 0)),
-        "failed_runs": int(by_status.get("failed", 0)),
-    }
 
 
 async def list_organization_runs(

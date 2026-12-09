@@ -11,7 +11,6 @@ from orgos_api.execution_schemas import (
     ExecutionRunRead,
     RuntimePolicyRead,
     RuntimePolicyUpdate,
-    UsageSummaryRead,
 )
 from orgos_api.models import (
     AgentRun,
@@ -27,7 +26,6 @@ from orgos_api.runtime_governance import (
     list_run_events,
     retry_run,
     update_policy,
-    usage_summary,
 )
 from orgos_api.services import require_organization
 
@@ -60,14 +58,6 @@ async def put_runtime_policy(
 ) -> OrganizationRuntimePolicy:
     await require_organization(session, organization_id)
     return await update_policy(session, organization_id, data.model_dump())
-
-
-@router.get("/runtime-usage", response_model=UsageSummaryRead)
-async def get_runtime_usage(
-    organization_id: UUID, session: AsyncSession = Depends(get_session)
-) -> dict:
-    await require_organization(session, organization_id)
-    return await usage_summary(session, organization_id)
 
 
 @router.post("/execution-runs/{run_id}/cancel", response_model=ExecutionRunRead)

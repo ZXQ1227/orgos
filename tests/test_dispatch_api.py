@@ -326,8 +326,6 @@ def test_runtime_policy_pause_blocks_execution_creation(client: TestClient) -> N
     policy = client.put(
         f"/api/v1/organizations/{org_id}/runtime-policy",
         json={
-            "monthly_budget_micros": None,
-            "max_run_cost_micros": None,
             "max_active_runs": 5,
             "paused": True,
             "pause_reason": "Operator incident response",
@@ -342,37 +340,6 @@ def test_runtime_policy_pause_blocks_execution_creation(client: TestClient) -> N
     )
     assert run.status_code == 429
     assert "paused" in run.json()["detail"].lower()
-
-
-def test_runtime_budget_requires_model_pricing(client: TestClient) -> None:
-    org_id, _, agent_id, task_id = setup_dispatch(client)
-    proposal = client.post(
-        f"/api/v1/organizations/{org_id}/dispatch/recommendations",
-        json={"task_id": task_id},
-    ).json()
-    assigned = client.post(
-        f"/api/v1/organizations/{org_id}/dispatch/recommendations/{proposal['id']}/confirm",
-        json={"agent_id": agent_id},
-    )
-    assert assigned.status_code == 200
-
-    policy = client.put(
-        f"/api/v1/organizations/{org_id}/runtime-policy",
-        json={
-            "monthly_budget_micros": 100_000_000,
-            "max_run_cost_micros": 10_000_000,
-            "max_active_runs": 5,
-            "paused": False,
-        },
-    )
-    assert policy.status_code == 200, policy.text
-
-    run = client.post(
-        f"/api/v1/organizations/{org_id}/tasks/{task_id}/execution-runs",
-        json={"idempotency_key": "runtime-unpriced-budget-001"},
-    )
-    assert run.status_code == 409
-    assert "token prices" in run.json()["detail"].lower()
 
 
 def test_queued_run_can_be_cancelled_and_manually_retried(client: TestClient) -> None:
@@ -409,7 +376,7 @@ def test_queued_run_can_be_cancelled_and_manually_retried(client: TestClient) ->
     assert retried.json()["attempt_count"] == 0
 
 
-def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
+def test_org_run_list_and_runtime_policy_defaults(client: TestClient) -> None:
     org_id, _, agent_id, task_id = setup_dispatch(client)
     proposal = client.post(
         f"/api/v1/organizations/{org_id}/dispatch/recommendations",
@@ -429,10 +396,10 @@ def test_runtime_usage_summary_and_org_run_list(client: TestClient) -> None:
     runs = client.get(f"/api/v1/organizations/{org_id}/execution-runs")
     assert runs.status_code == 200
     assert len(runs.json()) == 1
-    usage = client.get(f"/api/v1/organizations/{org_id}/runtime-usage")
-    assert usage.status_code == 200
-    assert usage.json()["active_runs"] == 1
-    assert usage.json()["currency"] == "USD"
+    policy = client.get(f"/api/v1/organizations/{org_id}/runtime-policy")
+    assert policy.status_code == 200
+    assert policy.json()["max_active_runs"] == 5
+    assert policy.json()["paused"] is False
 
 
 def test_agent_tool_requires_explicit_grant_and_is_idempotent(

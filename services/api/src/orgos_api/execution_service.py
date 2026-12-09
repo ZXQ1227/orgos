@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from orgos_domain.dispatch import RISK_RANK
 from orgos_domain.execution import RunStatus, policy_for_risk
-from orgos_domain.governance import BudgetSnapshot, can_start_run, month_window
+from orgos_domain.governance import RuntimeControlSnapshot, can_start_run
 from orgos_domain.tasks import Task as DomainTask
 from orgos_domain.tasks import TaskStatus, transition
 from sqlalchemy import func, or_, select
@@ -18,7 +18,6 @@ from orgos_api.api_authorization import (
     require_current_agent_scope,
 )
 from orgos_api.approval_auth import require_scoped_permission
-from orgos_api.config import settings
 from orgos_api.execution_provider import ProviderError, provider_for
 from orgos_api.memory_context import build_memory_context
 from orgos_api.models import (
@@ -27,7 +26,6 @@ from orgos_api.models import (
     AgentRun,
     AgentRunDeliverable,
     AgentRunEvent,
-    AgentUsageRecord,
     AuditEvent,
     OrganizationRuntimePolicy,
     Role,
@@ -51,19 +49,10 @@ ACTIVE_RUNS = [
 
 async def runtime_snapshot(
     session: AsyncSession, organization_id: UUID, exclude_run_id: UUID | None = None
-) -> tuple[OrganizationRuntimePolicy | None, BudgetSnapshot]:
+) -> tuple[OrganizationRuntimePolicy | None, RuntimeControlSnapshot]:
     policy = await session.scalar(
         select(OrganizationRuntimePolicy).where(
             OrganizationRuntimePolicy.organization_id == organization_id
-        )
-    )
-    now = datetime.now(UTC)
-    start, end = month_window(now)
-    spent = await session.scalar(
-        select(func.coalesce(func.sum(AgentUsageRecord.cost_micros), 0)).where(
-            AgentUsageRecord.organization_id == organization_id,
-            AgentUsageRecord.recorded_at >= start,
-            AgentUsageRecord.recorded_at < end,
         )
     )
     active = await session.scalar(
@@ -73,42 +62,12 @@ async def runtime_snapshot(
             *([AgentRun.id != exclude_run_id] if exclude_run_id else []),
         )
     )
-    unpriced = await session.scalar(
-        select(func.count(AgentRun.id)).where(
-            AgentRun.organization_id == organization_id,
-            AgentRun.created_at >= start,
-            AgentRun.created_at < end,
-            AgentRun.status.in_(
-                [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
-            ),
-            AgentRun.attempt_count > 0,
-            AgentRun.cost_status == "unpriced",
-        )
-    )
-    reserved = (active or 0) * (policy.max_run_cost_micros or 0) if policy else 0
-    snapshot = BudgetSnapshot(
-        monthly_budget_micros=policy.monthly_budget_micros if policy else None,
-        spent_micros=int(spent or 0),
-        reserved_micros=reserved,
-        max_run_cost_micros=policy.max_run_cost_micros if policy else None,
+    snapshot = RuntimeControlSnapshot(
         max_active_runs=policy.max_active_runs if policy else 5,
         active_runs=int(active or 0),
         paused=policy.paused if policy else False,
-        unpriced_runs=int(unpriced or 0),
     )
     return policy, snapshot
-
-
-def calculate_cost_micros(input_tokens: int | None, output_tokens: int | None) -> int | None:
-    if input_tokens == 0 and output_tokens == 0:
-        return 0
-    if input_tokens is None or output_tokens is None:
-        return None
-    input_rate = settings.agent_runtime_input_price_per_1m_micros
-    output_rate = settings.agent_runtime_output_price_per_1m_micros
-    if input_rate is None or output_rate is None:
-        return None
-    return (input_tokens * input_rate + output_tokens * output_rate + 999_999) // 1_000_000
 
 
 async def enforce_runtime_policy(
@@ -117,15 +76,7 @@ async def enforce_runtime_policy(
     policy, snapshot = await runtime_snapshot(session, organization_id, exclude_run_id)
     if policy is None:
         return
-    if (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
-        settings.agent_runtime_input_price_per_1m_micros is None
-        or settings.agent_runtime_output_price_per_1m_micros is None
-    ):
-        raise HTTPException(409, "Configure both provider token prices before enabling runtime budgets.")
-    estimated = policy.max_run_cost_micros
-    if policy.monthly_budget_micros is not None and estimated is None:
-        raise HTTPException(409, "Set a per-run cost cap before enabling a monthly budget.")
-    allowed, reason = can_start_run(snapshot, estimated)
+    allowed, reason = can_start_run(snapshot)
     if not allowed:
         raise HTTPException(429, reason or "Runtime policy rejected this execution.")
 
@@ -135,7 +86,6 @@ def action_hash(task: Task, agent: AgentInstance) -> str:
         "task_id": str(task.id), "agent_id": str(agent.id), "title": task.title,
         "description": task.description, "acceptance_criteria": task.acceptance_criteria,
         "risk_level": task.risk_level, "required_capabilities": task.required_capabilities,
-        "budget_limit": task.budget_limit,
         "owner_role_id": str(task.owner_role_id) if task.owner_role_id else None,
         "provider": agent.provider,
         "model": agent.model,
@@ -186,37 +136,6 @@ async def _mark_run_cancelled(
         await session.commit()
         await session.refresh(run)
     return run
-
-
-async def persist_attempt_usage(
-    session: AsyncSession, run: AgentRun, agent: AgentInstance
-) -> None:
-    existing = await session.scalar(select(AgentUsageRecord.id).where(
-        AgentUsageRecord.run_id == run.id,
-        AgentUsageRecord.attempt_number == run.attempt_count,
-    ))
-    if existing is not None:
-        return
-    rows = await session.scalars(select(AgentRunEvent).where(
-        AgentRunEvent.run_id == run.id,
-        AgentRunEvent.event_type == "provider.turn",
-        AgentRunEvent.payload["attempt"].as_integer() == run.attempt_count,
-    ))
-    items = [row.payload for row in rows.all()]
-    if not items:
-        return
-    priced = all(item.get("cost_micros") is not None for item in items)
-    session.add(AgentUsageRecord(
-        organization_id=run.organization_id,
-        run_id=run.id,
-        agent_id=agent.id,
-        attempt_number=run.attempt_count,
-        provider=agent.provider or "unknown",
-        model=agent.model,
-        input_tokens=sum(item.get("input_tokens") or 0 for item in items),
-        output_tokens=sum(item.get("output_tokens") or 0 for item in items),
-        cost_micros=sum(item["cost_micros"] for item in items) if priced else None,
-    ))
 
 
 async def eligibility_error(
@@ -460,28 +379,8 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
         add_event(session, run, "run.failed", {"code": run.error_code})
         await session.commit()
         return None
-    policy, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
-    estimated = policy.max_run_cost_micros if policy else None
-    if policy and (policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None) and (
-        settings.agent_runtime_input_price_per_1m_micros is None
-        or settings.agent_runtime_output_price_per_1m_micros is None
-    ):
-        run.status = RunStatus.FAILED.value
-        run.error_code = "runtime_pricing_unconfigured"
-        run.error_message = "Configure provider token prices before execution."
-        run.completed_at = now
-        add_event(session, run, "run.failed", {"code": run.error_code})
-        await session.commit()
-        return None
-    if policy and policy.monthly_budget_micros is not None and estimated is None:
-        run.status = RunStatus.FAILED.value
-        run.error_code = "budget_policy_unconfigured"
-        run.error_message = "Monthly budget requires a per-run cost cap."
-        run.completed_at = now
-        add_event(session, run, "run.failed", {"code": run.error_code})
-        await session.commit()
-        return None
-    allowed, policy_reason = can_start_run(snapshot, estimated)
+    _, snapshot = await runtime_snapshot(session, run.organization_id, run.id)
+    allowed, policy_reason = can_start_run(snapshot)
     if not allowed:
         run.status = RunStatus.RETRY_WAIT.value
         run.next_attempt_at = now + timedelta(seconds=60)
@@ -492,8 +391,6 @@ async def claim_next_run(session: AsyncSession, worker_id: str) -> AgentRun | No
     agent = await session.scalar(
         select(AgentInstance).where(AgentInstance.id == run.agent_id).with_for_update()
     )
-    if run.status == RunStatus.RUNNING.value and run.started_at is not None and agent is not None:
-        await persist_attempt_usage(session, run, agent)
     scope_valid = (
         task is not None
         and agent is not None
@@ -556,9 +453,6 @@ async def record_failure(
     if run is None or run.status != RunStatus.RUNNING.value or run.lease_owner != worker_id:
         return
     now = datetime.now(UTC)
-    agent = await session.get(AgentInstance, run.agent_id)
-    if agent is not None:
-        await persist_attempt_usage(session, run, agent)
     run.error_code = code
     run.error_message = message[:2000]
     run.lease_owner = None
@@ -787,65 +681,18 @@ async def _execute_run_with_delegated_identity(
         )
         return await session.get(AgentRun, run_id)
 
-    cost = calculate_cost_micros(
-        provider_result.input_tokens, provider_result.output_tokens
-    )
-    run.input_tokens += provider_result.input_tokens or 0
-    run.output_tokens += provider_result.output_tokens or 0
     session.add(AgentRunEvent(
         organization_id=run.organization_id,
         run_id=run.id,
         event_type="provider.turn",
         payload={
             "attempt": run.attempt_count,
-            "input_tokens": provider_result.input_tokens,
-            "output_tokens": provider_result.output_tokens,
-            "cost_micros": cost,
             "finish_reason": provider_result.finish_reason,
             "tool_call_count": len(provider_result.tool_calls),
         },
         occurred_at=datetime.now(UTC),
     ))
-    all_turn_rows = await session.scalars(select(AgentRunEvent).where(
-        AgentRunEvent.run_id == run.id,
-        AgentRunEvent.event_type == "provider.turn",
-    ))
-    all_turns = [row.payload for row in all_turn_rows.all()]
-    if all(
-        item.get("input_tokens") is not None
-        and item.get("output_tokens") is not None
-        and item.get("cost_micros") is not None
-        for item in all_turns
-    ):
-        run.total_cost_micros = sum(item["cost_micros"] for item in all_turns)
-        run.cost_status = "priced"
-    else:
-        run.total_cost_micros = None
-        run.cost_status = "unpriced"
     await session.commit()
-
-    policy, _ = await runtime_snapshot(session, run.organization_id)
-    budget_enabled = bool(policy and (
-        policy.monthly_budget_micros is not None or policy.max_run_cost_micros is not None
-    ))
-    if budget_enabled and run.cost_status != "priced":
-        await record_failure(
-            session, run_id, worker_id, "execution_cost_unpriced",
-            "Provider did not return complete token usage; budgeted execution cannot continue.",
-            False,
-        )
-        return await session.get(AgentRun, run_id)
-    if (
-        policy and policy.max_run_cost_micros is not None
-        and run.total_cost_micros is not None
-        and run.total_cost_micros > policy.max_run_cost_micros
-    ):
-        await record_failure(
-            session, run_id, worker_id, "run_cost_limit_exceeded",
-            "Actual provider cost exceeded the configured per-run cap.",
-            False,
-        )
-        return await session.get(AgentRun, run_id)
 
     if provider_result.tool_calls:
         call = provider_result.tool_calls[0]
@@ -942,29 +789,6 @@ async def _execute_run_with_delegated_identity(
         occurred_at=datetime.now(UTC),
     ))
     digest = hashlib.sha256(content.encode()).hexdigest()
-    usage_rows = await session.scalars(select(AgentRunEvent).where(
-        AgentRunEvent.run_id == run.id,
-        AgentRunEvent.event_type == "provider.turn",
-        AgentRunEvent.payload["attempt"].as_integer() == run.attempt_count,
-    ))
-    usage_items = [row.payload for row in usage_rows.all()]
-    attempt_input = sum(item.get("input_tokens") or 0 for item in usage_items)
-    attempt_output = sum(item.get("output_tokens") or 0 for item in usage_items)
-    session.add(AgentUsageRecord(
-        organization_id=run.organization_id,
-        run_id=run.id,
-        agent_id=agent.id,
-        attempt_number=run.attempt_count,
-        provider=agent.provider or "unknown",
-        model=agent.model,
-        input_tokens=attempt_input,
-        output_tokens=attempt_output,
-        cost_micros=(
-            sum(item["cost_micros"] for item in usage_items)
-            if all(item.get("cost_micros") is not None for item in usage_items)
-            else None
-        ),
-    ))
     session.add(AgentRunDeliverable(
         organization_id=run.organization_id, run_id=run.id, kind="markdown", title=task.title,
         content=content, content_hash=digest,
@@ -977,13 +801,7 @@ async def _execute_run_with_delegated_identity(
     run.completed_at = datetime.now(UTC)
     run.lease_owner = None
     run.lease_expires_at = None
-    add_event(session, run, "run.completed", {
-        "deliverable_hash": digest,
-        "input_tokens": run.input_tokens,
-        "output_tokens": run.output_tokens,
-        "cost_micros": run.total_cost_micros,
-        "cost_status": run.cost_status,
-    })
+    add_event(session, run, "run.completed", {"deliverable_hash": digest})
     session.add(AuditEvent(
         organization_id=run.organization_id, actor_type="agent", actor_id=str(agent.id),
         action="execution_run.completed", aggregate_type="task", aggregate_id=task.id,

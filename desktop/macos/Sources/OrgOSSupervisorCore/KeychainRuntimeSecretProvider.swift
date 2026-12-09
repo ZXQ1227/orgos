@@ -14,6 +14,7 @@ public struct KeychainRuntimeSecretProvider: Sendable {
             "POSTGRES_PASSWORD",
             "MINIO_ROOT_PASSWORD",
             "APPROVAL_TOKEN_SECRET",
+            "LLM_API_KEY",
             "PLANNER_API_KEY",
             "AGENT_RUNTIME_API_KEY"
         ]

@@ -114,7 +114,6 @@ class TaskCreate(BaseModel):
     owner_role_id: UUID | None = None
     owner_agent_id: UUID | None = None
     acceptance_criteria: list[str] = Field(min_length=1)
-    budget_limit: int | None = Field(default=None, ge=0)
     due_at: datetime | None = None
     risk_level: Literal["low", "medium", "high", "critical"] = "low"
     required_capabilities: list[SkillRequirement] = Field(default_factory=list, max_length=20)
@@ -131,7 +130,6 @@ class TaskRead(ORMModel):
     owner_role_id: UUID | None
     owner_agent_id: UUID | None
     acceptance_criteria: list[str]
-    budget_limit: int | None
     due_at: datetime | None
     risk_level: str
     required_capabilities: list[SkillRequirement]

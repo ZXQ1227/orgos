@@ -54,24 +54,21 @@ def test_build_request_projects_tools_and_disables_parallel_calls() -> None:
     assert request["parallel_tool_calls"] is False
 
 
-def test_parse_text_only_completion_and_usage() -> None:
+def test_parse_text_only_completion() -> None:
     result = parse_chat_completion(
         {
             "choices": [
                 {
-                    "message": {"role": "assistant", "content": "Done.",},
+                    "message": {"role": "assistant", "content": "Done."},
                     "finish_reason": "stop",
                 }
             ],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 4},
         }
     )
 
     assert result.content == "Done."
     assert result.tool_calls == ()
     assert result.finish_reason == "stop"
-    assert result.input_tokens == 12
-    assert result.output_tokens == 4
 
 
 def test_parse_single_tool_call_preserves_provider_message_and_call_id() -> None:
@@ -202,16 +199,9 @@ def test_parse_rejects_parallel_tool_calls() -> None:
             },
             "provider_output_truncated",
         ),
-        (
-            {
-                "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": -1},
-            },
-            "invalid_provider_usage",
-        ),
     ],
 )
-def test_parse_rejects_invalid_response_shapes_and_usage(payload: dict, code: str) -> None:
+def test_parse_rejects_invalid_response_shapes(payload: dict, code: str) -> None:
     with pytest.raises(ProviderError) as exc:
         parse_chat_completion(payload)
 
@@ -228,8 +218,6 @@ async def test_mock_provider_is_deterministic_and_does_not_fake_tool_calls() -> 
 
     assert result.content == "Deterministic mock turn response."
     assert result.tool_calls == ()
-    assert result.input_tokens == 0
-    assert result.output_tokens == 0
 
     with pytest.raises(ProviderError) as exc:
         await provider.generate_turn(
@@ -249,8 +237,8 @@ async def test_mock_provider_is_deterministic_and_does_not_fake_tool_calls() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(
-    not settings.agent_runtime_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
-    reason="Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL to run the live provider smoke test.",
+    not settings.resolved_llm_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
+    reason="Set LLM_API_KEY and ORGOS_LIVE_PROVIDER_MODEL to run the live provider smoke test.",
 )
 async def test_live_openai_compatible_provider_requests_calculator_tool() -> None:
     provider = OpenAICompatibleProvider()

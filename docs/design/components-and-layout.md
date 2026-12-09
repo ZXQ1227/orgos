@@ -15,10 +15,10 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 | 导航分组 | 入口名称 | 路由 / Tab | 核心职责 | 推荐唯一图标语义 |
 |---|---|---|---|---|
 | **工作** | 总览 | `/` | 组织总览、快速开始引导、待处理事项 Top 5、Agent 状态与近期任务 | `home` |
-| | 待办 | `/operations` | 跨领域聚合待办（审批、分派、任务/执行异常、恢复、成本） | `inbox` |
+| | 待办 | `/operations` | 跨领域聚合待办（审批、分派、任务/执行异常、恢复） | `inbox` |
 | | 目标与计划 | `/planning` | 经营目标管理（`?tab=goals`）、AI 计划草案生成、内容哈希绑定审批与任务落地（`?tab=plans`） | `target` |
 | | 任务 | `/tasks` | 统一任务创建、全生命周期主从检视、内嵌可解释分派、启动执行、验收与证据时间轴 | `clipboard-list` |
-| | 执行 | `/execution` | Durable AgentRuns（`?tab=runs`）、`unknown_outcome` 异常恢复（`?tab=recovery`）；「预算与治理」收拢为右侧抽屉（`?drawer=governance` / `?tab=governance`） | `play-circle` |
+| | 执行 | `/execution` | Durable AgentRuns（`?tab=runs`）、`unknown_outcome` 异常恢复（`?tab=recovery`）；「运行控制」（并发与暂停）收拢为右侧抽屉（`?drawer=control`） | `play-circle` |
 | | 能力进化 | `/capabilities` | 经验审核、确定性质量评估、Skill Candidates（经验详情与 Candidate 终审以 `lg` 侧边抽屉呈现；后续 Skill Release / Memory 作为页内 Tab 接入） | `sparkles` |
 | **组织与配置** | 组织与 Agent | `/organization` | 部门与岗位架构（`?tab=structure`）、Agent 名册与能力验证（`?tab=agents`）；新建表单与单 Agent 工具权限以侧边抽屉呈现 | `building` |
 | | 工具与授权 | `/tools` | Tool Registry 摘要卡、Agent 显式 Tool Grants 与调用记录；点击工具滑出 Schema/配置/调用抽屉 | `shield-check` |
@@ -183,6 +183,6 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 
 二级设置面板、新建/登记表单与不打断列表上下文的详情审查统一采用 `apps/web/components/side-drawer.tsx`（基于原生 `<dialog>` 右侧滑出）：
 
-- **三档宽度**：`sm`（`440px`，新建表单与 API 身份配置）、`md`（`560px`，预算与治理、Agent 工具权限、工具详情与调用）、`lg`（`680px`，经验详情、Candidate 评估与终审）；`<= 720px` 自动全宽。
+- **三档宽度**：`sm`（`440px`，新建表单、运行控制与 API 身份配置）、`md`（`560px`，Agent 工具权限、工具详情与调用）、`lg`（`680px`，经验详情、Candidate 评估与终审）；`<= 720px` 自动全宽。
 - **结构与滚动**：固定顶栏（眉标 + 标题 + 状态徽章 + 关闭）+ 内部独立滚动主体（`overscroll-behavior: contain`，兼容 macOS `WKWebView`）+ 可选固定操作底栏。
 - **叠层与安全**：借助原生 `<dialog>` top-layer，抽屉内触发的 `ReasonDialog` 自动叠于抽屉上方；请求进行中（`busy=true`）锁定 Esc 与遮罩关闭；报错时不关闭抽屉也不清空草稿；切换 `orgId` 时立即关闭并清空抽屉上下文。

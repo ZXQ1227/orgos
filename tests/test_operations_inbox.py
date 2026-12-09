@@ -175,20 +175,8 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
                 idempotency_key=f"failed-{uuid4()}",
                 attempt_count=2,
                 error_code="provider_timeout",
-                cost_status="priced",
             )
-            unpriced_run = AgentRun(
-                organization_id=org.id,
-                task_id=blocked.id,
-                agent_id=agent.id,
-                status="completed",
-                risk_level="low",
-                action_hash="d" * 64,
-                idempotency_key=f"unpriced-{uuid4()}",
-                attempt_count=1,
-                cost_status="unpriced",
-            )
-            session.add_all([approved_run, failed_run, unpriced_run])
+            session.add_all([approved_run, failed_run])
             tool = ToolDefinition(
                 code=f"operations_tool_{uuid4().hex[:8]}",
                 name="Operations Tool",
@@ -266,13 +254,6 @@ def test_operations_inbox_aggregates_actionable_items_and_is_org_scoped(
         "tool_approval",
         "recovery_required",
     }.issubset(kinds)
-    # Low-priority cost items can be pushed past the first page by a large
-    # backlog; verify them through the dedicated cost filter instead.
-    cost_response = client.get(
-        f"/api/v1/organizations/{org_id}/operations/inbox?category=cost"
-    )
-    assert cost_response.status_code == 200, cost_response.text
-    assert "unpriced_usage" in {item["kind"] for item in cost_response.json()["items"]}
     assert payload["summary"]["critical"] >= 2
     assert payload["summary"]["total"] >= len(kinds)
     assert "never return" not in response.text

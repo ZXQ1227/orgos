@@ -569,9 +569,9 @@ async def test_hash_chain_detects_mutated_recovery_evidence(client: TestClient) 
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(
-    not settings.agent_runtime_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
+    not settings.resolved_llm_api_key or not os.getenv("ORGOS_LIVE_PROVIDER_MODEL"),
     reason=(
-        "Set AGENT_RUNTIME_API_KEY and ORGOS_LIVE_PROVIDER_MODEL "
+        "Set LLM_API_KEY and ORGOS_LIVE_PROVIDER_MODEL "
         "for the live Provider -> Tool -> Recovery E2E."
     ),
 )

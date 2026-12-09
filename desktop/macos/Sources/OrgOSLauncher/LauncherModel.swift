@@ -68,13 +68,10 @@ final class LauncherModel: ObservableObject {
             "POSTGRES_DB": "orgos",
             "POSTGRES_USER": "orgos",
             "MINIO_ROOT_USER": "orgos-local",
-            "PLANNER_API_BASE_URL": "https://api.openai.com/v1",
-            "PLANNER_MODEL": "",
+            "LLM_API_BASE_URL": "https://api.openai.com/v1",
+            "LLM_MODEL": "",
             "PLANNER_TIMEOUT_SECONDS": "45",
-            "AGENT_RUNTIME_API_BASE_URL": "https://api.openai.com/v1",
             "AGENT_RUNTIME_TIMEOUT_SECONDS": "90",
-            "AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS": "",
-            "AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS": "",
             "SANDBOX_PYTHON_ENABLED": "false",
             "TOOL_LEASE_SECONDS": "180",
             "TOOL_LEASE_HEARTBEAT_SECONDS": "30",
@@ -104,28 +101,37 @@ final class LauncherModel: ObservableObject {
 
     private func loadConfiguration() {
         let values = read()
-        apiKey = secrets.read("AGENT_RUNTIME_API_KEY") ?? secrets.read("PLANNER_API_KEY") ?? ""
-        model = values["PLANNER_MODEL"] ?? ""
-        baseURL = values["AGENT_RUNTIME_API_BASE_URL"] ?? "https://api.openai.com/v1"
+        apiKey = secrets.read("LLM_API_KEY")
+            ?? secrets.read("AGENT_RUNTIME_API_KEY")
+            ?? secrets.read("PLANNER_API_KEY")
+            ?? ""
+        model = values["LLM_MODEL"] ?? values["PLANNER_MODEL"] ?? ""
+        baseURL = values["LLM_API_BASE_URL"] ?? values["AGENT_RUNTIME_API_BASE_URL"] ?? "https://api.openai.com/v1"
     }
 
     func saveConfiguration() {
         do {
             var values = read()
-            values["AGENT_RUNTIME_API_KEY"] = ""
-            values["PLANNER_API_KEY"] = ""
-            values["AGENT_RUNTIME_API_BASE_URL"] = baseURL
-            values["PLANNER_API_BASE_URL"] = baseURL
-            values["PLANNER_MODEL"] = model
+            values.removeValue(forKey: "LLM_API_KEY")
+            values.removeValue(forKey: "AGENT_RUNTIME_API_KEY")
+            values.removeValue(forKey: "PLANNER_API_KEY")
+            values.removeValue(forKey: "AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS")
+            values.removeValue(forKey: "AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS")
+            values.removeValue(forKey: "AGENT_RUNTIME_API_BASE_URL")
+            values.removeValue(forKey: "PLANNER_API_BASE_URL")
+            values.removeValue(forKey: "PLANNER_MODEL")
+            values["LLM_API_BASE_URL"] = baseURL
+            values["LLM_MODEL"] = model
             values["AGENT_RUNTIME_TIMEOUT_SECONDS"] = "90"
             values["PLANNER_TIMEOUT_SECONDS"] = "45"
             try write(values)
             let trimmed = apiKey.trimmingCharacters(in: .whitespaces)
-            _ = secrets.write("AGENT_RUNTIME_API_KEY", value: trimmed)
-            _ = secrets.write("PLANNER_API_KEY", value: trimmed)
+            _ = secrets.write("LLM_API_KEY", value: trimmed)
+            secrets.remove("AGENT_RUNTIME_API_KEY")
+            secrets.remove("PLANNER_API_KEY")
             redactor = LogRedactor(secrets: Array(secrets.runtimeEnvironment().values))
             status = "配置已保存"
-            detail = "API Key 已保存到 macOS 钥匙串；Supervisor 启动 Runtime 时按需读取，不写入普通配置文件。"
+            detail = "统一 API Key 已保存到 macOS 钥匙串；Supervisor 启动 Runtime 时按需读取，不写入普通配置文件。"
             showSettings = false
         } catch {
             status = "保存失败"

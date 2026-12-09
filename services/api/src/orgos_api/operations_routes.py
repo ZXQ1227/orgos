@@ -22,7 +22,6 @@ router = APIRouter(
     tags=["operations-inbox"],
 )
 
-TERMINAL_RUN_STATUSES = ("completed", "failed", "cancelled")
 SOURCE_LIMIT = 250
 
 
@@ -64,7 +63,7 @@ async def get_operations_inbox(
     organization_id: UUID,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
-    category: str | None = Query(default=None, pattern=r"^(approval|dispatch|task|execution|recovery|cost)$"),
+    category: str | None = Query(default=None, pattern=r"^(approval|dispatch|task|execution|recovery)$"),
     priority: str | None = Query(default=None, pattern=r"^(critical|high|normal|low)$"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -296,33 +295,6 @@ async def get_operations_inbox(
             action_label="处理恢复",
         ))
 
-    unpriced = await session.execute(
-        select(AgentRun, Task)
-        .join(Task, Task.id == AgentRun.task_id)
-        .where(
-            AgentRun.organization_id == organization_id,
-            Task.organization_id == organization_id,
-            AgentRun.status.in_(TERMINAL_RUN_STATUSES),
-            AgentRun.attempt_count > 0,
-            AgentRun.cost_status == "unpriced",
-        )
-        .order_by(AgentRun.updated_at.desc(), AgentRun.id.desc())
-        .limit(SOURCE_LIMIT)
-    )
-    unpriced_rows = unpriced.all()
-    if len(unpriced_rows) == SOURCE_LIMIT:
-        truncated_sources.append("unpriced_runs")
-    for run, task in unpriced_rows:
-        items.append(_item(
-            kind="unpriced_usage", category="cost", priority="low",
-            title=task.title, description="执行已结束，但成本尚未完成计价",
-            occurred_at=run.updated_at or run.created_at,
-            organization_id=organization_id, task_id=task.id,
-            run_id=run.id, reference_id=run.id, status=run.cost_status,
-            href=f"/execution?orgId={organization_id}&taskId={task.id}&runId={run.id}",
-            action_label="查看成本",
-        ))
-
     items.sort(
         key=lambda item: (
             {"critical": 0, "high": 1, "normal": 2, "low": 3}[item["priority"]],
@@ -339,7 +311,7 @@ async def get_operations_inbox(
         "low": sum(item["priority"] == "low" for item in items),
         "by_category": {
             key: sum(item["category"] == key for item in items)
-            for key in ("approval", "dispatch", "task", "execution", "recovery", "cost")
+            for key in ("approval", "dispatch", "task", "execution", "recovery")
         },
         "is_complete": not truncated_sources,
         "truncated_sources": truncated_sources,

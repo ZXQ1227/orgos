@@ -51,7 +51,6 @@ const categories = [
   { id: "task", label: "任务异常" },
   { id: "execution", label: "执行异常" },
   { id: "recovery", label: "异常恢复" },
-  { id: "cost", label: "成本" },
 ] as const;
 const priorities = [
   { id: "all", label: "全部优先级" },
@@ -62,7 +61,7 @@ const priorities = [
 ] as const;
 const categoryLabels: Record<string, string> = {
   approval: "审批", dispatch: "分派", task: "任务异常",
-  execution: "执行异常", recovery: "异常恢复", cost: "成本",
+  execution: "执行异常", recovery: "异常恢复",
 };
 const priorityLabels: Record<string, string> = {
   critical: "紧急", high: "高优先级", normal: "普通", low: "低优先级",
@@ -72,7 +71,7 @@ const kindLabels: Record<string, string> = {
   unassigned_task: "待分派任务", blocked_task: "阻塞任务",
   failed_task: "失败任务", review_task: "交付待验收", execution_approval: "执行审批",
   failed_run: "失败执行", tool_approval: "工具审批",
-  recovery_required: "待核实恢复", unpriced_usage: "待计价成本",
+  recovery_required: "待核实恢复",
 };
 
 export default function OperationsInboxPage() {
@@ -166,7 +165,7 @@ export default function OperationsInboxPage() {
         <PageHeader
           eyebrow="OPERATIONS / ATTENTION QUEUE"
           title="待办"
-          detail="把审批、任务异常、执行故障、恢复和成本问题集中到一个入口。"
+          detail="把审批、分派、任务异常、执行故障与异常恢复集中到一个入口。"
           actions={
             <button type="button" className="secondary-button" onClick={() => void loadInbox(orgId, category, priority)}>
               刷新队列

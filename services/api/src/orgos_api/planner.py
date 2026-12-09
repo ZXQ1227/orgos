@@ -17,11 +17,13 @@ class PlannerProviderError(RuntimeError):
 
 
 async def generate_goal_plan(context: dict[str, Any]) -> tuple[PlanDraft, str, str]:
-    if not settings.planner_api_key or not settings.planner_model:
+    api_key = settings.resolved_llm_api_key
+    model = settings.resolved_llm_model
+    if not api_key or not model:
         raise PlannerNotConfiguredError(
-            "AI planner is not configured. Set PLANNER_API_KEY and PLANNER_MODEL."
+            "AI planner is not configured. Set LLM_API_KEY and LLM_MODEL."
         )
-    base_url = (settings.planner_api_base_url or "https://api.openai.com/v1").rstrip("/")
+    base_url = settings.resolved_llm_api_base_url.rstrip("/")
     timeout = httpx.Timeout(settings.planner_timeout_seconds)
     system_prompt = (
         "You are the planning function of OrgOS, an accountable AI company operating system. "
@@ -42,9 +44,9 @@ async def generate_goal_plan(context: dict[str, Any]) -> tuple[PlanDraft, str, s
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.planner_api_key}"},
+                headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": settings.planner_model,
+                    "model": model,
                     "temperature": 0.2,
                     "response_format": {"type": "json_object"},
                     "messages": [
@@ -61,4 +63,4 @@ async def generate_goal_plan(context: dict[str, Any]) -> tuple[PlanDraft, str, s
         draft = PlanDraft.model_validate_json(content)
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
         raise PlannerProviderError(f"AI planner failed to return a valid plan: {exc}") from exc
-    return draft, "openai-compatible", settings.planner_model
+    return draft, "openai-compatible", model

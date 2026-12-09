@@ -18,8 +18,6 @@ class ExecutionCancelRequest(BaseModel):
 
 
 class RuntimePolicyUpdate(BaseModel):
-    monthly_budget_micros: int | None = Field(default=None, ge=0)
-    max_run_cost_micros: int | None = Field(default=None, ge=0)
     max_active_runs: int = Field(default=5, ge=1, le=100)
     paused: bool = False
     pause_reason: str | None = Field(default=None, max_length=2000)
@@ -28,27 +26,10 @@ class RuntimePolicyUpdate(BaseModel):
 class RuntimePolicyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     organization_id: UUID
-    monthly_budget_micros: int | None
-    max_run_cost_micros: int | None
     max_active_runs: int
     paused: bool
     pause_reason: str | None
     updated_at: datetime
-
-
-class UsageSummaryRead(BaseModel):
-    organization_id: UUID
-    currency: str
-    period_start: datetime
-    period_end: datetime
-    total_cost_micros: int
-    priced_cost_micros: int
-    unpriced_runs: int
-    input_tokens: int
-    output_tokens: int
-    active_runs: int
-    completed_runs: int
-    failed_runs: int
 
 
 class ExecutionRunRead(BaseModel):
@@ -69,10 +50,6 @@ class ExecutionRunRead(BaseModel):
     completed_at: datetime | None
     error_code: str | None
     error_message: str | None
-    input_tokens: int
-    output_tokens: int
-    total_cost_micros: int | None
-    cost_status: str
     cancel_requested_at: datetime | None
     delegation_revoked_at: datetime | None
     delegation_revoked_by: str | None

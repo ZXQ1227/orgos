@@ -27,7 +27,6 @@ type Task = {
   acceptance_criteria: string[];
   risk_level: string;
   required_capabilities: Requirement[];
-  budget_limit?: number | null;
 };
 type Run = {
   id: string;
@@ -36,7 +35,6 @@ type Run = {
   status: string;
   created_at?: string | null;
   attempt_count?: number;
-  total_cost_micros?: number | null;
 };
 type RuntimePolicy = { paused: boolean; pause_reason?: string | null };
 type TimelineEvent = {
@@ -101,10 +99,6 @@ const riskLabels: Record<string, string> = { low: "低风险", medium: "中风�
 const filters = ["all", "backlog", "ready", "running", "review", "blocked", "failed", "done"] as const;
 type Filter = (typeof filters)[number];
 
-function formatCost(micros: number | null | undefined) {
-  return micros === null || micros === undefined ? "未计价" : `$${(micros / 1_000_000).toFixed(4)}`;
-}
-
 export default function TaskWorkspace() {
   const { organizations, orgId, setOrgId, loading: orgsLoading, error: orgsError } = useOrganizations();
   const requestSequence = useRef(0);
@@ -129,7 +123,6 @@ export default function TaskWorkspace() {
   const [taskRisk, setTaskRisk] = useState("low");
   const [taskCaps, setTaskCaps] = useState("");
   const [taskAcceptance, setTaskAcceptance] = useState("");
-  const [taskBudget, setTaskBudget] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -305,7 +298,6 @@ export default function TaskWorkspace() {
         acceptance_criteria: taskAcceptance.split("\n").map((line) => line.trim()).filter(Boolean),
         risk_level: taskRisk,
         required_capabilities: requiredCapabilities,
-        budget_limit: taskBudget ? Number(taskBudget) : null,
       });
       await refresh(orgId, created.id);
       patchQuery({ selected: created.id, taskId: null });
@@ -316,7 +308,6 @@ export default function TaskWorkspace() {
       setTaskRisk("low");
       setTaskCaps("");
       setTaskAcceptance("");
-      setTaskBudget("");
       setShowCreateForm(false);
       setNotice("任务已创建，可在右侧直接生成候选分派");
     } catch (cause) {
@@ -565,7 +556,6 @@ export default function TaskWorkspace() {
                     <strong>{selectedRun.id}</strong>
                     <small>
                       {runStatusLabel[selectedRun.status] || selectedRun.status}
-                      {" · "}成本 {formatCost(selectedRun.total_cost_micros)}
                       {" · "}尝试 {selectedRun.attempt_count ?? "未知"}
                       {" · "}{selectedRun.created_at ? new Date(selectedRun.created_at).toLocaleString() : "时间不可用"}
                     </small>
@@ -678,7 +668,6 @@ export default function TaskWorkspace() {
           <Field label="任务说明"><textarea rows={2} value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} placeholder="任务背景、边界和预期交付" /></Field>
           <Field label="所需能力（可选，每行 code:min_level）"><textarea rows={2} value={taskCaps} onChange={(e) => setTaskCaps(e.target.value)} placeholder={"research.synthesis:3\ndata.analysis:4"} /></Field>
           <Field label="验收标准（每行一项）"><textarea required rows={3} value={taskAcceptance} onChange={(e) => setTaskAcceptance(e.target.value)} placeholder={"交付研究报告\n结论附有可核验来源"} /></Field>
-          <Field label="预算上限（预留，当前不执行计量）"><input type="number" min="0" value={taskBudget} onChange={(e) => setTaskBudget(e.target.value)} placeholder="例如 1000" /></Field>
         </form>
       </SideDrawer>
     </WorkbenchShell>
