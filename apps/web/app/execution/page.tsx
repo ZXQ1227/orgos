@@ -6,6 +6,7 @@ import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Field, Notices, PageHeader, SegmentedTabs } from "../../components/page-parts";
 import { useReasonDialog } from "../../components/reason-dialog";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { ApiError, apiJson, errorMessage, postJson } from "../../lib/api";
@@ -108,7 +109,7 @@ type RecoveryCase = {
   events: RecoveryEvent[];
 };
 
-type ExecTab = "runs" | "recovery" | "governance";
+type ExecTab = "runs" | "recovery";
 type RunFilter = "all" | "awaiting_approval" | "active" | "failed" | "unknown_outcome" | "completed";
 
 const labels: Record<string, string> = {
@@ -142,6 +143,8 @@ export default function ExecutionConsole() {
   const detailSeq = useRef(0);
 
   const [tab, setTab] = useState<ExecTab>("runs");
+  const [governanceOpen, setGovernanceOpen] = useState(false);
+  const [governanceError, setGovernanceError] = useState("");
   const [runFilter, setRunFilter] = useState<RunFilter>("all");
   const [requestedTaskId, setRequestedTaskId] = useState("");
   const [requestedRunId, setRequestedRunId] = useState("");
@@ -181,6 +184,7 @@ export default function ExecutionConsole() {
 
   useEffect(() => {
     const t = readQueryParam("tab");
+    const drawer = readQueryParam("drawer");
     const taskId = readQueryParam("taskId");
     const runId = readQueryParam("runId");
     const recId = readQueryParam("recoveryCaseId");
@@ -192,13 +196,25 @@ export default function ExecutionConsole() {
       setReturnTo(reqReturn);
     }
     if (recId || t === "recovery") setTab("recovery");
-    else if (t === "governance") setTab("governance");
     else setTab("runs");
+    if (t === "governance" || drawer === "governance") setGovernanceOpen(true);
   }, []);
 
   const switchTab = (next: ExecTab) => {
     setTab(next);
     patchQuery({ tab: next === "runs" ? null : next });
+  };
+
+  const openGovernanceDrawer = () => {
+    setGovernanceError("");
+    setGovernanceOpen(true);
+    patchQuery({ drawer: "governance" });
+  };
+
+  const closeGovernanceDrawer = () => {
+    setGovernanceOpen(false);
+    setGovernanceError("");
+    patchQuery({ drawer: null, tab: tab === "runs" ? null : tab });
   };
 
   const refresh = useCallback(async (id: string, syncPolicyForm = false) => {
@@ -271,6 +287,8 @@ export default function ExecutionConsole() {
     setRecoveryCases([]);
     setSelectedRecoveryId("");
     setRecoveryError("");
+    setGovernanceOpen(false);
+    setGovernanceError("");
     setError("");
     setNotice("");
     if (!orgId) {
@@ -475,7 +493,11 @@ export default function ExecutionConsole() {
   }
 
   async function savePolicy() {
-    await act(async () => {
+    setBusy(true);
+    setGovernanceError("");
+    setError("");
+    setNotice("");
+    try {
       const monthlyValue = monthly.trim() ? Math.round(Number(monthly) * 1_000_000) : null;
       const runValue = perRun.trim() ? Math.round(Number(perRun) * 1_000_000) : null;
       if (monthlyValue !== null && runValue === null) throw new Error("启用月度预算时必须设置单次运行成本上限");
@@ -493,7 +515,14 @@ export default function ExecutionConsole() {
         },
         "PUT",
       );
-    }, "治理策略已保存", true);
+      await refresh(orgId, true);
+      setNotice("治理策略已保存");
+      closeGovernanceDrawer();
+    } catch (cause) {
+      setGovernanceError(errorMessage(cause, "治理策略保存失败"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (orgsLoading || (loading && !runs.length && !policy)) return <main className="loading">正在加载执行控制台…</main>;
@@ -523,7 +552,12 @@ export default function ExecutionConsole() {
         <PageHeader
           eyebrow="EXECUTION & RECOVERY"
           title="执行"
-          detail="检视 Durable AgentRuns、执行审批、交付物、异常恢复（unknown_outcome）与预算治理。每 10 秒自动同步。"
+          detail="检视 Durable AgentRuns、执行审批、交付物与异常恢复（unknown_outcome）。每 10 秒自动同步。"
+          actions={
+            <button type="button" className="secondary-button compact" onClick={openGovernanceDrawer}>
+              预算与治理
+            </button>
+          }
         />
 
         <section className="metric-grid">
@@ -542,6 +576,7 @@ export default function ExecutionConsole() {
           <div className="runtime-banner danger" role="alert">
             <strong>组织执行已暂停</strong>
             <span>{policy.pause_reason || "管理员暂停了 Agent 执行"}</span>
+            <button type="button" className="secondary-button compact" onClick={openGovernanceDrawer}>调整策略 →</button>
           </div>
         )}
 
@@ -552,7 +587,6 @@ export default function ExecutionConsole() {
           tabs={[
             { id: "runs", label: "运行", count: runs.length },
             { id: "recovery", label: "异常恢复", count: recoveryCases.length },
-            { id: "governance", label: "预算与治理" },
           ]}
           trailing={requestedTaskId ? <Link className="text-button" href={returnTo}>← 返回任务</Link> : undefined}
         />
@@ -879,69 +913,80 @@ export default function ExecutionConsole() {
           </section>
         )}
 
-        {tab === "governance" && (
-          <>
-            <div className="runtime-columns" style={{ marginBottom: 16 }}>
-              <section className="panel-card">
-                <div className="panel-heading"><div><h2>本月资源使用</h2><p>按供应商返回的 Token 用量与配置单价统计</p></div></div>
-                <div className="usage-number">{money(usage?.total_cost_micros)}</div>
-                <div className="usage-caption">已计价成本 · USD（1 USD = 1,000,000 micros）</div>
-                <div className="usage-split">
-                  <div><strong>{(usage?.input_tokens || 0).toLocaleString()}</strong><small>输入 Token</small></div>
-                  <div><strong>{(usage?.output_tokens || 0).toLocaleString()}</strong><small>输出 Token</small></div>
-                </div>
-                <div className="usage-split">
-                  <div><strong>{usage?.active_runs || 0}</strong><small>活跃运行</small></div>
-                  <div><strong>{usage?.unpriced_runs || 0}</strong><small>未计价运行</small></div>
-                </div>
-              </section>
-
-              <section className="panel-card">
-                <div className="panel-heading"><div><h2>计量配置说明</h2><p>定价配置由服务端环境变量管理，不允许 Agent 修改。</p></div></div>
-                <div className="runtime-config">
-                  <code>AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS</code>
-                  <span>每 100 万输入 Token 的微美元价格</span>
-                  <code>AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS</code>
-                  <span>每 100 万输出 Token 的微美元价格</span>
-                </div>
-                <p className="runtime-note">
-                  若启用月度预算，必须同时设置单次运行成本上限和两项 Token 单价。历史未计价运行会阻止继续使用月度预算，直到人工核对账单。
-                </p>
-              </section>
-            </div>
-
-            <section className="panel-card form-card">
-              <h2>组织运行策略</h2>
-              <div className="goal-form">
-                <Field label="月度预算（USD，可留空）">
-                  <input type="number" min="0" step="0.01" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="例如 100.00" />
-                </Field>
-                <Field label="单次运行成本上限（USD，可留空）">
-                  <input type="number" min="0" step="0.01" value={perRun} onChange={(e) => setPerRun(e.target.value)} placeholder="例如 5.00" />
-                </Field>
-                <Field label="组织最大活跃运行数">
-                  <input type="number" min="1" max="100" value={maxActive} onChange={(e) => setMaxActive(e.target.value)} />
-                </Field>
-                <Field label={paused ? "暂停原因（暂停时必填）" : "暂停原因"}>
-                  <input maxLength={2000} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} placeholder="记录暂停组织执行的原因" />
-                </Field>
-                <label className="runtime-toggle">
-                  <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
-                  <span>
-                    <strong>暂停组织 Agent 执行</strong>
-                    <small>暂停后不能创建或领取新执行，已经运行中的 Provider 请求不会被强制中断。</small>
-                  </span>
-                </label>
-                <button type="button" className="primary-button" disabled={busy} onClick={() => void savePolicy()}>
-                  {busy ? "保存中…" : "保存治理策略"}
-                </button>
-              </div>
-            </section>
-          </>
-        )}
-
         <footer className="footer-note">OrgOS · 所有运行状态、预算与恢复裁决均由服务端策略与审计链权威控制</footer>
       </main>
+      <SideDrawer
+        open={governanceOpen}
+        onClose={closeGovernanceDrawer}
+        size="md"
+        eyebrow="RUNTIME GOVERNANCE"
+        title="预算与运行治理"
+        subtitle="预算、并发上限与紧急暂停由服务端策略执行。缺少 Token 定价时不允许启用月度预算。"
+        badge={policy?.paused ? <StatusBadge status="paused" label="已暂停" /> : <StatusBadge status="active" label="运行中" />}
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={closeGovernanceDrawer}>取消</button>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void savePolicy()}>
+              {busy ? "保存中…" : "保存治理策略"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={governanceError} onClearError={() => setGovernanceError("")} />
+
+        <section className="drawer-section">
+          <h3>本月资源使用</h3>
+          <div className="usage-number">{money(usage?.total_cost_micros)}</div>
+          <div className="usage-caption">已计价成本 · USD（1 USD = 1,000,000 micros）</div>
+          <div className="usage-split">
+            <div><strong>{(usage?.input_tokens || 0).toLocaleString()}</strong><small>输入 Token</small></div>
+            <div><strong>{(usage?.output_tokens || 0).toLocaleString()}</strong><small>输出 Token</small></div>
+          </div>
+          <div className="usage-split">
+            <div><strong>{usage?.active_runs || 0}</strong><small>活跃运行</small></div>
+            <div><strong>{usage?.unpriced_runs || 0}</strong><small>未计价运行</small></div>
+          </div>
+        </section>
+
+        <section className="drawer-section">
+          <h3>组织运行策略</h3>
+          <div className="drawer-form-grid">
+            <Field label="月度预算（USD，可留空）">
+              <input type="number" min="0" step="0.01" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="例如 100.00" />
+            </Field>
+            <Field label="单次运行成本上限（USD，可留空）">
+              <input type="number" min="0" step="0.01" value={perRun} onChange={(e) => setPerRun(e.target.value)} placeholder="例如 5.00" />
+            </Field>
+            <Field label="组织最大活跃运行数">
+              <input type="number" min="1" max="100" value={maxActive} onChange={(e) => setMaxActive(e.target.value)} />
+            </Field>
+            <Field label={paused ? "暂停原因（暂停时必填）" : "暂停原因"}>
+              <input maxLength={2000} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} placeholder="记录暂停组织执行的原因" />
+            </Field>
+            <label className="runtime-toggle">
+              <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
+              <span>
+                <strong>暂停组织 Agent 执行</strong>
+                <small>暂停后不能创建或领取新执行，已经运行中的 Provider 请求不会被强制中断。</small>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section className="drawer-section">
+          <h3>计量配置说明</h3>
+          <div className="runtime-config">
+            <code>AGENT_RUNTIME_INPUT_PRICE_PER_1M_MICROS</code>
+            <span>每 100 万输入 Token 的微美元价格</span>
+            <code>AGENT_RUNTIME_OUTPUT_PRICE_PER_1M_MICROS</code>
+            <span>每 100 万输出 Token 的微美元价格</span>
+          </div>
+          <p className="runtime-note">
+            若启用月度预算，必须同时设置单次运行成本上限和两项 Token 单价。历史未计价运行会阻止继续使用月度预算，直到人工核对账单。
+          </p>
+        </section>
+      </SideDrawer>
       {dialog}
     </WorkbenchShell>
   );

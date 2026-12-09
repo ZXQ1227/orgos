@@ -7,6 +7,7 @@ import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Notices, PageHeader } from "../../components/page-parts";
 import { useReasonDialog } from "../../components/reason-dialog";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
@@ -64,12 +65,12 @@ export default function ToolConsole() {
   const [calls, setCalls] = useState<Call[]>([]);
   const [agentId, setAgentId] = useState("");
   const [runId, setRunId] = useState("");
+  const [selectedToolCode, setSelectedToolCode] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // Legacy deep-link redirect: `/tools?recoveryCaseId=X` → `/execution?tab=recovery&recoveryCaseId=X`.
   useEffect(() => {
     const recoveryCaseId = readQueryParam("recoveryCaseId");
     if (recoveryCaseId) {
@@ -109,6 +110,7 @@ export default function ToolConsole() {
     setCalls([]);
     setAgentId("");
     setRunId("");
+    setSelectedToolCode("");
     setError("");
     setNotice("");
     if (!orgId) {
@@ -159,6 +161,11 @@ export default function ToolConsole() {
   const grantMap = useMemo(() => new Map(grants.map((g) => [g.tool_code, g])), [grants]);
   const selectedRun = runs.find((r) => r.id === runId);
   const selectedAgent = agents.find((a) => a.id === agentId);
+  const selectedTool = tools.find((t) => t.code === selectedToolCode) || null;
+  const selectedToolCalls = useMemo(
+    () => (selectedTool ? calls.filter((c) => c.tool_code === selectedTool.code) : []),
+    [calls, selectedTool],
+  );
 
   async function reloadAfterMutation(message: string) {
     setBusy(true);
@@ -270,7 +277,7 @@ export default function ToolConsole() {
         <PageHeader
           eyebrow="AGENT TOOL RUNTIME"
           title="工具与授权"
-          detail="管理工具注册表启停、Agent 显式授权与工具调用审批；异常恢复（unknown_outcome）已收敛至「执行」页。"
+          detail="点击任意工具打开侧边抽屉查看 Schema、启停配置与 Agent 授权；异常恢复在「执行」页处理。"
           actions={<Link className="secondary-button compact" href={`/execution?orgId=${encodeURIComponent(orgId)}&tab=recovery`}>查看异常恢复 →</Link>}
         />
 
@@ -279,7 +286,7 @@ export default function ToolConsole() {
         <div className="runtime-banner danger">
           <strong>安全边界提醒</strong>
           <span>
-            工具注册表写操作、Agent 授权与审批使用顶部「API 身份」栏的短时签名 Bearer Token。Python 沙箱默认关闭，容器隔离不等于能抵御恶意代码的强安全边界，仅限本地可信环境运行。
+            工具注册表写操作、Agent 授权与审批使用顶栏「API 身份」中的短时签名 Bearer Token。Python 沙箱默认关闭，容器隔离不等于能抵御恶意代码的强安全边界，仅限本地可信环境运行。
           </span>
         </div>
 
@@ -312,33 +319,32 @@ export default function ToolConsole() {
           <div className="tool-grid">
             {tools.map((tool) => {
               const grant = grantMap.get(tool.code);
+              const granted = Boolean(grant?.enabled);
               return (
-                <article className="tool-card" key={tool.code}>
+                <article
+                  className={selectedToolCode === tool.code ? "tool-card tool-card-summary selected" : "tool-card tool-card-summary"}
+                  key={tool.code}
+                >
                   <div className="tool-card-top">
                     <div><strong>{tool.name}</strong><small>{tool.code} · v{tool.version}</small></div>
-                    <StatusBadge status={tool.enabled ? "active" : "disabled"} label={tool.enabled ? "已启用" : "已停用"} />
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <StatusBadge status={tool.enabled ? "active" : "disabled"} label={tool.enabled ? "已启用" : "已停用"} />
+                      <StatusBadge status={granted ? "verified" : "neutral"} label={granted ? "当前 Agent 已授权" : "未授权"} />
+                    </div>
                   </div>
                   <p>{tool.description}</p>
                   <div className="tool-tags">
                     <span>{tool.risk_level} risk</span>
                     <span>{tool.requires_approval ? "需人工审批" : "免审批"}</span>
                     <span>{tool.execution_mode}</span>
+                    <span>{tool.side_effect_mode}</span>
                   </div>
-                  <pre>{JSON.stringify(tool.input_schema, null, 2)}</pre>
                   <div className="tool-card-actions">
-                    <button type="button" className="secondary-button compact" disabled={busy} onClick={() => requestToggleTool(tool)}>
-                      {tool.enabled ? "停用工具" : "启用工具"}
+                    <button type="button" className="secondary-button compact" onClick={() => setSelectedToolCode(tool.code)}>
+                      检视 Schema 与配置 →
                     </button>
                     <button type="button" className="secondary-button compact" disabled={busy || !tool.enabled || !agentId} onClick={() => requestToggleGrant(tool)}>
-                      {grant?.enabled ? "撤销授权" : "授权当前 Agent"}
-                    </button>
-                    <button
-                      type="button"
-                      className="primary-button compact"
-                      disabled={busy || !tool.enabled || !grant?.enabled || selectedRun?.status !== "running"}
-                      onClick={() => requestDebugCall(tool)}
-                    >
-                      调试调用
+                      {granted ? "撤销授权" : "授权"}
                     </button>
                   </div>
                 </article>
@@ -378,6 +384,87 @@ export default function ToolConsole() {
 
         <footer className="footer-note">OrgOS · 工具权限与调用均经过服务端策略与不可变契约快照校验</footer>
       </main>
+
+      <SideDrawer
+        open={Boolean(selectedTool)}
+        onClose={() => setSelectedToolCode("")}
+        size="md"
+        eyebrow="TOOL DEFINITION & GOVERNANCE"
+        title={selectedTool?.name || "工具详情"}
+        subtitle={selectedTool ? `${selectedTool.code} · v${selectedTool.version} · ${selectedTool.description}` : undefined}
+        badge={
+          selectedTool ? (
+            <StatusBadge status={selectedTool.enabled ? "active" : "disabled"} label={selectedTool.enabled ? "已启用" : "已停用"} />
+          ) : undefined
+        }
+        busy={busy}
+      >
+        {selectedTool && (
+          <>
+            <section className="drawer-section">
+              <h3>运行属性与操作</h3>
+              <div className="tool-tags">
+                <span>{selectedTool.risk_level} risk</span>
+                <span>{selectedTool.requires_approval ? "需人工审批" : "免审批"}</span>
+                <span>{selectedTool.execution_mode}</span>
+                <span>{selectedTool.side_effect_mode}</span>
+              </div>
+              <div className="tool-card-actions">
+                <button type="button" className="secondary-button compact" disabled={busy} onClick={() => requestToggleTool(selectedTool)}>
+                  {selectedTool.enabled ? "停用工具" : "启用工具"}
+                </button>
+                <button type="button" className="secondary-button compact" disabled={busy || !selectedTool.enabled || !agentId} onClick={() => requestToggleGrant(selectedTool)}>
+                  {grantMap.get(selectedTool.code)?.enabled ? `撤销 ${selectedAgent?.display_name || "Agent"} 授权` : `授权给 ${selectedAgent?.display_name || "当前 Agent"}`}
+                </button>
+                <button
+                  type="button"
+                  className="primary-button compact"
+                  disabled={busy || !selectedTool.enabled || !grantMap.get(selectedTool.code)?.enabled || selectedRun?.status !== "running"}
+                  onClick={() => requestDebugCall(selectedTool)}
+                >
+                  调试调用
+                </button>
+              </div>
+              {selectedRun?.status !== "running" && (
+                <small className="muted">调试调用需要在主页面选择处于 running 状态的 Run，且该工具对当前 Agent 已授权。</small>
+              )}
+            </section>
+
+            <section className="drawer-section">
+              <h3>输入契约（input_schema）</h3>
+              <pre>{JSON.stringify(selectedTool.input_schema, null, 2)}</pre>
+            </section>
+
+            <section className="drawer-section">
+              <h3>当前 Run 的该工具调用（{selectedToolCalls.length}）</h3>
+              {!runId ? (
+                <small className="muted">尚未选择 Run。</small>
+              ) : selectedToolCalls.length === 0 ? (
+                <small className="muted">当前 Run 尚无此工具的调用记录。</small>
+              ) : (
+                selectedToolCalls.map((call) => (
+                  <article className="tool-call-card" key={call.id}>
+                    <div className="tool-card-top">
+                      <div><strong>{call.id.slice(0, 8)}</strong><small>{new Date(call.created_at).toLocaleString()}</small></div>
+                      <StatusBadge status={call.status} label={statusLabel[call.status] || call.status} />
+                    </div>
+                    <pre>{JSON.stringify(call.input_json, null, 2)}</pre>
+                    {call.result_json && <pre>{JSON.stringify(call.result_json, null, 2)}</pre>}
+                    {call.error_message && <p className="tool-error">{call.error_message}</p>}
+                    {call.status === "awaiting_approval" && (
+                      <div className="tool-card-actions">
+                        <button type="button" className="primary-button compact" disabled={busy} onClick={() => requestCallApproval(call, true)}>批准调用</button>
+                        <button type="button" className="subtle-danger" disabled={busy} onClick={() => requestCallApproval(call, false)}>拒绝调用</button>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
+            </section>
+          </>
+        )}
+      </SideDrawer>
+
       {dialog}
     </WorkbenchShell>
   );

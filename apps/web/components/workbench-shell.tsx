@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "./icon";
 
@@ -79,6 +80,29 @@ export function WorkbenchSidebar({
   );
 }
 
+function ApiIdentityTrigger() {
+  const [hasToken, setHasToken] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setHasToken(Boolean((window.sessionStorage.getItem("orgos_access_token") || "").trim()));
+    sync();
+    window.addEventListener("orgos-auth-token-change", sync);
+    return () => window.removeEventListener("orgos-auth-token-change", sync);
+  }, []);
+
+  return (
+    <button
+      type="button"
+      className={hasToken ? "api-status-chip" : "api-status-chip missing"}
+      onClick={() => window.dispatchEvent(new Event("orgos-open-auth-drawer"))}
+      title="查看或更换短时 API Bearer Token"
+    >
+      <span className={hasToken ? "auth-token-dot configured" : "auth-token-dot"} aria-hidden="true" />
+      <span>{hasToken ? "API 身份" : "未配置令牌"}</span>
+    </button>
+  );
+}
+
 export function WorkbenchShell({ activePath = "/", title, children, workspaceSwitcher, headerActions }: Props) {
   const resolvedTitle = title || allNavItems.find((item) => item.href === activePath)?.label || "工作台";
   return (
@@ -91,6 +115,7 @@ export function WorkbenchShell({ activePath = "/", title, children, workspaceSwi
           </div>
           <div className="topbar-right">
             <span className="workbench-topbar-label">ORGOS WORKBENCH</span>
+            <ApiIdentityTrigger />
             {headerActions}
           </div>
         </header>

@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Field, Notices, PageHeader, SegmentedTabs } from "../../components/page-parts";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
@@ -60,6 +61,8 @@ export default function PlanningPage() {
   const [roles, setRoles] = useState<Role[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [showGoalForm, setShowGoalForm] = useState(false);
+  const [showGenerateDrawer, setShowGenerateDrawer] = useState(false);
+  const [drawerError, setDrawerError] = useState("");
 
   const [goalId, setGoalId] = useState("");
   const [context, setContext] = useState("");
@@ -118,6 +121,9 @@ export default function PlanningPage() {
     setSelectedId("");
     setDraft(null);
     setComment("");
+    setShowGoalForm(false);
+    setShowGenerateDrawer(false);
+    setDrawerError("");
     setError("");
     setNotice("");
     if (!orgId) {
@@ -173,7 +179,11 @@ export default function PlanningPage() {
     event.preventDefault();
     const formEl = event.currentTarget;
     const form = new FormData(formEl);
-    await act(async () => {
+    setBusy(true);
+    setDrawerError("");
+    setError("");
+    setNotice("");
+    try {
       const created = await postJson<Goal>(`/organizations/${orgId}/goals`, {
         title: form.get("title"),
         description: form.get("description"),
@@ -188,20 +198,35 @@ export default function PlanningPage() {
       setGoalId(created.id);
       formEl.reset();
       setShowGoalForm(false);
-    }, "经营目标已创建，可直接为其生成 AI 计划");
+      setNotice("经营目标已创建，可直接为其生成 AI 计划");
+    } catch (cause) {
+      setDrawerError(errorMessage(cause, "创建经营目标失败"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!goalId) return;
-    await act(async () => {
+    setBusy(true);
+    setDrawerError("");
+    setError("");
+    setNotice("");
+    try {
       const plan = await postJson<Plan>(`/organizations/${orgId}/goals/${goalId}/plans`, {
         planning_context: context.trim() || null,
       });
       await refresh(orgId, plan.id);
       setContext("");
+      setShowGenerateDrawer(false);
       switchTab("plans");
-    }, "AI 计划已生成，请审阅后再审批");
+      setNotice("AI 计划已生成，请审阅后再审批");
+    } catch (cause) {
+      setDrawerError(errorMessage(cause, "生成 AI 计划失败"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveRevision() {
@@ -270,11 +295,23 @@ export default function PlanningPage() {
           title="目标与计划"
           detail="先定义经营目标与成功指标，再由 AI 生成任务分解方案并经人工审批落地为正式任务。"
           actions={
-            tab === "goals" ? (
-              <button type="button" className="primary-button compact" onClick={() => setShowGoalForm((v) => !v)}>
-                {showGoalForm ? "收起创建表单" : "＋ 新建目标"}
+            <>
+              <button
+                type="button"
+                className="secondary-button compact"
+                disabled={!goals.length}
+                onClick={() => { setDrawerError(""); setShowGenerateDrawer(true); }}
+              >
+                生成 AI 计划
               </button>
-            ) : undefined
+              <button
+                type="button"
+                className="primary-button compact"
+                onClick={() => { setDrawerError(""); setShowGoalForm(true); }}
+              >
+                ＋ 新建目标
+              </button>
+            </>
           }
         />
 
@@ -292,19 +329,6 @@ export default function PlanningPage() {
 
         {tab === "goals" && (
           <>
-            {showGoalForm && (
-              <section className="panel-card form-card collapsible-form-card">
-                <h2>创建经营目标</h2>
-                <form onSubmit={createGoal} className="goal-form">
-                  <Field label="目标名称"><input name="title" required placeholder="例如：完成 OrgOS 首个可用版本" /></Field>
-                  <Field label="目标描述"><textarea name="description" required rows={3} placeholder="为什么要做？希望带来什么业务结果？" /></Field>
-                  <Field label="成功指标（每行一项）"><textarea name="success_metrics" rows={3} placeholder={"完成 1 个端到端业务流程\n关键操作有审计记录"} /></Field>
-                  <Field label="截止日期"><input name="due_at" type="date" /></Field>
-                  <button type="submit" className="primary-button" disabled={busy}>{busy ? "创建中…" : "＋ 创建目标"}</button>
-                </form>
-              </section>
-            )}
-
             {goals.length ? (
               <div className="goal-list">
                 {goals.map((goal) => {
@@ -333,7 +357,8 @@ export default function PlanningPage() {
                           className="secondary-button compact"
                           onClick={() => {
                             setGoalId(goal.id);
-                            switchTab("plans");
+                            setDrawerError("");
+                            setShowGenerateDrawer(true);
                           }}
                         >
                           生成 AI 计划 →
@@ -352,36 +377,7 @@ export default function PlanningPage() {
         )}
 
         {tab === "plans" && (
-          <>
-            <section className="panel-card" style={{ marginBottom: 16 }}>
-              <div className="panel-heading">
-                <div><h2>生成 AI 计划</h2><p>基于所选目标、成功指标与当前组织岗位生成任务分解草案</p></div>
-              </div>
-              <form onSubmit={generate} className="stack-form">
-                <Field label="选择经营目标">
-                  <select required value={goalId} onChange={(e) => setGoalId(e.target.value)}>
-                    <option value="">选择一个目标…</option>
-                    {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
-                  </select>
-                </Field>
-                <Field label="补充背景与约束（可选）">
-                  <textarea rows={2} value={context} onChange={(e) => setContext(e.target.value)} placeholder="例如：先完成最小可用版本；关键步骤需人工验收…" />
-                </Field>
-                <div>
-                  <button type="submit" className="primary-button" disabled={busy || !goalId}>
-                    {busy ? "正在生成…" : "生成 AI 计划"}
-                  </button>
-                </div>
-                {!goals.length && (
-                  <div className="empty-state">
-                    当前组织还没有经营目标。
-                    <button type="button" className="text-button" onClick={() => { setShowGoalForm(true); switchTab("goals"); }}>前往新建目标 →</button>
-                  </div>
-                )}
-              </form>
-            </section>
-
-            <div className="planning-layout">
+          <div className="planning-layout">
               <section className="panel-card plan-inbox">
                 <div className="panel-heading">
                   <div><h2>计划提案</h2><p>{plans.length} 份提案</p></div>
@@ -490,15 +486,71 @@ export default function PlanningPage() {
                     <div className="hash-note">审批绑定 SHA-256：{selectedPlan.content_hash}</div>
                   </>
                 ) : (
-                  <div className="empty-state">选择一份计划提案，或在上方为经营目标生成新计划。</div>
+                  <div className="empty-state">选择一份计划提案，或点击右上角「生成 AI 计划」为经营目标创建新方案。</div>
                 )}
               </section>
             </div>
-          </>
         )}
 
         <footer className="footer-note">OrgOS · 计划生成不等于任务执行 · 正式任务创建必须经过人工审批</footer>
       </main>
+
+      <SideDrawer
+        open={showGoalForm}
+        onClose={() => setShowGoalForm(false)}
+        size="sm"
+        eyebrow="NEW BUSINESS GOAL"
+        title="创建经营目标"
+        subtitle="明确预期结果和可衡量的成功指标。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowGoalForm(false)}>取消</button>
+            <button type="submit" form="create-goal-drawer-form" className="primary-button" disabled={busy}>
+              {busy ? "创建中…" : "创建目标"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        <form id="create-goal-drawer-form" onSubmit={createGoal} className="drawer-form-grid">
+          <Field label="目标名称"><input autoFocus name="title" required placeholder="例如：完成 OrgOS 首个可用版本" /></Field>
+          <Field label="目标描述"><textarea name="description" required rows={3} placeholder="为什么要做？希望带来什么业务结果？" /></Field>
+          <Field label="成功指标（每行一项）"><textarea name="success_metrics" rows={3} placeholder={"完成 1 个端到端业务流程\n关键操作有审计记录"} /></Field>
+          <Field label="截止日期"><input name="due_at" type="date" /></Field>
+        </form>
+      </SideDrawer>
+
+      <SideDrawer
+        open={showGenerateDrawer}
+        onClose={() => setShowGenerateDrawer(false)}
+        size="sm"
+        eyebrow="AI PLANNING"
+        title="生成 AI 计划"
+        subtitle="基于目标、成功指标与当前组织岗位生成任务分解草案；生成后仍需人工审批才会创建正式任务。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowGenerateDrawer(false)}>取消</button>
+            <button type="submit" form="generate-plan-drawer-form" className="primary-button" disabled={busy || !goalId}>
+              {busy ? "正在生成…" : "生成计划草案"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        <form id="generate-plan-drawer-form" onSubmit={generate} className="drawer-form-grid">
+          <Field label="选择经营目标">
+            <select required value={goalId} onChange={(e) => setGoalId(e.target.value)}>
+              <option value="">选择一个目标…</option>
+              {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
+            </select>
+          </Field>
+          <Field label="补充背景与约束（可选）">
+            <textarea rows={4} value={context} onChange={(e) => setContext(e.target.value)} placeholder="例如：先完成最小可用版本；关键步骤需人工验收…" />
+          </Field>
+        </form>
+      </SideDrawer>
     </WorkbenchShell>
   );
 }

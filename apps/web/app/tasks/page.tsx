@@ -6,6 +6,7 @@ import { DispatchPanel } from "../../components/dispatch-panel";
 import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Field, Notices, PageHeader } from "../../components/page-parts";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
@@ -119,6 +120,7 @@ export default function TaskWorkspace() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [createError, setCreateError] = useState("");
 
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
@@ -182,6 +184,8 @@ export default function TaskWorkspace() {
     setPolicy(null);
     setTimeline([]);
     setTimelineHasMore(false);
+    setShowCreateForm(false);
+    setCreateError("");
     setError("");
     setNotice("");
     if (!orgId) {
@@ -280,6 +284,7 @@ export default function TaskWorkspace() {
   async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
+    setCreateError("");
     setError("");
     setNotice("");
     const requiredCapabilities = taskCaps
@@ -315,7 +320,7 @@ export default function TaskWorkspace() {
       setShowCreateForm(false);
       setNotice("任务已创建，可在右侧直接生成候选分派");
     } catch (cause) {
-      setError(errorMessage(cause, "创建任务失败"));
+      setCreateError(errorMessage(cause, "创建任务失败"));
     } finally {
       setBusy(false);
     }
@@ -403,49 +408,13 @@ export default function TaskWorkspace() {
           title="任务"
           detail="创建任务、生成可解释分派、启动执行并完成交付验收，全生命周期在同一页闭环。"
           actions={
-            <button type="button" className="primary-button compact" onClick={() => setShowCreateForm((v) => !v)}>
-              {showCreateForm ? "收起新建表单" : "＋ 新建任务"}
+            <button type="button" className="primary-button compact" onClick={() => { setCreateError(""); setShowCreateForm(true); }}>
+              ＋ 新建任务
             </button>
           }
         />
 
         <Notices error={error || orgsError} notice={notice} onClearError={() => setError("")} onClearNotice={() => setNotice("")} />
-
-        {showCreateForm && (
-          <section className="panel-card form-card collapsible-form-card">
-            <div className="panel-heading">
-              <div>
-                <h2>新建任务</h2>
-                <p>任务创建后保持待分派状态，需在任务详情中通过候选评分与人工确认分派 Agent</p>
-              </div>
-            </div>
-            <form className="goal-form" onSubmit={createTask}>
-              <Field label="任务名称"><input required value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="例如：分析目标市场并形成研究报告" /></Field>
-              <Field label="关联经营目标（可选）">
-                <select value={taskGoalId} onChange={(e) => setTaskGoalId(e.target.value)}>
-                  <option value="">不关联目标</option>
-                  {goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
-                </select>
-              </Field>
-              <Field label="责任岗位（可选）">
-                <select value={taskRoleId} onChange={(e) => setTaskRoleId(e.target.value)}>
-                  <option value="">由调度策略匹配</option>
-                  {roles.map((r) => <option key={r.id} value={r.id}>{r.name} · 风险上限 {riskLabels[r.risk_ceiling] || r.risk_ceiling}</option>)}
-                </select>
-              </Field>
-              <Field label="风险等级">
-                <select value={taskRisk} onChange={(e) => setTaskRisk(e.target.value)}>
-                  {Object.entries(riskLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
-              </Field>
-              <Field label="任务说明"><textarea rows={2} value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} placeholder="任务背景、边界和预期交付" /></Field>
-              <Field label="所需能力（可选，每行 code:min_level）"><textarea rows={2} value={taskCaps} onChange={(e) => setTaskCaps(e.target.value)} placeholder={"research.synthesis:3\ndata.analysis:4"} /></Field>
-              <Field label="验收标准（每行一项）"><textarea required rows={3} value={taskAcceptance} onChange={(e) => setTaskAcceptance(e.target.value)} placeholder={"交付研究报告\n结论附有可核验来源"} /></Field>
-              <Field label="预算上限（预留，当前不执行计量）"><input type="number" min="0" value={taskBudget} onChange={(e) => setTaskBudget(e.target.value)} placeholder="例如 1000" /></Field>
-              <button type="submit" className="primary-button" disabled={busy}>{busy ? "创建中…" : "＋ 创建任务"}</button>
-            </form>
-          </section>
-        )}
 
         <div className="metric-grid task-lifecycle-metrics">
           <div className="metric-card"><span>全部任务</span><strong>{tasks.length}</strong><small>当前组织任务总量</small></div>
@@ -669,6 +638,49 @@ export default function TaskWorkspace() {
 
         <footer className="footer-note">任务状态与执行记录来自服务端；分派、运行审批、工具授权和执行治理仍由各自的服务端策略控制。</footer>
       </main>
+      <SideDrawer
+        open={showCreateForm}
+        onClose={() => setShowCreateForm(false)}
+        size="sm"
+        eyebrow="NEW TASK"
+        title="新建任务"
+        subtitle="任务创建后保持待分派状态，在任务详情中通过候选评分与人工确认分派 Agent。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => setShowCreateForm(false)}>取消</button>
+            <button type="submit" form="create-task-drawer-form" className="primary-button" disabled={busy}>
+              {busy ? "创建中…" : "创建任务"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={createError} onClearError={() => setCreateError("")} />
+        <form id="create-task-drawer-form" className="drawer-form-grid" onSubmit={createTask}>
+          <Field label="任务名称"><input autoFocus required value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="例如：分析目标市场并形成研究报告" /></Field>
+          <Field label="关联经营目标（可选）">
+            <select value={taskGoalId} onChange={(e) => setTaskGoalId(e.target.value)}>
+              <option value="">不关联目标</option>
+              {goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+            </select>
+          </Field>
+          <Field label="责任岗位（可选）">
+            <select value={taskRoleId} onChange={(e) => setTaskRoleId(e.target.value)}>
+              <option value="">由调度策略匹配</option>
+              {roles.map((r) => <option key={r.id} value={r.id}>{r.name} · 风险上限 {riskLabels[r.risk_ceiling] || r.risk_ceiling}</option>)}
+            </select>
+          </Field>
+          <Field label="风险等级">
+            <select value={taskRisk} onChange={(e) => setTaskRisk(e.target.value)}>
+              {Object.entries(riskLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
+          <Field label="任务说明"><textarea rows={2} value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} placeholder="任务背景、边界和预期交付" /></Field>
+          <Field label="所需能力（可选，每行 code:min_level）"><textarea rows={2} value={taskCaps} onChange={(e) => setTaskCaps(e.target.value)} placeholder={"research.synthesis:3\ndata.analysis:4"} /></Field>
+          <Field label="验收标准（每行一项）"><textarea required rows={3} value={taskAcceptance} onChange={(e) => setTaskAcceptance(e.target.value)} placeholder={"交付研究报告\n结论附有可核验来源"} /></Field>
+          <Field label="预算上限（预留，当前不执行计量）"><input type="number" min="0" value={taskBudget} onChange={(e) => setTaskBudget(e.target.value)} placeholder="例如 1000" /></Field>
+        </form>
+      </SideDrawer>
     </WorkbenchShell>
   );
 }

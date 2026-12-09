@@ -6,6 +6,7 @@ import { CandidateEvaluationPanel } from "../../components/candidate-evaluation-
 import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Notices, PageHeader } from "../../components/page-parts";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
@@ -310,6 +311,7 @@ export default function CapabilityEvolutionPage() {
                       className="record"
                       key={item.id}
                       onClick={() => {
+                        setSelectedCandidate(null);
                         setSelectedExperienceId(item.id);
                         patchQuery({ orgId, experienceId: item.id });
                       }}
@@ -373,13 +375,23 @@ export default function CapabilityEvolutionPage() {
                           type="button"
                           className="text-button"
                           onClick={() => {
+                            setSelectedCandidate(null);
                             setSelectedExperienceId(item.experience_id);
                             patchQuery({ orgId, experienceId: item.experience_id });
                           }}
                         >
                           查看来源经验 →
                         </button>
-                        <button type="button" className="text-button" onClick={() => setSelectedCandidate(item)}>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => {
+                            setSelectedExperienceId("");
+                            setSelectedExperience(null);
+                            patchQuery({ experienceId: null });
+                            setSelectedCandidate(item);
+                          }}
+                        >
                           评估与人工审查 →
                         </button>
                       </div>
@@ -393,44 +405,60 @@ export default function CapabilityEvolutionPage() {
           )}
         </section>
 
-        {selectedCandidate && (
-          <section className="panel-card detail-card">
-            <div className="detail-head">
-              <div>
-                <div className="eyebrow">CANDIDATE EVALUATION / FINAL REVIEW</div>
-                <h2>{selectedCandidate.revision.proposal_json.display_name}</h2>
-              </div>
-              <button type="button" className="secondary-button compact" onClick={() => setSelectedCandidate(null)}>关闭审查</button>
-            </div>
-            <p className="detail-summary">{selectedCandidate.revision.proposal_json.purpose}</p>
-            <CandidateEvaluationPanel
-              key={`${orgId}:${selectedCandidate.id}`}
-              organizationId={orgId}
-              candidateId={selectedCandidate.id}
-              revision={selectedCandidate.current_revision}
-              candidateStatus={selectedCandidate.status}
-            />
-          </section>
-        )}
+      </main>
 
+      <SideDrawer
+        open={Boolean(selectedCandidate)}
+        onClose={() => setSelectedCandidate(null)}
+        size="lg"
+        eyebrow="CANDIDATE EVALUATION / FINAL REVIEW"
+        title={selectedCandidate?.revision.proposal_json.display_name || "候选技能审查"}
+        subtitle={selectedCandidate?.revision.proposal_json.purpose}
+        badge={
+          selectedCandidate ? (
+            <StatusBadge
+              status={selectedCandidate.status}
+              label={candidateStatus[selectedCandidate.status] || selectedCandidate.status}
+            />
+          ) : undefined
+        }
+      >
+        {selectedCandidate && (
+          <CandidateEvaluationPanel
+            key={`${orgId}:${selectedCandidate.id}`}
+            organizationId={orgId}
+            candidateId={selectedCandidate.id}
+            revision={selectedCandidate.current_revision}
+            candidateStatus={selectedCandidate.status}
+          />
+        )}
+      </SideDrawer>
+
+      <SideDrawer
+        open={Boolean(selectedExperience)}
+        onClose={() => {
+          setSelectedExperienceId("");
+          setSelectedExperience(null);
+          setSelectedAssessment(null);
+          patchQuery({ experienceId: null });
+        }}
+        size="lg"
+        eyebrow="EXPERIENCE DETAIL"
+        title={selectedExperience?.title || "经验详情"}
+        subtitle={selectedExperience?.summary}
+        badge={
+          selectedExperience ? (
+            <StatusBadge
+              status={selectedExperience.status}
+              label={experienceStatus[selectedExperience.status] || selectedExperience.status}
+            />
+          ) : undefined
+        }
+        busy={mutationBusy}
+      >
         {selectedExperience && (
-          <section className="panel-card detail-card">
-            <div className="detail-head">
-              <div><div className="eyebrow">EXPERIENCE DETAIL</div><h2>{selectedExperience.title}</h2></div>
-              <button
-                type="button"
-                className="secondary-button compact"
-                onClick={() => {
-                  setSelectedExperienceId("");
-                  setSelectedExperience(null);
-                  setSelectedAssessment(null);
-                  patchQuery({ experienceId: null });
-                }}
-              >
-                关闭详情
-              </button>
-            </div>
-            <p className="detail-summary">{selectedExperience.summary}</p>
+          <>
+            <Notices error={error} onClearError={() => setError("")} />
             <div className="detail-grid">
               <span>状态：{experienceStatus[selectedExperience.status] || selectedExperience.status}</span>
               <span>版本：v{selectedExperience.version}</span>
@@ -492,9 +520,9 @@ export default function CapabilityEvolutionPage() {
                 <code>{item.source_hash.slice(0, 20)}…</code>
               </div>
             ))}
-          </section>
+          </>
         )}
-      </main>
+      </SideDrawer>
     </WorkbenchShell>
   );
 }

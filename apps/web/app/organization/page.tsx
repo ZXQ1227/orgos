@@ -7,6 +7,7 @@ import { Icon } from "../../components/icon";
 import { OrganizationSwitcher } from "../../components/organization-switcher";
 import { Field, Notices, PageHeader, SegmentedTabs } from "../../components/page-parts";
 import { useReasonDialog } from "../../components/reason-dialog";
+import { SideDrawer } from "../../components/side-drawer";
 import { StatusBadge } from "../../components/status-badge";
 import { WorkbenchShell } from "../../components/workbench-shell";
 import { apiJson, errorMessage, postJson } from "../../lib/api";
@@ -26,7 +27,18 @@ type Agent = {
 };
 type Capability = { id: string; code: string; proficiency: number; verified: boolean; status: string; evidence?: string | null };
 type TaskLoadItem = { id: string; status: string; owner_agent_id?: string | null };
+type ToolDef = {
+  code: string;
+  name: string;
+  description: string;
+  version: string;
+  risk_level: string;
+  requires_approval: boolean;
+  enabled: boolean;
+};
+type ToolGrant = { id: string; tool_code: string; enabled: boolean; reason: string };
 type OrgTab = "structure" | "agents";
+type ActiveDrawer = null | "department" | "role" | "agent" | "capability" | { type: "tool-grants"; agentId: string };
 
 const riskLabels: Record<string, string> = {
   low: "低风险",
@@ -40,8 +52,12 @@ export default function OrganizationPage() {
   const { organizations, orgId, setOrgId, loading: orgsLoading, error: orgsError } = useOrganizations();
   const { open: openDialog, dialog } = useReasonDialog();
   const loadSeq = useRef(0);
+  const grantSeq = useRef(0);
 
   const [tab, setTab] = useState<OrgTab>("structure");
+  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(null);
+  const [drawerError, setDrawerError] = useState("");
+
   const [departments, setDepartments] = useState<Department[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -51,11 +67,14 @@ export default function OrganizationPage() {
   const [capabilityLoadingByAgent, setCapabilityLoadingByAgent] = useState<Record<string, boolean>>({});
   const [capabilityLoading, setCapabilityLoading] = useState(false);
 
+  const [tools, setTools] = useState<ToolDef[]>([]);
+  const [agentGrants, setAgentGrants] = useState<ToolGrant[]>([]);
+  const [grantsLoading, setGrantsLoading] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [showAgentForm, setShowAgentForm] = useState(false);
-  const [showCapForm, setShowCapForm] = useState(false);
+
   const [capAgent, setCapAgent] = useState("");
   const [capCode, setCapCode] = useState("");
   const [capLevel, setCapLevel] = useState("3");
@@ -69,6 +88,11 @@ export default function OrganizationPage() {
   const switchTab = (next: OrgTab) => {
     setTab(next);
     patchQuery({ tab: next === "structure" ? null : next });
+  };
+
+  const closeDrawer = () => {
+    setActiveDrawer(null);
+    setDrawerError("");
   };
 
   const refresh = useCallback(async (id: string) => {
@@ -92,7 +116,6 @@ export default function OrganizationPage() {
     setCapabilityLoading(nextAgents.length > 0);
     setCapAgent((current) => (current && nextAgents.some((a) => a.id === current) ? current : (nextAgents[0]?.id || "")));
 
-    // Progressive bounded-concurrency capability loading so one failing Agent endpoint never blocks the directory.
     for (let index = 0; index < nextAgents.length; index += 6) {
       if (seq !== loadSeq.current) return;
       const batch = nextAgents.slice(index, index + 6);
@@ -129,14 +152,51 @@ export default function OrganizationPage() {
     setCapabilityErrors({});
     setCapabilityLoadingByAgent({});
     setCapabilityLoading(false);
+    setTools([]);
+    setAgentGrants([]);
+    setActiveDrawer(null);
+    setDrawerError("");
     setError("");
     setNotice("");
     if (!orgId) return;
     refresh(orgId).catch((cause) => setError(errorMessage(cause, "组织数据加载失败")));
   }, [orgId, refresh]);
 
+  const grantDrawerAgentId =
+    activeDrawer && typeof activeDrawer === "object" && activeDrawer.type === "tool-grants"
+      ? activeDrawer.agentId
+      : "";
+
+  const loadAgentToolGrants = useCallback(async (organizationId: string, targetAgentId: string) => {
+    if (!organizationId || !targetAgentId) return;
+    const seq = ++grantSeq.current;
+    setGrantsLoading(true);
+    setDrawerError("");
+    try {
+      const [registry, grants] = await Promise.all([
+        apiJson<ToolDef[]>(`/organizations/${organizationId}/tool-registry`),
+        apiJson<ToolGrant[]>(`/organizations/${organizationId}/agents/${targetAgentId}/tool-grants`),
+      ]);
+      if (seq !== grantSeq.current) return;
+      setTools(registry);
+      setAgentGrants(grants);
+    } catch (cause) {
+      if (seq === grantSeq.current) setDrawerError(errorMessage(cause, "加载工具授权失败"));
+    } finally {
+      if (seq === grantSeq.current) setGrantsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!orgId || !grantDrawerAgentId) return;
+    void loadAgentToolGrants(orgId, grantDrawerAgentId);
+  }, [orgId, grantDrawerAgentId, loadAgentToolGrants]);
+
   const roleById = useMemo(() => new Map(roles.map((r) => [r.id, r])), [roles]);
   const deptById = useMemo(() => new Map(departments.map((d) => [d.id, d])), [departments]);
+  const grantMap = useMemo(() => new Map(agentGrants.map((g) => [g.tool_code, g])), [agentGrants]);
+  const grantDrawerAgent = agents.find((a) => a.id === grantDrawerAgentId) || null;
+
   const loadByAgent = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const task of tasks) {
@@ -201,15 +261,17 @@ export default function OrganizationPage() {
       )
     : 0;
 
-  async function runAction(action: () => Promise<void>, success: string) {
+  async function runDrawerMutation(action: () => Promise<void>, success: string) {
     setBusy(true);
+    setDrawerError("");
     setError("");
     setNotice("");
     try {
       await action();
       setNotice(success);
+      closeDrawer();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setDrawerError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -219,7 +281,7 @@ export default function OrganizationPage() {
     event.preventDefault();
     const formEl = event.currentTarget;
     const form = new FormData(formEl);
-    await runAction(async () => {
+    await runDrawerMutation(async () => {
       await postJson(`/organizations/${orgId}/departments`, {
         name: form.get("name"),
         slug: form.get("slug"),
@@ -234,7 +296,7 @@ export default function OrganizationPage() {
     event.preventDefault();
     const formEl = event.currentTarget;
     const form = new FormData(formEl);
-    await runAction(async () => {
+    await runDrawerMutation(async () => {
       await postJson(`/organizations/${orgId}/roles`, {
         name: form.get("name"),
         code: form.get("code"),
@@ -252,7 +314,7 @@ export default function OrganizationPage() {
     event.preventDefault();
     const formEl = event.currentTarget;
     const form = new FormData(formEl);
-    await runAction(async () => {
+    await runDrawerMutation(async () => {
       await postJson(`/organizations/${orgId}/agents`, {
         display_name: form.get("display_name"),
         role_id: form.get("role_id"),
@@ -261,14 +323,13 @@ export default function OrganizationPage() {
       });
       await refresh(orgId);
       formEl.reset();
-      setShowAgentForm(false);
     }, "Agent 实例已登记");
   }
 
   async function registerCapability(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!capAgent) return;
-    await runAction(async () => {
+    await runDrawerMutation(async () => {
       await postJson(`/organizations/${orgId}/agents/${capAgent}/capabilities`, {
         code: capCode.trim(),
         proficiency: Number(capLevel),
@@ -278,15 +339,22 @@ export default function OrganizationPage() {
       setCapCode("");
       setCapLevel("3");
       setCapEvidence("");
-      setShowCapForm(false);
     }, "能力已登记，等待人工验证后参与任务分派");
   }
 
   async function updateCapability(agentId: string, cap: Capability, patch: { proficiency: number; status: string; evidence: string | null }) {
-    await runAction(async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
       await postJson(`/organizations/${orgId}/agents/${agentId}/capabilities/${cap.id}`, patch, "PATCH");
       await refresh(orgId);
-    }, "能力信息已更新");
+      setNotice("能力信息已更新");
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function requestCapabilityVerification(agent: Agent, cap: Capability, verified: boolean) {
@@ -306,6 +374,27 @@ export default function OrganizationPage() {
         });
         await refresh(orgId);
         setNotice(verified ? "能力验证通过" : "已撤销能力验证");
+      },
+    });
+  }
+
+  function requestToggleAgentToolGrant(agent: Agent, tool: ToolDef) {
+    const enabled = !(grantMap.get(tool.code)?.enabled || false);
+    openDialog({
+      title: enabled ? `授权工具 · ${tool.name}` : `撤销工具授权 · ${tool.name}`,
+      description: `目标 Agent：${agent.display_name}。授权为组织级显式 Grant，不随岗位变化自动继承。`,
+      confirmLabel: enabled ? "确认授权" : "确认撤销",
+      tone: enabled ? "primary" : "danger",
+      reasonLabel: enabled ? "授权原因（必填）" : "撤销原因（必填）",
+      defaultReason: "仅授权当前 Agent 完成本项目所需能力",
+      onConfirm: async ({ reason }) => {
+        await postJson(`/organizations/${orgId}/agents/${agent.id}/tool-grants`, {
+          tool_code: tool.code,
+          enabled,
+          reason,
+        });
+        await loadAgentToolGrants(orgId, agent.id);
+        setNotice(enabled ? `已为 ${agent.display_name} 授权 ${tool.name}` : `已撤销 ${agent.display_name} 的 ${tool.name} 授权`);
       },
     });
   }
@@ -335,18 +424,27 @@ export default function OrganizationPage() {
         <PageHeader
           eyebrow="ORGANIZATION & AGENT DIRECTORY"
           title="组织与 Agent"
-          detail="定义部门、岗位和风险边界，并在同一处管理 Agent 名册、负载容量与已验证能力。"
+          detail="定义部门、岗位和风险边界，并在同一处管理 Agent 名册、负载容量、已验证能力与工具权限。"
           actions={
-            tab === "agents" ? (
+            tab === "structure" ? (
               <>
-                <button type="button" className="secondary-button compact" disabled={!agents.length} onClick={() => { setShowCapForm((v) => !v); setShowAgentForm(false); }}>
-                  {showCapForm ? "收起能力登记" : "＋ 登记能力"}
+                <button type="button" className="secondary-button compact" onClick={() => { setDrawerError(""); setActiveDrawer("department"); }}>
+                  ＋ 添加部门
                 </button>
-                <button type="button" className="primary-button compact" onClick={() => { setShowAgentForm((v) => !v); setShowCapForm(false); }}>
-                  {showAgentForm ? "收起表单" : "＋ 登记 Agent"}
+                <button type="button" className="primary-button compact" onClick={() => { setDrawerError(""); setActiveDrawer("role"); }}>
+                  ＋ 添加岗位
                 </button>
               </>
-            ) : undefined
+            ) : (
+              <>
+                <button type="button" className="secondary-button compact" disabled={!agents.length} onClick={() => { setDrawerError(""); setActiveDrawer("capability"); }}>
+                  ＋ 登记能力
+                </button>
+                <button type="button" className="primary-button compact" onClick={() => { setDrawerError(""); setActiveDrawer("agent"); }}>
+                  ＋ 登记 Agent
+                </button>
+              </>
+            )
           }
         />
 
@@ -415,7 +513,10 @@ export default function OrganizationPage() {
 
             <div className="two-column">
               <section className="panel-card">
-                <div className="panel-heading"><div><h2>部门</h2><p>{departments.length} 个部门</p></div></div>
+                <div className="panel-heading">
+                  <div><h2>部门</h2><p>{departments.length} 个部门</p></div>
+                  <button type="button" className="text-button" onClick={() => { setDrawerError(""); setActiveDrawer("department"); }}>＋ 添加</button>
+                </div>
                 <div className="department-grid">
                   {departments.map((dept) => {
                     const parent = dept.parent_id ? deptById.get(dept.parent_id) : undefined;
@@ -432,25 +533,14 @@ export default function OrganizationPage() {
                     );
                   })}
                 </div>
-                {!departments.length && <div className="empty-state">还没有部门。</div>}
-                <details className="inline-form">
-                  <summary>＋ 添加部门</summary>
-                  <form onSubmit={createDepartment} className="stack-form">
-                    <Field label="部门名称"><input name="name" required placeholder="产品部" /></Field>
-                    <Field label="标识"><input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="product" /></Field>
-                    <Field label="上级部门">
-                      <select name="parent_id">
-                        <option value="">无（一级部门）</option>
-                        {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                      </select>
-                    </Field>
-                    <button type="submit" className="primary-button" disabled={busy}>保存部门</button>
-                  </form>
-                </details>
+                {!departments.length && <div className="empty-state">还没有部门。点击右上角「＋ 添加部门」。</div>}
               </section>
 
               <section className="panel-card">
-                <div className="panel-heading"><div><h2>岗位</h2><p>{roles.length} 个岗位定义</p></div></div>
+                <div className="panel-heading">
+                  <div><h2>岗位</h2><p>{roles.length} 个岗位定义</p></div>
+                  <button type="button" className="text-button" onClick={() => { setDrawerError(""); setActiveDrawer("role"); }}>＋ 添加</button>
+                </div>
                 <div className="role-directory">
                   {roles.map((role) => {
                     const department = role.department_id ? deptById.get(role.department_id) : undefined;
@@ -478,30 +568,7 @@ export default function OrganizationPage() {
                     );
                   })}
                 </div>
-                {!roles.length && <div className="empty-state">还没有岗位定义。</div>}
-                <details className="inline-form">
-                  <summary>＋ 添加岗位</summary>
-                  <form onSubmit={createRole} className="stack-form">
-                    <Field label="岗位名称"><input name="name" required placeholder="产品负责人" /></Field>
-                    <Field label="岗位编码"><input name="code" required pattern="[a-z0-9_.-]+" placeholder="product_owner" /></Field>
-                    <Field label="所属部门">
-                      <select name="department_id">
-                        <option value="">暂不归属</option>
-                        {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                      </select>
-                    </Field>
-                    <Field label="核心职责"><textarea name="responsibility" required rows={2} placeholder="对产品目标和交付结果负责" /></Field>
-                    <Field label="风险上限">
-                      <select name="risk_ceiling">
-                        <option value="low">低风险</option>
-                        <option value="medium">中风险</option>
-                        <option value="high">高风险</option>
-                        <option value="critical">关键风险</option>
-                      </select>
-                    </Field>
-                    <button type="submit" className="primary-button" disabled={busy}>保存岗位</button>
-                  </form>
-                </details>
+                {!roles.length && <div className="empty-state">还没有岗位定义。点击右上角「＋ 添加岗位」。</div>}
               </section>
             </div>
           </>
@@ -515,52 +582,6 @@ export default function OrganizationPage() {
               <article className="metric-card"><span>已验证能力</span><strong>{capabilityOverview.verifiedCount}</strong><small>参与任务调度匹配</small></article>
               <article className="metric-card"><span>待验证能力</span><strong>{capabilityOverview.pending}</strong><small>需人工验证后生效</small></article>
             </section>
-
-            {showAgentForm && (
-              <section className="panel-card form-card collapsible-form-card">
-                <h2>登记 Agent 实例</h2>
-                {roles.length ? (
-                  <form onSubmit={createAgent} className="goal-form">
-                    <Field label="实例名称"><input name="display_name" required placeholder="产品分析 Agent" /></Field>
-                    <Field label="所属岗位">
-                      <select name="role_id" required>
-                        {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-                      </select>
-                    </Field>
-                    <Field label="模型提供方"><input name="provider" placeholder="openai / anthropic / local" /></Field>
-                    <Field label="模型名称"><input name="model" placeholder="模型 ID" /></Field>
-                    <button type="submit" className="primary-button" disabled={busy}>＋ 登记 Agent</button>
-                  </form>
-                ) : (
-                  <div className="empty-state">
-                    请先在「组织架构」中定义岗位，再登记 Agent。
-                    <button type="button" className="text-button" onClick={() => switchTab("structure")}>前往定义岗位 →</button>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {showCapForm && (
-              <section className="panel-card form-card collapsible-form-card">
-                <h2>登记 Agent 能力</h2>
-                <form className="goal-form" onSubmit={registerCapability}>
-                  <Field label="Agent">
-                    <select required value={capAgent} onChange={(e) => setCapAgent(e.target.value)}>
-                      <option value="">选择 Agent</option>
-                      {agents.map((a) => <option key={a.id} value={a.id}>{a.display_name}</option>)}
-                    </select>
-                  </Field>
-                  <Field label="能力编码"><input required pattern="[a-z0-9_.-]+" value={capCode} onChange={(e) => setCapCode(e.target.value)} placeholder="research.synthesis" /></Field>
-                  <Field label="熟练度（1～5）">
-                    <select value={capLevel} onChange={(e) => setCapLevel(e.target.value)}>
-                      {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} / 5</option>)}
-                    </select>
-                  </Field>
-                  <Field label="证据或说明"><input value={capEvidence} onChange={(e) => setCapEvidence(e.target.value)} placeholder="项目交付、评测记录或人工评估依据" /></Field>
-                  <button type="submit" className="primary-button" disabled={busy || !agents.length}>＋ 保存能力</button>
-                </form>
-              </section>
-            )}
 
             {agents.length ? (
               <div className="agent-grid">
@@ -590,6 +611,16 @@ export default function OrganizationPage() {
                         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
                           <AgentWorkStatus status={agent.status} />
                           <span className="agent-load-tag">{activeLoad}/{maxConc} 任务</span>
+                          <button
+                            type="button"
+                            className="secondary-button compact"
+                            onClick={() => {
+                              setDrawerError("");
+                              setActiveDrawer({ type: "tool-grants", agentId: agent.id });
+                            }}
+                          >
+                            工具权限
+                          </button>
                         </div>
                       </div>
 
@@ -658,8 +689,196 @@ export default function OrganizationPage() {
           </>
         )}
 
-        <footer className="footer-note">OrgOS · 组织架构与能力登记受服务端策略约束 · 工具权限请前往「工具与授权」配置</footer>
+        <footer className="footer-note">OrgOS · 组织架构、能力登记与工具授权均受服务端策略约束</footer>
       </main>
+
+      <SideDrawer
+        open={activeDrawer === "department"}
+        onClose={closeDrawer}
+        size="sm"
+        eyebrow="ORG STRUCTURE"
+        title="添加部门"
+        subtitle="建立组织层级，再为部门定义具体岗位。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={closeDrawer}>取消</button>
+            <button type="submit" form="create-department-form" className="primary-button" disabled={busy}>
+              {busy ? "保存中…" : "保存部门"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        <form id="create-department-form" onSubmit={createDepartment} className="drawer-form-grid">
+          <Field label="部门名称"><input autoFocus name="name" required placeholder="产品部" /></Field>
+          <Field label="标识（英文小写）"><input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="product" /></Field>
+          <Field label="上级部门">
+            <select name="parent_id">
+              <option value="">无（一级部门）</option>
+              {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+        </form>
+      </SideDrawer>
+
+      <SideDrawer
+        open={activeDrawer === "role"}
+        onClose={closeDrawer}
+        size="sm"
+        eyebrow="ORG STRUCTURE"
+        title="添加岗位"
+        subtitle="明确岗位职责与风险上限，作为 Agent 绑定和任务调度的边界。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={closeDrawer}>取消</button>
+            <button type="submit" form="create-role-form" className="primary-button" disabled={busy}>
+              {busy ? "保存中…" : "保存岗位"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        <form id="create-role-form" onSubmit={createRole} className="drawer-form-grid">
+          <Field label="岗位名称"><input autoFocus name="name" required placeholder="产品负责人" /></Field>
+          <Field label="岗位编码"><input name="code" required pattern="[a-z0-9_.-]+" placeholder="product_owner" /></Field>
+          <Field label="所属部门">
+            <select name="department_id">
+              <option value="">暂不归属</option>
+              {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+          <Field label="核心职责"><textarea name="responsibility" required rows={3} placeholder="对产品目标和交付结果负责" /></Field>
+          <Field label="风险上限">
+            <select name="risk_ceiling">
+              <option value="low">低风险</option>
+              <option value="medium">中风险</option>
+              <option value="high">高风险</option>
+              <option value="critical">关键风险</option>
+            </select>
+          </Field>
+        </form>
+      </SideDrawer>
+
+      <SideDrawer
+        open={activeDrawer === "agent"}
+        onClose={closeDrawer}
+        size="sm"
+        eyebrow="AGENT REGISTRY"
+        title="登记 Agent 实例"
+        subtitle="将 Agent 绑定到已定义岗位；工具权限需在登记后显式授予。"
+        busy={busy}
+        footer={
+          roles.length ? (
+            <>
+              <button type="button" className="secondary-button" disabled={busy} onClick={closeDrawer}>取消</button>
+              <button type="submit" form="create-agent-form" className="primary-button" disabled={busy}>
+                {busy ? "登记中…" : "登记 Agent"}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        {roles.length ? (
+          <form id="create-agent-form" onSubmit={createAgent} className="drawer-form-grid">
+            <Field label="实例名称"><input autoFocus name="display_name" required placeholder="产品分析 Agent" /></Field>
+            <Field label="所属岗位">
+              <select name="role_id" required>
+                {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </Field>
+            <Field label="模型提供方"><input name="provider" placeholder="openai / anthropic / local" /></Field>
+            <Field label="模型名称"><input name="model" placeholder="模型 ID" /></Field>
+          </form>
+        ) : (
+          <div className="empty-state">
+            请先在「组织架构」定义岗位，再登记 Agent。
+            <button type="button" className="text-button" onClick={() => { closeDrawer(); switchTab("structure"); }}>前往定义岗位 →</button>
+          </div>
+        )}
+      </SideDrawer>
+
+      <SideDrawer
+        open={activeDrawer === "capability"}
+        onClose={closeDrawer}
+        size="sm"
+        eyebrow="CAPABILITY REGISTRY"
+        title="登记 Agent 能力"
+        subtitle="登记后初始为待验证状态，须经人工验证后才会参与任务调度匹配。"
+        busy={busy}
+        footer={
+          <>
+            <button type="button" className="secondary-button" disabled={busy} onClick={closeDrawer}>取消</button>
+            <button type="submit" form="register-capability-form" className="primary-button" disabled={busy || !agents.length}>
+              {busy ? "保存中…" : "保存能力"}
+            </button>
+          </>
+        }
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        <form id="register-capability-form" onSubmit={registerCapability} className="drawer-form-grid">
+          <Field label="Agent">
+            <select required value={capAgent} onChange={(e) => setCapAgent(e.target.value)}>
+              <option value="">选择 Agent</option>
+              {agents.map((a) => <option key={a.id} value={a.id}>{a.display_name}</option>)}
+            </select>
+          </Field>
+          <Field label="能力编码"><input autoFocus required pattern="[a-z0-9_.-]+" value={capCode} onChange={(e) => setCapCode(e.target.value)} placeholder="research.synthesis" /></Field>
+          <Field label="熟练度（1～5）">
+            <select value={capLevel} onChange={(e) => setCapLevel(e.target.value)}>
+              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} / 5</option>)}
+            </select>
+          </Field>
+          <Field label="证据或说明"><input value={capEvidence} onChange={(e) => setCapEvidence(e.target.value)} placeholder="项目交付、评测记录或人工评估依据" /></Field>
+        </form>
+      </SideDrawer>
+
+      <SideDrawer
+        open={Boolean(grantDrawerAgent)}
+        onClose={closeDrawer}
+        size="md"
+        eyebrow="AGENT TOOL GRANTS"
+        title={grantDrawerAgent ? `工具权限 · ${grantDrawerAgent.display_name}` : "工具权限"}
+        subtitle="工具授权为组织级显式 Grant，不随岗位变化自动继承；工具须同时在注册表启用且获得授权才可调用。"
+        footer={<Link className="text-button" href={`/tools?orgId=${encodeURIComponent(orgId)}`}>打开工具注册表与调试 →</Link>}
+      >
+        <Notices error={drawerError} onClearError={() => setDrawerError("")} />
+        {grantsLoading ? (
+          <div className="empty-state">正在读取工具注册表与授权状态…</div>
+        ) : tools.length && grantDrawerAgent ? (
+          <div className="drawer-form-grid">
+            {tools.map((tool) => {
+              const grant = grantMap.get(tool.code);
+              const granted = Boolean(grant?.enabled);
+              return (
+                <div className="drawer-grant-row" key={tool.code}>
+                  <div className="drawer-grant-copy">
+                    <div className="side-drawer-title-row">
+                      <strong>{tool.name}</strong>
+                      <StatusBadge status={tool.enabled ? (granted ? "verified" : "neutral") : "disabled"} label={!tool.enabled ? "工具已停用" : granted ? "已授权" : "未授权"} />
+                    </div>
+                    <small>{tool.code} · v{tool.version} · {tool.risk_level} risk · {tool.requires_approval ? "需人工审批" : "免审批"}</small>
+                    <small>{tool.description}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className={granted ? "subtle-danger" : "primary-button compact"}
+                    disabled={busy || !tool.enabled}
+                    onClick={() => requestToggleAgentToolGrant(grantDrawerAgent, tool)}
+                  >
+                    {granted ? "撤销授权" : "授权"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="empty-state">当前组织暂无已注册工具。</div>
+        )}
+      </SideDrawer>
+
       {dialog}
     </WorkbenchShell>
   );

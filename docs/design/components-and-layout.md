@@ -18,10 +18,10 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 | | 待办 | `/operations` | 跨领域聚合待办（审批、分派、任务/执行异常、恢复、成本） | `inbox` |
 | | 目标与计划 | `/planning` | 经营目标管理（`?tab=goals`）、AI 计划草案生成、内容哈希绑定审批与任务落地（`?tab=plans`） | `target` |
 | | 任务 | `/tasks` | 统一任务创建、全生命周期主从检视、内嵌可解释分派、启动执行、验收与证据时间轴 | `clipboard-list` |
-| | 执行 | `/execution` | Durable AgentRuns（`?tab=runs`）、`unknown_outcome` 异常恢复（`?tab=recovery`）、预算与组织暂停治理（`?tab=governance`） | `play-circle` |
-| | 能力进化 | `/capabilities` | 经验审核、确定性质量评估、Skill Candidates（后续 Skill Release / Memory 作为页内 Tab 接入） | `sparkles` |
-| **组织与配置** | 组织与 Agent | `/organization` | 部门与岗位架构（`?tab=structure`）、Agent 名册、并发负载与能力登记验证（`?tab=agents`） | `building` |
-| | 工具与授权 | `/tools` | Tool Registry 启停、Agent 显式 Tool Grants、调试调用与工具调用审批 | `shield-check` |
+| | 执行 | `/execution` | Durable AgentRuns（`?tab=runs`）、`unknown_outcome` 异常恢复（`?tab=recovery`）；「预算与治理」收拢为右侧抽屉（`?drawer=governance` / `?tab=governance`） | `play-circle` |
+| | 能力进化 | `/capabilities` | 经验审核、确定性质量评估、Skill Candidates（经验详情与 Candidate 终审以 `lg` 侧边抽屉呈现；后续 Skill Release / Memory 作为页内 Tab 接入） | `sparkles` |
+| **组织与配置** | 组织与 Agent | `/organization` | 部门与岗位架构（`?tab=structure`）、Agent 名册与能力验证（`?tab=agents`）；新建表单与单 Agent 工具权限以侧边抽屉呈现 | `building` |
+| | 工具与授权 | `/tools` | Tool Registry 摘要卡、Agent 显式 Tool Grants 与调用记录；点击工具滑出 Schema/配置/调用抽屉 | `shield-check` |
 
 > **历史路由兼容**：`/?tab=goals|tasks|organization|agents`、`/dispatch`（含 `?taskId=`）以及 `/tools?recoveryCaseId=` 均保留客户端重定向至对应收敛路由。
 > **导航演进规则**：未来新增 P3.3（Memory）或 P3.5（Skill Release）界面时，优先作为 `/capabilities`（能力进化）内的一级 Tab 接入，避免侧栏超过 10 个顶层入口造成认知过载。
@@ -33,9 +33,9 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 2. **Organization Switcher（组织切换器）**  
    - 必须抽离为统一共享组件（如 `<OrganizationSwitcher />`），严禁在每个页面复制粘贴 `<label className="company-switcher">` JSX。
    - 始终置于侧栏品牌区正下方，明确当前操作的租户/组织边界。
-3. **API Identity Bar（认证身份栏）**  
-   - 对应当前 `apps/web/app/auth-token-bar.tsx`，必须消除内联样式与未定义变量（`var(--panel)`），改用规范 Token。
-   - 未设置 Bearer Token 时，以清晰的 Warning 语义提示“未设置短时 Bearer Token，业务 API 将返回 401”；已设置时折叠为紧凑状态条（显示“已配置会话 Token”+ 展开修改/清除操作），不长期侵占首屏垂直高度。
+3. **API Identity Bar（认证身份栏与抽屉）**  
+   - 对应 `apps/web/app/auth-token-bar.tsx` 与 `WorkbenchShell` 顶栏胶囊触发器。
+   - 未设置 Bearer Token 时，在页面顶部以 Warning 横幅提示“未设置短时 Bearer Token，业务 API 将返回 401”；已设置时完全收起顶部横幅，仅在顶栏右侧展示紧凑绿点按钮「API 身份」，点击滑出侧边抽屉更换或清除 Token，不侵占首屏垂直高度。
 4. **Topbar（顶部上下文栏）**  
    - 左侧：面包屑（全大写英文域路径 + 当前页面中文名，如 `ORGOS / WORKSPACE / 能力进化中心`）。
    - 右侧：环境标识 + 页面级全局动作（如上下文返回链接 `返回任务工作台`）+ `返回公司指挥中心`。
@@ -177,4 +177,12 @@ OrgOS Web Console 采用统一的 **左侧持久导航栏（WorkbenchSidebar）+
 
 - **首次加载**：骨架屏或简洁居中加载提示（说明正在加载的业务域，如“正在汇总组织待办…”），禁止白屏闪烁。
 - **正常空态**：居中柔和文案，说明“为什么为空”以及“下一步可以去哪里”（附行动按钮或链接，如“当前没有待处理事项。组织运行平稳，队列保持安静。”）。
-- **局部降级（Partial Failure）**：当补充接口失败（如单个 Agent 的能力接口失败，参照 `apps/web/app/page.tsx`）时，仅在对应卡片内渲染局部错误条（`agent-capability-error`），**严禁整页崩溃或阻断核心快照展示**。
+- **局部降级（Partial Failure）**：当补充接口失败（如单个 Agent 的能力接口失败，参照 `apps/web/app/organization/page.tsx`）时，仅在对应卡片内渲染局部错误条（`agent-capability-error`），**严禁整页崩溃或阻断核心快照展示**。
+
+### 3.10 侧边抽屉（SideDrawer）
+
+二级设置面板、新建/登记表单与不打断列表上下文的详情审查统一采用 `apps/web/components/side-drawer.tsx`（基于原生 `<dialog>` 右侧滑出）：
+
+- **三档宽度**：`sm`（`440px`，新建表单与 API 身份配置）、`md`（`560px`，预算与治理、Agent 工具权限、工具详情与调用）、`lg`（`680px`，经验详情、Candidate 评估与终审）；`<= 720px` 自动全宽。
+- **结构与滚动**：固定顶栏（眉标 + 标题 + 状态徽章 + 关闭）+ 内部独立滚动主体（`overscroll-behavior: contain`，兼容 macOS `WKWebView`）+ 可选固定操作底栏。
+- **叠层与安全**：借助原生 `<dialog>` top-layer，抽屉内触发的 `ReasonDialog` 自动叠于抽屉上方；请求进行中（`busy=true`）锁定 Esc 与遮罩关闭；报错时不关闭抽屉也不清空草稿；切换 `orgId` 时立即关闭并清空抽屉上下文。
