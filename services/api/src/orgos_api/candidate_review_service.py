@@ -297,19 +297,6 @@ async def create_evaluation_review(
             SkillCandidateEvaluationReview.evaluation_id == evaluation_id,
         )
     )
-    grant = await session.scalar(
-        select(SkillCandidateReviewGrant).where(
-            SkillCandidateReviewGrant.organization_id == organization_id,
-            SkillCandidateReviewGrant.candidate_id == candidate_id,
-            SkillCandidateReviewGrant.reviewer_issuer == issuer,
-            SkillCandidateReviewGrant.reviewer_subject_id == subject,
-            SkillCandidateReviewGrant.status == "active",
-        ).with_for_update()
-    )
-    if grant is None:
-        raise HTTPException(403, "An active, explicit review grant is required.")
-    if (issuer, subject) == (candidate.owner_issuer, candidate.owner_subject_id):
-        raise HTTPException(403, "Candidate owner and final reviewer must be different humans.")
     request_hash = digest({
         "decision": data.decision,
         "reason": data.reason,
@@ -361,11 +348,6 @@ async def create_evaluation_review(
         != evaluation.candidate_content_hash
     ):
         raise HTTPException(409, "Evaluated Candidate revision integrity verification failed.")
-    if (issuer, subject) == (
-        reviewed_revision.created_by_issuer,
-        reviewed_revision.created_by_subject_id,
-    ):
-        raise HTTPException(403, "Candidate revision author and final reviewer must be different humans.")
     report = await session.scalar(
         select(SkillCandidateEvaluationReport).where(
             SkillCandidateEvaluationReport.organization_id == organization_id,

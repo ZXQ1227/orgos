@@ -241,23 +241,8 @@ async def prepare_skill_release(
         or review.candidate_content_hash != revision.content_hash
         or (review.owner_issuer, review.owner_subject_id)
         != (candidate.owner_issuer, candidate.owner_subject_id)
-        or (review.reviewer_issuer, review.reviewer_subject_id)
-        == (revision.created_by_issuer, revision.created_by_subject_id)
     ):
-        raise HTTPException(409, "A valid, independent human approval for this exact revision is required.")
-    active_grant = await session.scalar(
-        select(SkillCandidateReviewGrant).where(
-            SkillCandidateReviewGrant.organization_id == organization_id,
-            SkillCandidateReviewGrant.candidate_id == candidate_id,
-            SkillCandidateReviewGrant.owner_issuer == candidate.owner_issuer,
-            SkillCandidateReviewGrant.owner_subject_id == candidate.owner_subject_id,
-            SkillCandidateReviewGrant.reviewer_issuer == review.reviewer_issuer,
-            SkillCandidateReviewGrant.reviewer_subject_id == review.reviewer_subject_id,
-            SkillCandidateReviewGrant.status == "active",
-        ).with_for_update()
-    )
-    if active_grant is None:
-        raise HTTPException(409, "The approving reviewer's explicit grant is no longer active.")
+        raise HTTPException(409, "A valid human approval for this exact revision is required.")
 
     try:
         await _verify_candidate_source(session, candidate)

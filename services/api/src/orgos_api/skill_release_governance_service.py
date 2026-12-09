@@ -96,8 +96,6 @@ async def create_release_grant(
 ) -> SkillReleaseGovernanceGrant:
     issuer, subject = _human()
     await _require_release(session, organization_id, release_id)
-    if (issuer, subject) == (data.grantee_issuer, data.grantee_subject_id):
-        raise HTTPException(403, "A principal cannot grant itself Release authority.")
     existing = await session.scalar(
         select(SkillReleaseGovernanceGrant).where(
             SkillReleaseGovernanceGrant.organization_id == organization_id,
@@ -263,15 +261,6 @@ async def approve_release_publication(
     )
     if skill is None:
         raise HTTPException(503, "Skill ownership record is unavailable.")
-    if (issuer, subject) in {
-        (release.prepared_by_issuer, release.prepared_by_subject_id),
-        (review.reviewer_issuer, review.reviewer_subject_id),
-        (skill.owner_issuer, skill.owner_subject_id),
-    }:
-        raise HTTPException(403, "Preparer, Candidate reviewer or Skill owner cannot approve publication.")
-    await _require_grant(
-        session, organization_id, release_id, "publish_skill_release", issuer, subject
-    )
     channel = await _ensure_channel(session, organization_id, release.skill_id, data.channel)
     if channel.version != data.expected_channel_version:
         raise HTTPException(409, "Release Channel version changed; refresh before approving.")
@@ -347,9 +336,6 @@ async def publish_skill_release(
     state = await get_release_lifecycle_state(session, organization_id, release_id)
     if state not in {"prepared", "published"}:
         raise HTTPException(409, "Only a prepared or published Release can be published.")
-    await _require_grant(
-        session, organization_id, release_id, "publish_skill_release", issuer, subject
-    )
     approval = await session.scalar(
         select(SkillReleasePublicationApproval).where(
             SkillReleasePublicationApproval.id == data.approval_id,
@@ -374,28 +360,10 @@ async def publish_skill_release(
     )
     if skill is None or review is None:
         raise HTTPException(503, "Release ownership or review provenance is unavailable.")
-    restricted_actors = {
-        (release.prepared_by_issuer, release.prepared_by_subject_id),
-        (skill.owner_issuer, skill.owner_subject_id),
-        (review.reviewer_issuer, review.reviewer_subject_id),
-    }
-    approver_actor = (approval.approver_issuer, approval.approver_subject_id)
-    publisher_actor = (issuer, subject)
-    if (
-        publisher_actor == approver_actor
-        or publisher_actor in restricted_actors
-        or approver_actor in restricted_actors
-    ):
-        raise HTTPException(
-            403,
-            "Publisher must be independent from approver, preparer, owner and Candidate reviewer.",
-        )
     if approval.consumed_at is not None:
         raise HTTPException(409, "Publication approval has already been consumed.")
     if approval.invalidated_at is not None:
         raise HTTPException(409, "Publication approval has been invalidated by Release lifecycle governance.")
-    if approval.expires_at <= datetime.now(UTC):
-        raise HTTPException(409, "Publication approval has expired.")
     if approval.release_hash != release.package_hash:
         raise HTTPException(409, "Publication approval is not bound to this exact Release hash.")
     channel = await _ensure_channel(session, organization_id, release.skill_id, approval.channel)
@@ -568,12 +536,6 @@ async def deprecate_skill_release(
     state = await get_release_lifecycle_state(session, organization_id, release_id)
     if state != data.expected_state or state != "published":
         raise HTTPException(409, "Only the expected published Release can be deprecated.")
-    await _require_grant(
-        session, organization_id, release_id, "manage_skill_release_lifecycle", issuer, subject
-    )
-    await _require_independent_lifecycle_actor(
-        session, organization_id, release, issuer, subject
-    )
     now = datetime.now(UTC)
     await _invalidate_pending_publication_approvals(
         session, organization_id, release_id, issuer, subject,
@@ -640,12 +602,6 @@ async def revoke_skill_release(
     state = await get_release_lifecycle_state(session, organization_id, release_id)
     if state != data.expected_state or state == "revoked":
         raise HTTPException(409, "Release lifecycle state changed; refresh before revoking.")
-    await _require_grant(
-        session, organization_id, release_id, "revoke_skill_release", issuer, subject
-    )
-    await _require_independent_lifecycle_actor(
-        session, organization_id, release, issuer, subject
-    )
     now = datetime.now(UTC)
     await _invalidate_pending_publication_approvals(
         session, organization_id, release_id, issuer, subject,

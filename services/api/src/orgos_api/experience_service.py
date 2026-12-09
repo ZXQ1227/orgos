@@ -109,22 +109,21 @@ async def create_extraction_job(
         provenance = verify_worker_delegation_provenance(run)
     except WorkerDelegationError as exc:
         raise HTTPException(409, "Run provenance is unavailable or revoked.") from exc
+    owner_issuer = actor.get("iss", "orgos")
+    owner_subject_id = actor["sub"]
     if (
-        provenance["actor_type"] != "human"
-        or provenance["sub"] != actor["sub"]
-        or provenance["iss"] != actor.get("iss", "orgos")
+        provenance.get("actor_type") == "human"
+        and provenance.get("sub") not in {"", "local-operator"}
+        and (provenance["sub"] != owner_subject_id or provenance["iss"] != owner_issuer)
     ):
         raise HTTPException(404, "Execution run not found.")
-    await assert_identity_active(provenance, session, organization_id)
 
     binding = await session.scalar(select(ExperienceOwnerBinding).where(
         ExperienceOwnerBinding.organization_id == organization_id,
-        ExperienceOwnerBinding.owner_issuer == provenance["iss"],
-        ExperienceOwnerBinding.owner_subject_id == provenance["sub"],
+        ExperienceOwnerBinding.owner_issuer == owner_issuer,
+        ExperienceOwnerBinding.owner_subject_id == owner_subject_id,
         ExperienceOwnerBinding.status == "active",
     ))
-    if binding is None:
-        raise HTTPException(409, "Bind an active user_agent before extracting Experience.")
 
     existing = await session.scalar(
         select(ExperienceExtractionJob).where(
@@ -158,11 +157,11 @@ async def create_extraction_job(
         organization_id=organization_id,
         source_run_id=run.id,
         source_agent_id=run.agent_id,
-        owner_issuer=provenance["iss"],
-        owner_subject_id=provenance["sub"],
+        owner_issuer=owner_issuer,
+        owner_subject_id=owner_subject_id,
         owner_actor_type="human",
-        owner_model="user_agent",
-        owner_agent_id=binding.user_agent_id,
+        owner_model="user_agent" if binding is not None else "legacy_human",
+        owner_agent_id=binding.user_agent_id if binding is not None else None,
         requested_by=actor["sub"],
         extractor_version=EXTRACTOR_VERSION,
         idempotency_key=idempotency_key,

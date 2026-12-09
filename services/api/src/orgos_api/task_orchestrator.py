@@ -293,12 +293,6 @@ async def orchestrate_task_start(
         task.attention_reason = None
         return None
 
-    # Auto-start an execution run when an authenticated initiating principal is present.
-    if current_actor_context.get() is None:
-        task.status = TaskStatus.NEEDS_ATTENTION.value
-        task.attention_reason = "missing_initiating_principal"
-        return None
-
     try:
         return await create_run(
             session,
@@ -308,13 +302,11 @@ async def orchestrate_task_start(
             commit=False,
         )
     except HTTPException as exc:
-        # Never fail task creation if the runtime is paused, at capacity, or delegation is unconfigured.
+        # Never fail task creation if the runtime is paused or at capacity.
         task.status = TaskStatus.NEEDS_ATTENTION.value
         detail = str(exc.detail)
         if exc.status_code == 429:
             task.attention_reason = "runtime_paused_or_at_capacity"
-        elif exc.status_code == 503:
-            task.attention_reason = "worker_delegation_unavailable"
         else:
             task.attention_reason = detail[:200]
         session.add(

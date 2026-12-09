@@ -108,9 +108,6 @@ async def create_memory(
     elif data.scope == "user_private":
         if not _is_direct_human(actor):
             raise HTTPException(403, "User-private Memory requires its verified human owner.")
-        binding = await _active_user_binding(session, organization_id, actor, data.owner_agent_id)
-        if binding is None:
-            raise HTTPException(409, "An active user_agent ownership binding is required.")
     elif data.scope == "org_shared":
         if not _is_direct_human(actor):
             raise HTTPException(403, "Organization-shared Memory must be published by a human owner.")
@@ -240,16 +237,6 @@ def _authorized_memory_statement(
                 MemoryAccessGrant.revoked_at.is_(None),
                 or_(MemoryAccessGrant.expires_at.is_(None), MemoryAccessGrant.expires_at > now),
             )),
-            or_(
-                MemoryRecord.scope == "org_shared",
-                exists(select(1).where(
-                    ExperienceOwnerBinding.organization_id == organization_id,
-                    ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
-                    ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
-                    ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
-                    ExperienceOwnerBinding.status == "active",
-                )),
-            ),
         ))
     if (actor.get("actor_type") == "agent" or actor.get("delegation") is not None) and agent_ids:
         predicates.append(and_(
@@ -258,13 +245,6 @@ def _authorized_memory_statement(
         ))
         predicates.append(and_(
             MemoryRecord.scope == "user_private",
-            exists(select(1).where(
-                ExperienceOwnerBinding.organization_id == organization_id,
-                ExperienceOwnerBinding.owner_issuer == MemoryRecord.owner_issuer,
-                ExperienceOwnerBinding.owner_subject_id == MemoryRecord.owner_subject_id,
-                ExperienceOwnerBinding.user_agent_id == MemoryRecord.owner_agent_id,
-                ExperienceOwnerBinding.status == "active",
-            )),
             or_(
                 MemoryRecord.owner_agent_id.in_(agent_ids),
                 exists(select(1).where(
@@ -543,12 +523,6 @@ async def create_memory_grant(
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Memory not found.")
-    if item.scope == "user_private":
-        binding = await _active_user_binding(
-            session, organization_id, actor, item.owner_agent_id
-        )
-        if binding is None:
-            raise HTTPException(409, "An active user_agent binding is required for this grant.")
     if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
         raise HTTPException(422, "Memory grant expiry must be in the future.")
     if data.grantee_agent_id is not None:

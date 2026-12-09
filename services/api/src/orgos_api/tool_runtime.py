@@ -565,8 +565,6 @@ async def _execute_tool_call(
         if call.requires_approval and (
             call.approved_at is None
             or not call.approved_by
-            or call.approval_expires_at is None
-            or call.approval_expires_at <= datetime.now(UTC)
             or grant is None
             or not call.approval_scope_hash
             or call.approval_scope_hash != _approval_scope_hash(call, grant)

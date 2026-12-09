@@ -178,8 +178,6 @@ async def approve_candidate_policy(
         raise HTTPException(409, "Candidate policy revision is stale.")
     if row.status != "draft":
         raise HTTPException(409, "Only draft Candidate policies can be approved.")
-    if (row.created_by_issuer, row.created_by_subject_id) == (actor_issuer, actor_subject_id):
-        raise HTTPException(403, "A policy author cannot approve their own policy.")
 
     row.status = "approved"
     row.revision += 1

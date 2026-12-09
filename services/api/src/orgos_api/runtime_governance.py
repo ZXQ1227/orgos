@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orgos_api.api_authorization import (
     current_actor_agent_ids,
+    current_actor_context,
     current_actor_identity,
     require_current_agent_scope,
 )
@@ -167,6 +168,13 @@ async def retry_run(
         task.attention_reason = None
     if task.status != TaskStatus.RUNNING.value:
         raise HTTPException(409, "Task must be active or paused before retry")
+    from orgos_api.worker_identity import create_worker_delegation
+
+    actor = current_actor_context.get()
+    if actor is not None:
+        run.delegation_payload, run.delegation_signature = create_worker_delegation(
+            actor, run.id, organization_id, run.agent_id
+        )
     run.max_attempts = run.attempt_count + 3
     run.error_code = None
     run.error_message = None

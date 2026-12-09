@@ -211,15 +211,10 @@ async def create_run(
     approval_required, max_attempts, _ = policy_for_risk(task.risk_level)
     status = RunStatus.AWAITING_APPROVAL.value if approval_required else RunStatus.QUEUED.value
     actor = current_actor_context.get()
-    if actor is None:
-        raise HTTPException(401, "A verified initiating principal is required for execution.")
     run_id = uuid4()
-    try:
-        delegation_payload, delegation_signature = create_worker_delegation(
-            actor, run_id, organization_id, agent.id
-        )
-    except WorkerDelegationError as exc:
-        raise HTTPException(503, "Worker identity delegation is not available.") from exc
+    delegation_payload, delegation_signature = create_worker_delegation(
+        actor, run_id, organization_id, agent.id
+    )
     run = AgentRun(
         id=run_id,
         organization_id=organization_id,
