@@ -14,23 +14,27 @@
       <div class="rail-header">
         <div class="brand">
           <img class="brand-logo-img" src="/orgos-icon.png" alt="OrgOS" />
-          <div>
+          <div class="brand-text">
             <div class="brand-name" id="companyName">OrgOS</div>
-            <div class="brand-sub">Autonomous AI Company</div>
+            <div class="brand-sub" data-i18n="brandSub">自主 AI 公司操作系统</div>
           </div>
         </div>
-        <button class="btn btn-primary btn-full" id="newMissionBtn">+ New Mission</button>
+        <button class="btn btn-primary btn-full" id="newMissionBtn" data-i18n="newMission">+ 新建任务</button>
+        <button class="ws-chip" id="workspaceChip" data-drawer="settings" title="切换工作区目录">
+          <span>📁</span>
+          <span class="ws-chip-path" id="workspacePathShort">workspace</span>
+        </button>
       </div>
 
-      <div class="rail-section-label">Missions</div>
+      <div class="rail-section-label" data-i18n="missionsLabel">任务列表</div>
       <div class="mission-list" id="missionList"></div>
 
       <div class="rail-footer">
-        <button class="nav-pill" data-drawer="org"><span>🧭</span> Organization <span class="pill-count" id="countRoles">0</span></button>
-        <button class="nav-pill" data-drawer="skills"><span>🧬</span> Skills <span class="pill-count" id="countSkills">0</span></button>
-        <button class="nav-pill" data-drawer="memory"><span>🧠</span> Memory <span class="pill-count" id="countMemory">0</span></button>
-        <button class="nav-pill" data-drawer="deliverables"><span>📦</span> Deliverables <span class="pill-count" id="countDeliverables">0</span></button>
-        <button class="nav-pill" data-drawer="settings"><span>⚙️</span> Settings</button>
+        <button class="nav-pill" data-drawer="org"><span>🧭</span> <span data-i18n="navOrg">组织架构</span> <span class="pill-count" id="countRoles">0</span></button>
+        <button class="nav-pill" data-drawer="skills"><span>🧬</span> <span data-i18n="navSkills">技能库</span> <span class="pill-count" id="countSkills">0</span></button>
+        <button class="nav-pill" data-drawer="memory"><span>🧠</span> <span data-i18n="navMemory">演进记忆</span> <span class="pill-count" id="countMemory">0</span></button>
+        <button class="nav-pill" data-drawer="deliverables"><span>📦</span> <span data-i18n="navDeliverables">交付物</span> <span class="pill-count" id="countDeliverables">0</span></button>
+        <button class="nav-pill" data-drawer="settings"><span>⚙️</span> <span data-i18n="navSettings">设置与模型</span></button>
       </div>
     </aside>
 
@@ -38,13 +42,14 @@
     <main class="canvas">
       <header class="topbar">
         <div class="topbar-left">
-          <h1 class="mission-title" id="activeMissionTitle">Ready for a new company goal</h1>
-          <span class="status-badge" id="activeMissionStatus">idle</span>
+          <h1 class="mission-title" id="activeMissionTitle">准备接收新的公司目标</h1>
+          <span class="status-badge" id="activeMissionStatus">空闲</span>
         </div>
         <div class="topbar-right">
-          <button class="mode-badge" id="modeBadge" data-drawer="settings">Local Demo</button>
-          <span class="evo-badge" id="evoBadge">Self-Evolution ON</span>
-          <button class="btn btn-danger btn-sm hidden" id="stopMissionBtn">Stop</button>
+          <button class="mode-badge" id="modeBadge" data-drawer="settings">本地演示 · 配置 API</button>
+          <span class="evo-badge" id="evoBadge">自演化 ON</span>
+          <button class="btn btn-ghost btn-sm" id="langToggleBtn" title="Switch language">EN</button>
+          <button class="btn btn-danger btn-sm hidden" id="stopMissionBtn" data-i18n="stop">停止</button>
         </div>
       </header>
 
@@ -55,39 +60,25 @@
       <section class="stream" id="stream">
         <div class="empty-state" id="emptyState">
           <img class="empty-logo-img" src="/orgos-icon.png" alt="OrgOS" />
-          <h2>Give your AI company a goal.</h2>
-          <p>
-            OrgOS turns one objective into a dynamic specialist plan, executes governed tool loops,
-            writes real files to <code>./deliverables/</code>, and distills verified skills &amp; evolution memory.
+          <h2 data-i18n="heroTitle">给你的 AI 公司一个目标</h2>
+          <p data-i18n="heroDesc">
+            OrgOS 将一句目标自动拆解为多角色任务 DAG，执行受风险分级保护的工具闭环，产出真实可编辑文件至 <code>./deliverables/</code>，并在任务后自动沉淀可验证技能与演进记忆。
           </p>
-          <div class="starter-grid">
-            <button class="starter-card" data-goal="Launch an AI-native SaaS product: define positioning, build a minimal technical blueprint, and verify launch readiness.">
-              <div class="starter-title">🚀 Product Launch Closed Loop</div>
-              <div class="starter-desc">Product + Engineering + QA DAG → 3 structured deliverables + evolved skill</div>
-            </button>
-            <button class="starter-card" data-goal="Design a growth and SEO acquisition strategy for our developer tool, recruiting a specialist if needed.">
-              <div class="starter-title">📈 Dynamic Role Recruitment</div>
-              <div class="starter-desc">CEO auto-recruits a new specialist `.md` role on disk and delegates work</div>
-            </button>
-            <button class="starter-card" data-goal="Run a workspace cleanup check with risk approval verification before finalizing our ops audit.">
-              <div class="starter-title">🛡️ L0–L6 Risk Approval Gate</div>
-              <div class="starter-desc">Triggers a live inline human confirmation card before shell mutation</div>
-            </button>
-          </div>
+          <div class="starter-grid" id="starterGrid"></div>
         </div>
         <div class="messages" id="messages"></div>
       </section>
 
-      <!-- Bottom Live Composer (Goal + Mid-Turn Steering) -->
+      <!-- Bottom Live Composer (New Goal / Mid-Turn Steering / Follow-up Iteration) -->
       <footer class="composer-wrap">
         <div class="quick-chips" id="quickChips"></div>
         <form class="composer" id="composerForm">
           <textarea
             id="goalInput"
             rows="1"
-            placeholder="Describe a company goal… (use {role:id} or {skill:name} for direct invocation; Enter to send)"
+            placeholder="输入公司目标…（可用 {role:角色} 或 {skill:技能} 直接调用；Enter 发送，Shift+Enter 换行）"
           ></textarea>
-          <button class="btn btn-primary" type="submit" id="sendBtn">Run</button>
+          <button class="btn btn-primary" type="submit" id="sendBtn">执行</button>
         </form>
       </footer>
     </main>
@@ -97,11 +88,14 @@
   <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
   <aside class="drawer hidden" id="drawer">
     <div class="drawer-header">
-      <h2 id="drawerTitle">Panel</h2>
+      <h2 id="drawerTitle">面板</h2>
       <button class="icon-btn" id="closeDrawerBtn" aria-label="Close">✕</button>
     </div>
     <div class="drawer-body" id="drawerBody"></div>
   </aside>
+
+  <!-- Lightweight Toast -->
+  <div class="toast hidden" id="toast"></div>
 
   <script src="/app.js"></script>
 </body>

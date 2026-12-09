@@ -1,9 +1,10 @@
-"""Configuration loading, saving, and self-evolution enforcement for OrgOS."""
+"""Configuration loading, saving, multi-profile management, and self-evolution enforcement."""
 
 from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,13 +35,42 @@ def _load_dotenv_file(dotenv_path: Path) -> dict[str, str]:
     return values
 
 
+def _mask_key(api_key: str) -> str:
+    if not api_key:
+        return ""
+    tail = api_key[-4:] if len(api_key) > 8 else "****"
+    return f"••••{tail}"
+
+
+@dataclass
+class ProviderProfile:
+    id: str
+    name: str
+    api_base_url: str
+    api_key: str = ""
+    model: str = "gpt-4o-mini"
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "api_base_url": self.api_base_url,
+            "model": self.model,
+            "has_api_key": bool(self.api_key.strip()),
+            "api_key_masked": _mask_key(self.api_key),
+        }
+
+
 @dataclass
 class OrgOSConfig:
     api_base_url: str = "https://api.openai.com/v1"
     api_key: str = ""
     model: str = "gpt-4o-mini"
     model_catalog: list[str] = field(default_factory=lambda: ["gpt-4o-mini", "gpt-4.1-mini", "deepseek-chat"])
+    profiles: list[dict[str, Any]] = field(default_factory=list)
+    active_profile_id: str = ""
     company_name: str = "OrgOS"
+    language: str = "zh"  # zh | en
     self_evolution_mode: bool = True
     auto_recruit_roles: bool = True
     max_concurrent_tasks: int = 3
@@ -59,15 +89,75 @@ class OrgOSConfig:
         if self.auto_recruit_roles and "recruit_role" not in self.enabled_tools:
             self.enabled_tools.append("recruit_role")
 
+    def save_profile(
+        self,
+        *,
+        name: str,
+        api_base_url: str,
+        model: str,
+        api_key: str | None = None,
+        profile_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_name = name.strip() or model.strip() or "Default Profile"
+        pid = (profile_id or "").strip() or f"prof_{uuid.uuid4().hex[:8]}"
+        existing = next((p for p in self.profiles if p.get("id") == pid), None)
+        resolved_key = self.api_key
+        if api_key is not None:
+            if api_key.startswith("••••") and existing:
+                resolved_key = str(existing.get("api_key") or "")
+            elif not api_key.startswith("••••"):
+                resolved_key = api_key.strip()
+        elif existing:
+            resolved_key = str(existing.get("api_key") or "")
+
+        entry = {
+            "id": pid,
+            "name": clean_name,
+            "api_base_url": api_base_url.strip() or self.api_base_url,
+            "api_key": resolved_key,
+            "model": model.strip() or self.model,
+        }
+        if existing:
+            existing.update(entry)
+        else:
+            self.profiles.append(entry)
+        return ProviderProfile(**entry).to_public_dict()
+
+    def apply_profile(self, profile_id: str) -> dict[str, Any]:
+        target = next((p for p in self.profiles if p.get("id") == profile_id), None)
+        if not target:
+            raise ValueError(f"Profile '{profile_id}' not found.")
+        self.api_base_url = str(target.get("api_base_url") or self.api_base_url)
+        self.api_key = str(target.get("api_key") or "")
+        self.model = str(target.get("model") or self.model)
+        self.active_profile_id = profile_id
+        if self.model and self.model not in self.model_catalog:
+            self.model_catalog.insert(0, self.model)
+        return ProviderProfile(**target).to_public_dict()
+
+    def delete_profile(self, profile_id: str) -> bool:
+        before = len(self.profiles)
+        self.profiles = [p for p in self.profiles if p.get("id") != profile_id]
+        if self.active_profile_id == profile_id:
+            self.active_profile_id = ""
+        return len(self.profiles) < before
+
     def to_public_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["has_api_key"] = bool(self.api_key.strip())
-        if self.api_key:
-            tail = self.api_key[-4:] if len(self.api_key) > 8 else "****"
-            data["api_key_masked"] = f"••••{tail}"
-        else:
-            data["api_key_masked"] = ""
+        data["api_key_masked"] = _mask_key(self.api_key)
         data.pop("api_key", None)
+        data["profiles"] = [
+            ProviderProfile(
+                id=str(p.get("id") or ""),
+                name=str(p.get("name") or ""),
+                api_base_url=str(p.get("api_base_url") or ""),
+                api_key=str(p.get("api_key") or ""),
+                model=str(p.get("model") or ""),
+            ).to_public_dict()
+            for p in self.profiles
+            if isinstance(p, dict)
+        ]
         return data
 
 
@@ -78,7 +168,6 @@ def config_file_path(workspace_root: Path) -> Path:
 def load_config(workspace_root: Path, repo_root: Path | None = None) -> OrgOSConfig:
     cfg = OrgOSConfig()
 
-    # 1. Optional .env fallback (supports both ORGOS_* and OPENAI_* / legacy PLANNER_*)
     search_roots = [workspace_root]
     if repo_root is not None and repo_root != workspace_root:
         search_roots.append(repo_root)
@@ -105,7 +194,6 @@ def load_config(workspace_root: Path, repo_root: Path | None = None) -> OrgOSCon
         if model not in cfg.model_catalog:
             cfg.model_catalog.insert(0, model)
 
-    # 2. Persistent workspace config.json overrides .env defaults
     path = config_file_path(workspace_root)
     if path.is_file():
         try:

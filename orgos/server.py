@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import mimetypes
 import queue
+import subprocess
+import sys
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from orgos.config import save_config
 from orgos.engine import OrgOSEngine
 from orgos.llm import OpenAICompatClient
 from orgos.roles import RoleSpec, delete_role, list_roles, save_role
 from orgos.skills import delete_skill, list_skills, rollback_skill, save_skill, verify_skill
-from orgos.workspace import backup_if_protected, resolve_safe_path
+from orgos.workspace import backup_if_protected, ensure_mutation_allowed, resolve_safe_path
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -33,7 +36,6 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
     server: OrgOSHTTPServer
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Keep terminal clean unless debugging
         return
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -64,7 +66,11 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
             return
         ctype, _ = mimetypes.guess_type(str(safe))
         ctype = ctype or "application/octet-stream"
-        content_type = f"{ctype}; charset=utf-8" if ctype.startswith(("text/", "application/javascript", "application/json")) else ctype
+        content_type = (
+            f"{ctype}; charset=utf-8"
+            if ctype.startswith(("text/", "application/javascript", "application/json"))
+            else ctype
+        )
         data = safe.read_bytes()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
@@ -197,6 +203,12 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
                 return
 
             parts = [p for p in path.split("/") if p]
+            # POST /api/missions/<id>/followup
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "missions" and parts[3] == "followup":
+                mission = eng.continue_mission_async(parts[2], str(body.get("text") or ""))
+                self._send_json({"mission": mission})
+                return
+
             # POST /api/missions/<id>/steer
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "missions" and parts[3] == "steer":
                 msg = eng.inject_steering(parts[2], str(body.get("text") or ""))
@@ -285,10 +297,97 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
 
             # POST /api/config/fetch-models
             if path == "/api/config/fetch-models":
-                models = OpenAICompatClient(eng.config).fetch_models()
+                raw_key = body.get("api_key")
+                key_override = None if (not raw_key or str(raw_key).startswith("••••")) else str(raw_key)
+                base_override = str(body.get("api_base_url") or "").strip() or None
+                models = OpenAICompatClient(eng.config).fetch_models(
+                    api_base_url=base_override, api_key=key_override
+                )
                 if models:
                     eng.update_config({"model_catalog": models[:60]})
                 self._send_json({"models": models})
+                return
+
+            # POST /api/config/test
+            if path == "/api/config/test":
+                raw_key = body.get("api_key")
+                key_override = None if (not raw_key or str(raw_key).startswith("••••")) else str(raw_key)
+                base_override = str(body.get("api_base_url") or "").strip() or None
+                model_override = str(body.get("model") or "").strip() or None
+                result = OpenAICompatClient(eng.config).test_connection(
+                    api_base_url=base_override, api_key=key_override, model=model_override
+                )
+                self._send_json(result)
+                return
+
+            # POST /api/profiles
+            if path == "/api/profiles":
+                prof = eng.config.save_profile(
+                    name=str(body.get("name") or ""),
+                    api_base_url=str(body.get("api_base_url") or eng.config.api_base_url),
+                    model=str(body.get("model") or eng.config.model),
+                    api_key=body.get("api_key"),
+                    profile_id=body.get("id"),
+                )
+                save_config(eng.workspace_root, eng.config)
+                self._send_json({"profile": prof, "config": eng.config.to_public_dict()})
+                return
+
+            # POST /api/profiles/<id>/apply
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "profiles" and parts[3] == "apply":
+                prof = eng.config.apply_profile(parts[2])
+                save_config(eng.workspace_root, eng.config)
+                self._send_json(
+                    {
+                        "profile": prof,
+                        "config": eng.config.to_public_dict(),
+                        "mode": "openai" if OpenAICompatClient(eng.config).has_live_credentials else "demo",
+                    }
+                )
+                return
+
+            # POST /api/workspace/switch
+            if path == "/api/workspace/switch":
+                new_path = str(body.get("path") or "").strip()
+                if not new_path:
+                    self._send_json({"error": "Workspace path cannot be empty."}, HTTPStatus.BAD_REQUEST)
+                    return
+                state = eng.switch_workspace(new_path)
+                self._send_json(state)
+                return
+
+            # POST /api/workspace/pick (native macOS folder chooser)
+            if path == "/api/workspace/pick":
+                if sys.platform != "darwin":
+                    self._send_json({"error": "Native folder picker is only available on macOS."}, HTTPStatus.BAD_REQUEST)
+                    return
+                proc = subprocess.run(
+                    ["/usr/bin/osascript", "-e", 'POSIX path of (choose folder with prompt "选择 OrgOS 工作区目录")'],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if proc.returncode != 0 or not proc.stdout.strip():
+                    self._send_json({"cancelled": True})
+                    return
+                chosen = proc.stdout.strip().rstrip("/")
+                state = eng.switch_workspace(chosen)
+                self._send_json({"cancelled": False, **state})
+                return
+
+            # POST /api/workspace/reveal (open in Finder / file manager)
+            if path == "/api/workspace/reveal":
+                rel = str(body.get("path") or ".").strip()
+                target = resolve_safe_path(eng.workspace_root, rel, allow_root=True)
+                if not target.exists():
+                    self._send_json({"error": "Path does not exist."}, HTTPStatus.NOT_FOUND)
+                    return
+                if sys.platform == "darwin":
+                    cmd = ["/usr/bin/open", "-R", str(target)] if target.is_file() else ["/usr/bin/open", str(target)]
+                else:
+                    cmd = ["xdg-open", str(target.parent if target.is_file() else target)]
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._send_json({"ok": True, "path": str(target)})
                 return
 
             self._send_json({"error": f"Unknown route: {path}"}, HTTPStatus.NOT_FOUND)
@@ -316,6 +415,24 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
                 cpath.write_text(str(body.get("content") or ""), encoding="utf-8")
                 self._send_json({"ok": True})
                 return
+            if path == "/api/deliverables/write":
+                rel = str(body.get("path") or "").strip()
+                content = str(body.get("content") or "")
+                target = resolve_safe_path(eng.workspace_root, rel, allow_root=False)
+                ensure_mutation_allowed(
+                    eng.workspace_root, target, self_evolution_mode=eng.config.self_evolution_mode
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                backup_if_protected(eng.workspace_root, target)
+                target.write_text(content, encoding="utf-8")
+                self._send_json(
+                    {
+                        "ok": True,
+                        "path": target.resolve().relative_to(eng.workspace_root.resolve()).as_posix(),
+                        "bytes": len(content.encode("utf-8")),
+                    }
+                )
+                return
             self._send_json({"error": f"Unknown route: {path}"}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -338,6 +455,11 @@ class OrgOSRequestHandler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[0] == "api" and parts[1] == "skills":
                 ok = delete_skill(eng.workspace_root, parts[2])
                 self._send_json({"deleted": ok})
+                return
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "profiles":
+                ok = eng.config.delete_profile(parts[2])
+                save_config(eng.workspace_root, eng.config)
+                self._send_json({"deleted": ok, "config": eng.config.to_public_dict()})
                 return
             if path == "/api/memory":
                 scope = (qs.get("scope") or ["evolution"])[0]

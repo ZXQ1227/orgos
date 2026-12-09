@@ -103,6 +103,52 @@ class HTTPServerIntegrationTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(ver["ok"])
 
+        # 6. Edit deliverable online
+        code, saved_deliv = self._req(
+            "PUT",
+            "/api/deliverables/write",
+            {"path": rel_path, "content": "# Updated Deliverable\n\nEdited inline by founder.\n"},
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(saved_deliv["ok"])
+        _, reread = self._req("GET", f"/api/deliverables/read?path={rel_path}")
+        self.assertIn("Edited inline by founder.", reread["content"])
+
+        # 7. Same-mission follow-up via HTTP API
+        code, _ = self._req("POST", f"/api/missions/{mid}/followup", {"text": "再细化下上线清单"})
+        self.assertEqual(code, 200)
+        for _ in range(100):
+            _, detail2 = self._req("GET", f"/api/missions/{mid}")
+            if detail2["mission"]["status"] == "completed" and len(detail2["tasks"]) >= 4:
+                break
+            time.sleep(0.05)
+        self.assertGreaterEqual(len(detail2["tasks"]), 4)
+
+        # 8. Multi-profile save / apply / delete & connection test
+        code, p_res = self._req(
+            "POST",
+            "/api/profiles",
+            {"name": "DeepSeek", "api_base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat", "api_key": ""},
+        )
+        self.assertEqual(code, 200)
+        pid = p_res["profile"]["id"]
+        code, applied = self._req("POST", f"/api/profiles/{pid}/apply", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(applied["config"]["model"], "deepseek-chat")
+        code, tested = self._req("POST", "/api/config/test", {"api_key": ""})
+        self.assertEqual(code, 200)
+        self.assertFalse(tested["ok"])
+        code, deleted = self._req("DELETE", f"/api/profiles/{pid}")
+        self.assertEqual(code, 200)
+        self.assertTrue(deleted["deleted"])
+
+        # 9. Switch workspace live
+        ws2 = Path(self._tmp.name) / "ws_second"
+        code, sw = self._req("POST", "/api/workspace/switch", {"path": str(ws2)})
+        self.assertEqual(code, 200)
+        self.assertEqual(Path(sw["workspace"]).resolve(), ws2.resolve())
+        self.assertTrue((ws2 / "company.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

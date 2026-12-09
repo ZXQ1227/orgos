@@ -1,4 +1,4 @@
-"""Minimal Viable Closed-Loop Autonomous AI Company Engine."""
+"""Minimal Viable Closed-Loop Autonomous AI Company Engine (with SSE Streaming, Follow-up & Workspace Switch)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from orgos.workspace import ensure_workspace_layout
 
 
 def parse_explicit_invocations(text: str) -> dict[str, list[str]]:
-    """Extract Rabbit-Chat-Studio style inline directives: {role:x}, {skill:x}, {tool:x}."""
+    """Extract inline directives: {role:x}, {skill:x}, {tool:x}."""
     return {
         "roles": re.findall(r"\{role:([a-zA-Z0-9_-]+)\}", text),
         "skills": re.findall(r"\{skill:([a-zA-Z0-9_-]+)\}", text),
@@ -43,17 +43,11 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
 
 
 class OrgOSEngine:
-    """Orchestrates the 6-step autonomous company loop with SSE streaming, steering & risk approvals."""
+    """Orchestrates the 6-step autonomous company loop with SSE streaming, follow-ups, steering & risk approvals."""
 
     def __init__(self, workspace_root: Path, repo_root: Path | None = None) -> None:
         self.repo_root = repo_root
-        self.workspace_root = ensure_workspace_layout(workspace_root)
-        ensure_seed_roles(self.workspace_root)
-        ensure_seed_skills(self.workspace_root)
-
-        self.config: OrgOSConfig = load_config(self.workspace_root, repo_root=repo_root)
-        self.db = OrgOSDB(self.workspace_root / ".orgos" / "orgos.db")
-        self.memory = MemoryStore(self.workspace_root)
+        self._ws_lock = threading.RLock()
 
         self._subscribers_lock = threading.Lock()
         self._subscribers: list[queue.Queue[dict[str, Any]]] = []
@@ -65,13 +59,53 @@ class OrgOSEngine:
         self._approvals_lock = threading.Lock()
         self._approval_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
 
+        self.db: OrgOSDB | None = None  # type: ignore[assignment]
+        self._bind_workspace(workspace_root)
+
+    def _bind_workspace(self, workspace_root: Path) -> None:
+        with self._ws_lock:
+            if self.db is not None:
+                try:
+                    self.db.close()
+                except Exception:
+                    pass
+            self.workspace_root = ensure_workspace_layout(workspace_root)
+            ensure_seed_roles(self.workspace_root)
+            ensure_seed_skills(self.workspace_root)
+            self.config: OrgOSConfig = load_config(self.workspace_root, repo_root=self.repo_root)
+            self.db = OrgOSDB(self.workspace_root / ".orgos" / "orgos.db")
+            self.memory = MemoryStore(self.workspace_root)
+
+    def switch_workspace(self, new_workspace_path: str | Path) -> dict[str, Any]:
+        """Switch active workspace directory live without restarting the server."""
+        target = Path(new_workspace_path).expanduser().resolve()
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"Path '{target}' exists and is not a directory.")
+        # Carry current API config to a brand-new workspace if it has no config.json yet
+        prev_cfg = self.config
+        had_config = (target / ".orgos" / "config.json").is_file()
+        self._bind_workspace(target)
+        if not had_config and (prev_cfg.api_key or prev_cfg.profiles):
+            self.config.api_base_url = prev_cfg.api_base_url
+            self.config.api_key = prev_cfg.api_key
+            self.config.model = prev_cfg.model
+            self.config.profiles = list(prev_cfg.profiles)
+            self.config.active_profile_id = prev_cfg.active_profile_id
+            self.config.language = prev_cfg.language
+            self.config.theme = prev_cfg.theme
+            save_config(self.workspace_root, self.config)
+        state = self.bootstrap_state()
+        self.emit("workspace_switched", {"workspace": str(self.workspace_root)})
+        return state
+
     def close(self) -> None:
-        self.db.close()
+        if self.db is not None:
+            self.db.close()
 
     # -- SSE Event Bus -------------------------------------------------------
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
-        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=256)
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=512)
         with self._subscribers_lock:
             self._subscribers.append(q)
         return q
@@ -102,6 +136,8 @@ class OrgOSEngine:
                     self.config.api_key = val.strip()
                 elif val == "":
                     self.config.api_key = ""
+            elif key == "profiles":
+                continue
             elif hasattr(self.config, key) and val is not None:
                 setattr(self.config, key, val)
         save_config(self.workspace_root, self.config)
@@ -111,6 +147,7 @@ class OrgOSEngine:
     def bootstrap_state(self) -> dict[str, Any]:
         company_md = (self.workspace_root / "company.md").read_text(encoding="utf-8", errors="replace")
         return {
+            "workspace": str(self.workspace_root),
             "config": self.config.to_public_dict(),
             "mode": "openai" if OpenAICompatClient(self.config).has_live_credentials else "demo",
             "company_md": company_md,
@@ -136,14 +173,12 @@ class OrgOSEngine:
 
     def _drain_steering(self, mission_id: str) -> list[str]:
         with self._steering_lock:
-            items = self._steering_inbox.pop(mission_id, [])
-        return items
+            return self._steering_inbox.pop(mission_id, [])
 
     def stop_mission(self, mission_id: str) -> bool:
         ev = self._cancel_flags.get(mission_id)
         if ev:
             ev.set()
-        # Wake any waiting approvals for this mission as rejected
         for apr in self.db.list_approvals(mission_id):
             if apr["status"] == "pending":
                 self.resolve_approval(apr["approval_id"], approved=False, note="Mission stopped by founder.")
@@ -176,7 +211,6 @@ class OrgOSEngine:
         )
         self.emit("approval_required", {"mission_id": mission_id, "approval": apr})
 
-        # Wait up to 10 minutes (checking cancel every 0.5s)
         waited = 0.0
         while waited < 600.0:
             if waiter.wait(timeout=0.5):
@@ -206,7 +240,7 @@ class OrgOSEngine:
             self.emit("approval_resolved", {"mission_id": updated["mission_id"], "approval": updated})
         return updated
 
-    # -- Mission Launch & Full 6-Step Closed Loop ----------------------------
+    # -- Mission Launch & Multi-Turn Follow-up -------------------------------
 
     def start_mission_async(self, goal: str, *, title: str | None = None) -> dict[str, Any]:
         mission = self.db.create_mission(goal=goal, title=title, execution_mode=self.config.execution_mode)
@@ -219,26 +253,61 @@ class OrgOSEngine:
         t.start()
         return mission
 
-    def run_mission(self, mission_id: str) -> dict[str, Any]:
-        """Run the complete 6-step OrgOS closed loop synchronously (used by background thread & tests)."""
+    def continue_mission_async(self, mission_id: str, followup_prompt: str) -> dict[str, Any]:
+        """Continue an existing mission with a multi-turn follow-up request."""
         mission = self.db.get_mission(mission_id)
         if not mission:
             raise ValueError(f"Mission '{mission_id}' not found.")
+        clean = followup_prompt.strip()
+        if not clean:
+            raise ValueError("Follow-up request cannot be empty.")
+
+        self._cancel_flags[mission_id] = threading.Event()
+        msg = self.db.add_message(mission_id, "user", clean, actor="founder", kind="followup")
+        self.db.update_mission(mission_id, status="planning")
+        self.emit("message", {"mission_id": mission_id, "message": msg})
+        self.emit("mission_updated", {"mission": self.db.get_mission(mission_id)})
+
+        t = threading.Thread(
+            target=self.continue_mission,
+            args=(mission_id, clean),
+            daemon=True,
+            name=f"orgos-followup-{mission_id}",
+        )
+        t.start()
+        return self.db.get_mission(mission_id) or mission
+
+    def run_mission(self, mission_id: str) -> dict[str, Any]:
+        mission = self.db.get_mission(mission_id)
+        if not mission:
+            raise ValueError(f"Mission '{mission_id}' not found.")
+        return self._execute_cycle(mission_id, objective=mission["goal"], is_followup=False)
+
+    def continue_mission(self, mission_id: str, followup_prompt: str) -> dict[str, Any]:
+        mission = self.db.get_mission(mission_id)
+        if not mission:
+            raise ValueError(f"Mission '{mission_id}' not found.")
+        return self._execute_cycle(mission_id, objective=followup_prompt, is_followup=True)
+
+    def _execute_cycle(self, mission_id: str, *, objective: str, is_followup: bool) -> dict[str, Any]:
+        mission = self.db.get_mission(mission_id)
+        assert mission is not None
         self._cancel_flags.setdefault(mission_id, threading.Event())
         client = OpenAICompatClient(self.config)
-        goal = mission["goal"]
-        directives = parse_explicit_invocations(goal)
+        directives = parse_explicit_invocations(objective)
 
         try:
-            # ── STEP 1 & 2: CEO Dynamic Org & DAG Planning ───────────────────
             self.db.update_mission(mission_id, status="planning")
             self.emit("mission_updated", {"mission": self.db.get_mission(mission_id)})
 
-            plan = self._plan_mission(client, mission_id, goal, directives)
+            if is_followup:
+                plan = self._plan_followup(client, mission_id, mission["goal"], objective, directives)
+            else:
+                plan = self._plan_mission(client, mission_id, objective, directives)
+
             if self._is_cancelled(mission_id):
                 return self.db.get_mission(mission_id) or mission
 
-            # Auto-recruit any specialist roles requested by the CEO plan
             recruited_ids: list[str] = []
             if self.config.auto_recruit_roles:
                 for rdata in plan.get("recruit_roles") or []:
@@ -259,34 +328,38 @@ class OrgOSEngine:
                     recruited_ids.append(saved.id)
                     self.emit("role_recruited", {"mission_id": mission_id, "role": saved.to_dict()})
 
+            existing_count = len(self.db.list_tasks(mission_id))
             exec_mode = str(plan.get("execution_mode") or self.config.execution_mode or "parallel")
             raw_tasks = plan.get("tasks") or []
             if not raw_tasks:
                 raw_tasks = [
                     {
-                        "id": f"{mission_id}_t1",
+                        "id": f"{mission_id}_t{existing_count + 1}",
                         "role_id": directives["roles"][0] if directives["roles"] else "engineering",
-                        "title": "Execute founder goal",
-                        "description": goal,
-                        "deliverable_path": f"deliverables/{mission_id}/result.md",
+                        "title": f"跟进执行：{objective[:40]}" if is_followup else "执行创始人目标",
+                        "description": objective,
+                        "deliverable_path": f"deliverables/{mission_id}/0{existing_count + 1}-result.md",
                         "dependencies": [],
                     }
                 ]
 
             tasks_created: list[dict[str, Any]] = []
-            for idx, item in enumerate(raw_tasks, start=1):
-                tid = str(item.get("id") or f"{mission_id}_t{idx}")
+            for offset, item in enumerate(raw_tasks, start=1):
+                seq = existing_count + offset
+                tid = str(item.get("id") or f"{mission_id}_t{seq}")
+                if self.db.get_task(tid) is not None:
+                    tid = f"{mission_id}_t{seq}"
                 rid = str(item.get("role_id") or "engineering")
                 if get_role(self.workspace_root, rid) is None:
                     rid = "engineering"
-                dpath = str(item.get("deliverable_path") or f"deliverables/{mission_id}/task-{idx}.md").lstrip("./")
+                dpath = str(item.get("deliverable_path") or f"deliverables/{mission_id}/0{seq}-output.md").lstrip("./")
                 deps = [str(d) for d in (item.get("dependencies") or [])]
                 trec = self.db.upsert_task(
                     mission_id,
                     tid,
                     rid,
-                    str(item.get("title") or f"Task {idx}"),
-                    str(item.get("description") or goal),
+                    str(item.get("title") or f"Task {seq}"),
+                    str(item.get("description") or objective),
                     deliverable_path=dpath,
                     dependencies=deps,
                     status="pending",
@@ -294,45 +367,48 @@ class OrgOSEngine:
                 tasks_created.append(trec)
 
             self.db.update_mission(mission_id, status="executing", execution_mode=exec_mode)
-            plan_lines = [f"### CEO Execution Plan (`{exec_mode}`)"]
+            heading = f"### CEO 跟进迭代计划（`{exec_mode}`）" if is_followup else f"### CEO 执行计划（`{exec_mode}`）"
+            plan_lines = [heading]
             if recruited_ids:
-                plan_lines.append(f"- **Auto-recruited specialist role(s)**: {', '.join(f'`{r}`' for r in recruited_ids)}")
+                plan_lines.append(f"- **动态招募专家角色**：{', '.join(f'`{r}`' for r in recruited_ids)}")
             for t in tasks_created:
-                dep_str = f" (after {', '.join(t['dependencies'])})" if t["dependencies"] else ""
-                plan_lines.append(f"- **{t['task_id']}** [{t['role_id']}]: {t['title']} → `./{t['deliverable_path']}`{dep_str}")
+                dep_str = f"（依赖 {', '.join(t['dependencies'])}）" if t["dependencies"] else ""
+                plan_lines.append(f"- **{t['task_id']}** [{t['role_id']}]：{t['title']} → `./{t['deliverable_path']}`{dep_str}")
             plan_msg = self.db.add_message(
                 mission_id,
                 "assistant",
                 "\n".join(plan_lines),
                 actor="ceo",
                 kind="plan",
-                metadata={"tasks": tasks_created, "recruited_roles": recruited_ids},
+                metadata={"tasks": tasks_created, "recruited_roles": recruited_ids, "is_followup": is_followup},
             )
             self.emit("plan_created", {"mission_id": mission_id, "tasks": tasks_created, "message": plan_msg})
 
-            # ── STEP 3 & 4: Autonomous DAG Execution + Risk Governance ───────
-            self._execute_dag(client, mission_id, goal, tasks_created, exec_mode, directives)
+            # Execute ONLY the newly planned tasks in this cycle
+            self._execute_dag(client, mission_id, objective, tasks_created, exec_mode, directives)
             if self._is_cancelled(mission_id):
                 return self.db.get_mission(mission_id) or mission
 
-            # ── STEP 5: Executive Synthesis ──────────────────────────────────
+            # Synthesize with live streaming
             self.db.update_mission(mission_id, status="synthesizing")
             self.emit("mission_updated", {"mission": self.db.get_mission(mission_id)})
-            final_report = self._synthesize_mission(client, mission_id, goal)
+            final_report = self._synthesize_mission(client, mission_id, objective, tasks_created, is_followup=is_followup)
             synth_msg = self.db.add_message(mission_id, "assistant", final_report, actor="ceo", kind="final_report")
+            self.emit("stream_end", {"mission_id": mission_id, "actor": "ceo"})
             self.emit("message", {"mission_id": mission_id, "message": synth_msg})
 
-            # ── STEP 6: Post-Mission Self-Evolution (Memory + Verified Skills)
-            evo_summary = ""
+            # Self-Evolution
+            evo_summary = mission.get("evolution_summary") or ""
             if self.config.self_evolution_mode:
                 self.db.update_mission(mission_id, status="evolving")
                 self.emit("mission_updated", {"mission": self.db.get_mission(mission_id)})
-                evo_summary = self._evolve_capabilities(client, mission_id, goal, final_report)
-                if evo_summary:
+                new_evo = self._evolve_capabilities(client, mission_id, objective, final_report)
+                if new_evo:
+                    evo_summary = new_evo
                     evo_msg = self.db.add_message(
-                        mission_id, "assistant", evo_summary, actor="evolution", kind="evolution"
+                        mission_id, "assistant", new_evo, actor="evolution", kind="evolution"
                     )
-                    self.emit("evolution_completed", {"mission_id": mission_id, "summary": evo_summary, "message": evo_msg})
+                    self.emit("evolution_completed", {"mission_id": mission_id, "summary": new_evo, "message": evo_msg})
 
             final_mission = self.db.update_mission(
                 mission_id,
@@ -352,7 +428,7 @@ class OrgOSEngine:
         finally:
             self._cancel_flags.pop(mission_id, None)
 
-    # -- Stage 1: Planning ---------------------------------------------------
+    # -- Stage 1: Planning & Follow-up Planning ------------------------------
 
     def _plan_mission(
         self, client: OpenAICompatClient, mission_id: str, goal: str, directives: dict[str, list[str]]
@@ -372,7 +448,8 @@ class OrgOSEngine:
             "Decompose the founder's goal into a minimal, high-leverage Task DAG (2 to 4 concrete tasks).\n"
             "Each task MUST produce a concrete deliverable file under `./deliverables/<mission_id>/`.\n"
             "If the goal clearly needs a specialist capability not covered by existing roles AND AUTO_RECRUIT is true, "
-            "you may include new entries in `recruit_roles` (otherwise leave `recruit_roles: []`).\n\n"
+            "you may include new entries in `recruit_roles` (otherwise leave `recruit_roles: []`).\n"
+            "Reply in the same language as the founder's goal.\n\n"
             "Return ONLY valid JSON (no markdown fence, no extra prose):\n"
             '{"recruit_roles":[],"execution_mode":"parallel","tasks":[{"id":"t1","role_id":"product","title":"...","description":"...","deliverable_path":"deliverables/<mission_id>/01-brief.md","dependencies":[]}]}\n\n'
             f"Company Charter:\n{company_md}\n\n"
@@ -392,20 +469,47 @@ class OrgOSEngine:
         try:
             return _extract_json_object(resp.content)
         except Exception:
-            return {
-                "recruit_roles": [],
-                "execution_mode": "sequential",
-                "tasks": [
-                    {
-                        "id": f"{mission_id}_t1",
-                        "role_id": directives["roles"][0] if directives["roles"] else "engineering",
-                        "title": "Execute founder goal",
-                        "description": goal,
-                        "deliverable_path": f"deliverables/{mission_id}/01-deliverable.md",
-                        "dependencies": [],
-                    }
-                ],
-            }
+            return {"recruit_roles": [], "execution_mode": "sequential", "tasks": []}
+
+    def _plan_followup(
+        self,
+        client: OpenAICompatClient,
+        mission_id: str,
+        original_goal: str,
+        followup_prompt: str,
+        directives: dict[str, list[str]],
+    ) -> dict[str, Any]:
+        roles = [r for r in list_roles(self.workspace_root, enabled_only=True) if r.id != "ceo"]
+        roles_text = "\n".join(f"- id={r.id} | name={r.name} | desc={r.description}" for r in roles)
+        delivs = self.db.list_deliverables(mission_id)
+        deliv_text = "\n".join(f"- ./{d['rel_path']} ({d['role_id']}): {d['summary']}" for d in delivs) or "(none)"
+        next_idx = len(self.db.list_tasks(mission_id)) + 1
+
+        sys_prompt = (
+            "ORGOS_STAGE:FOLLOWUP_PLAN\n"
+            "You are the CEO of OrgOS planning a targeted FOLLOW-UP iteration inside an ongoing mission.\n"
+            "Plan 1 to 2 focused tasks that build on or patch the existing deliverables rather than redoing finished work.\n"
+            "Return ONLY valid JSON:\n"
+            '{"recruit_roles":[],"execution_mode":"sequential","tasks":[{"id":"...","role_id":"...","title":"...","description":"...","deliverable_path":"deliverables/...","dependencies":[]}]}\n\n'
+            f"Available Roles:\n{roles_text}"
+        )
+        dir_note = f"\nDirectives: {json.dumps(directives, ensure_ascii=False)}" if any(directives.values()) else ""
+        user_prompt = (
+            f"Mission ID: {mission_id}\n"
+            f"Next Task Index: {next_idx}\n"
+            f"Original Goal: {original_goal}\n"
+            f"Existing Deliverables:\n{deliv_text}\n"
+            f"Follow-up Request: {followup_prompt}{dir_note}\n"
+            "Produce the focused JSON follow-up plan."
+        )
+        resp = client.chat(
+            [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+            temperature=0.1,
+        )
+        try:
+            return _extract_json_object(resp.content)
+        except Exception:
+            return {"recruit_roles": [], "execution_mode": "sequential", "tasks": []}
 
     # -- Stage 3: DAG Execution ----------------------------------------------
 
@@ -419,7 +523,6 @@ class OrgOSEngine:
         directives: dict[str, list[str]],
     ) -> None:
         remaining = {t["task_id"]: t for t in tasks}
-        completed: set[str] = set()
         max_workers = 1 if exec_mode == "sequential" else max(1, int(self.config.max_concurrent_tasks or 3))
 
         while remaining and not self._is_cancelled(mission_id):
@@ -429,7 +532,6 @@ class OrgOSEngine:
                 if all(dep not in remaining for dep in (t.get("dependencies") or []))
             ]
             if not ready:
-                # Cycle fallback: execute next remaining task
                 ready = [next(iter(remaining.values()))]
 
             if max_workers == 1 or len(ready) == 1:
@@ -437,7 +539,6 @@ class OrgOSEngine:
                     if self._is_cancelled(mission_id):
                         break
                     self._run_specialist_task(client, mission_id, goal, task, directives)
-                    completed.add(task["task_id"])
                     remaining.pop(task["task_id"], None)
             else:
                 with ThreadPoolExecutor(max_workers=min(max_workers, len(ready))) as pool:
@@ -448,7 +549,6 @@ class OrgOSEngine:
                     for fut in as_completed(futs):
                         tid = futs[fut]
                         fut.result()
-                        completed.add(tid)
                         remaining.pop(tid, None)
 
     def _build_mission_snapshot(self, mission_id: str, goal: str, current_task: dict[str, Any]) -> str:
@@ -460,7 +560,7 @@ class OrgOSEngine:
         parts = [
             "MISSION SNAPSHOT (externalized authoritative state, refreshed each turn):",
             f"Mission ID: {mission_id}",
-            f"Goal: {goal}",
+            f"Current Objective: {goal}",
             f"Your Current Task: {current_task['task_id']} — {current_task['title']}",
             "All Mission Tasks:\n" + "\n".join(task_lines),
         ]
@@ -518,6 +618,7 @@ class OrgOSEngine:
             "- Write concrete, verifiable deliverables using `file_actions` inside `./deliverables/`.\n"
             "- Load skills lazily with `use_skill` only when needed.\n"
             "- Never fabricate tool outputs; cite actual files you read or wrote.\n"
+            "- Reply in the same language as the founder's objective.\n"
             f"- Available skills (descriptions only):\n{skill_idx}\n"
             f"{evo_instructions}"
         )
@@ -528,7 +629,6 @@ class OrgOSEngine:
             f"Instructions: {task['description']}\n"
             f"Deliverable path: {task['deliverable_path']}\n"
         )
-        # Pre-load any explicitly requested {skill:name}
         for sname in directives.get("skills") or []:
             spec = get_skill(self.workspace_root, sname)
             if spec:
@@ -544,15 +644,13 @@ class OrgOSEngine:
         tool_count = 0
         final_text = ""
 
-        for iteration in range(max_iters):
+        for _ in range(max_iters):
             if self._is_cancelled(mission_id):
                 self.db.update_task(tid, status="failed", output="Stopped by founder.")
                 self.emit("task_updated", {"mission_id": mission_id, "task": self.db.get_task(tid)})
                 return
 
-            # Drain any mid-turn steering injections from the founder!
-            steers = self._drain_steering(mission_id)
-            for s in steers:
+            for s in self._drain_steering(mission_id):
                 messages.append(
                     {
                         "role": "user",
@@ -560,12 +658,33 @@ class OrgOSEngine:
                     }
                 )
 
-            # Append refreshed authoritative external mission snapshot
             turn_messages = list(messages) + [
                 {"role": "system", "content": self._build_mission_snapshot(mission_id, goal, task)}
             ]
 
-            resp = client.chat(turn_messages, tools=tool_schemas, model=role.model or None)
+            first_token = True
+
+            def _on_specialist_token(delta: str) -> None:
+                nonlocal first_token
+                self.emit(
+                    "stream_token",
+                    {
+                        "mission_id": mission_id,
+                        "task_id": tid,
+                        "actor": f"{role.emoji} {role.name}",
+                        "kind": "task_result",
+                        "delta": delta,
+                        "reset": first_token,
+                    },
+                )
+                first_token = False
+
+            resp = client.chat(
+                turn_messages,
+                tools=tool_schemas,
+                model=role.model or None,
+                on_token=_on_specialist_token,
+            )
 
             if resp.tool_calls:
                 messages.append(
@@ -619,23 +738,33 @@ class OrgOSEngine:
         else:
             final_text = final_text or f"Reached max iterations ({max_iters})."
 
+        self.emit("stream_end", {"mission_id": mission_id, "task_id": tid, "actor": f"{role.emoji} {role.name}"})
         updated = self.db.update_task(
             tid, status="completed", output=final_text, tool_calls_count=tool_count
         )
         msg = self.db.add_message(
             mission_id,
             "assistant",
-            f"**{role.emoji} {role.name}** completed `{task['title']}` ({tool_count} tool calls):\n\n{final_text}",
+            f"**{role.emoji} {role.name}** 完成 `{task['title']}`（{tool_count} 次工具调用）：\n\n{final_text}",
             actor=role.id,
             kind="task_result",
             metadata={"task_id": tid, "tool_calls_count": tool_count, "deliverable_path": task["deliverable_path"]},
         )
         self.emit("task_updated", {"mission_id": mission_id, "task": updated, "message": msg})
 
-    # -- Stage 5: Executive Synthesis ----------------------------------------
+    # -- Stage 5: Executive Synthesis (Streaming) ----------------------------
 
-    def _synthesize_mission(self, client: OpenAICompatClient, mission_id: str, goal: str) -> str:
-        tasks = self.db.list_tasks(mission_id)
+    def _synthesize_mission(
+        self,
+        client: OpenAICompatClient,
+        mission_id: str,
+        objective: str,
+        cycle_tasks: list[dict[str, Any]],
+        *,
+        is_followup: bool = False,
+    ) -> str:
+        task_ids = {t["task_id"] for t in cycle_tasks}
+        tasks = [t for t in self.db.list_tasks(mission_id) if t["task_id"] in task_ids]
         deliverables = self.db.list_deliverables(mission_id)
         results_block = "\n\n".join(
             f"### {t['task_id']} ({t['role_id']} — {t['status']}, {t['tool_calls_count']} tool calls)\n"
@@ -647,16 +776,36 @@ class OrgOSEngine:
         sys_prompt = (
             "ORGOS_STAGE:SYNTHESIS\n"
             "You are the CEO of OrgOS. Specialist agents have finished executing their tasks.\n"
-            "Sub-agents are execution workers and do not write the founder-facing answer: synthesize and deliver "
-            "a crisp, honest executive report yourself. Cite concrete deliverable paths, flag any gaps or rejected approvals, "
-            "and state clear next actions."
+            "Synthesize and deliver a crisp, honest executive report yourself in the same language as the founder's request. "
+            "Cite concrete deliverable paths, flag any gaps or rejected approvals, and state clear next actions."
         )
+        label = "Founder Follow-up Request" if is_followup else "Founder Goal"
         user_prompt = (
-            f"Founder Goal: {goal}\n\n"
+            f"{label}: {objective}\n\n"
             f"Deliverables Produced:\n{deliv_block}\n\n"
             f"Specialist Reports:\n{results_block}"
         )
-        resp = client.chat([{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}])
+
+        first_token = True
+
+        def _on_ceo_token(delta: str) -> None:
+            nonlocal first_token
+            self.emit(
+                "stream_token",
+                {
+                    "mission_id": mission_id,
+                    "actor": "ceo",
+                    "kind": "final_report",
+                    "delta": delta,
+                    "reset": first_token,
+                },
+            )
+            first_token = False
+
+        resp = client.chat(
+            [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+            on_token=_on_ceo_token,
+        )
         return resp.content.strip()
 
     # -- Stage 6: Post-Mission Self-Evolution --------------------------------
@@ -690,7 +839,7 @@ class OrgOSEngine:
         except Exception:
             return ""
 
-        lines: list[str] = ["### Capability Evolution"]
+        lines: list[str] = ["### 能力自演化沉淀"]
         facts_added = 0
         for fact in data.get("evolution_facts") or []:
             if not isinstance(fact, dict) or not fact.get("key") or not fact.get("content"):
@@ -704,10 +853,9 @@ class OrgOSEngine:
                 self_evolution_mode=True,
             )
             facts_added += 1
-            lines.append(f"- **Evolution Memory** saved: `{entry['key']}`")
+            lines.append(f"- **演进记忆已沉淀**：`{entry['key']}`")
 
         skill_upd = data.get("skill_update")
-        skill_verified = False
         if isinstance(skill_upd, dict) and skill_upd.get("name") and skill_upd.get("instructions"):
             saved, backup = save_skill(
                 self.workspace_root,
@@ -720,10 +868,9 @@ class OrgOSEngine:
                 create_backup=True,
             )
             ver = verify_skill(self.workspace_root, saved.name)
-            skill_verified = bool(ver.get("ok"))
-            status_label = "verified" if skill_verified else f"draft ({'; '.join(ver.get('errors') or [])})"
-            bk_note = f", backup `{backup}`" if backup else ""
-            lines.append(f"- **Skill Evolved**: `{saved.name}` v{saved.version} [{status_label}]{bk_note}")
+            status_label = "已验证" if ver.get("ok") else f"草稿（{'; '.join(ver.get('errors') or [])}）"
+            bk_note = f"，备份 `{backup}`" if backup else ""
+            lines.append(f"- **技能已演进**：`{saved.name}` v{saved.version} [{status_label}]{bk_note}")
 
         if facts_added == 0 and not skill_upd:
             return ""

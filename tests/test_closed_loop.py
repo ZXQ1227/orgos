@@ -39,7 +39,7 @@ class ClosedLoopEngineTest(unittest.TestCase):
 
         self.assertEqual(result["status"], "completed")
         self.assertTrue(result["final_report"])
-        self.assertIn("Capability Evolution", result["evolution_summary"])
+        self.assertIn("能力自演化沉淀", result["evolution_summary"])
 
         # 1. Auto-recruited specialist role persisted to disk as Markdown
         recruited = get_role(self.ws, "growth-strategist")
@@ -101,6 +101,31 @@ class ClosedLoopEngineTest(unittest.TestCase):
         self.assertGreaterEqual(len(approved_ids), 1, "Expected at least one L3 approval gate")
         self.assertIsNotNone(done)
         self.assertEqual(done["status"], "completed")
+
+    def test_streaming_tokens_and_same_mission_followup(self) -> None:
+        sub = self.engine.subscribe()
+        mission = self.engine.db.create_mission(goal="Launch a minimal developer tool.")
+        mid = mission["mission_id"]
+        res1 = self.engine.run_mission(mid)
+        self.assertEqual(res1["status"], "completed")
+        tasks_before = len(self.engine.db.list_tasks(mid))
+
+        # Drain SSE queue and confirm stream_token events were emitted
+        stream_events = []
+        while not sub.empty():
+            pkt = sub.get_nowait()
+            if pkt["event"] == "stream_token":
+                stream_events.append(pkt["data"])
+        self.engine.unsubscribe(sub)
+        self.assertGreater(len(stream_events), 0, "Expected live stream_token events during execution")
+
+        # Multi-turn follow-up inside the SAME mission
+        res2 = self.engine.continue_mission(mid, "请把定价策略和代码实现细节再补充一份迭代文档。")
+        self.assertEqual(res2["status"], "completed")
+        tasks_after = self.engine.db.list_tasks(mid)
+        self.assertGreater(len(tasks_after), tasks_before)
+        delivs = self.engine.db.list_deliverables(mid)
+        self.assertGreaterEqual(len(delivs), 4)
 
 
 if __name__ == "__main__":
